@@ -680,17 +680,41 @@ test('依頼の結果編集だけが失敗しても_確定の再送で同じ投�
  assert.equal((await table(f,'billing_requests'))[0].result_status,'sent');assert.equal(f.posts.length,posts);assert.equal((await table(f,'ledger_records')).length,1);
 });
 
-for(const scenario of [
- {split:'ratio',numbers:{share0:'01.0',share1:'02.00'},expected:[[1,'400','1'],[2,'800','1']]},
- {split:'amounts',numbers:{share0:'0500',share1:'0700'},expected:[[1,'500','1'],[2,'700','1']]},
-])test('変動型の'+scenario.split+'は_設定時の配分を金額だけの登録へ引き継ぎ_数字を正規化する',async t=>{
+test('変動型のratioは_設定時の配分を金額だけの登録へ引き継ぎ_数字を正規化する',async t=>{
  const f=await fixture(t),ready=await act(f,'v1:b:variable');
  const schedule=await f.fill(ready,{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25'});
- const people=await f.fill(schedule.screen,{participants:['M-1','M-2'],split:[scenario.split]});
- const confirmation=await f.fill(people.screen,scenario.numbers);await press(f,confirmation.screen,'作成する');
+ const people=await f.fill(schedule.screen,{participants:['M-1','M-2'],split:['ratio']});
+ const confirmation=await f.fill(people.screen,{share0:'01.0',share1:'02.00'});await press(f,confirmation.screen,'作成する');
  assert.deepEqual((await table(f,'billing_rule_versions')).map(r=>r.amount),[null]);
  await tick(f,'2026-11-25T09:00:00Z');await press(f,await amountDraft(f),'この内容で登録');
- assert.deepEqual((await table(f,'expense_shares')).map(r=>[r.member,r.share_n,r.share_d]),scenario.expected);
+ assert.deepEqual((await table(f,'expense_shares')).map(r=>[r.member,r.share_n,r.share_d]),[[1,'400','1'],[2,'800','1']]);
+});
+test('変動型の分担モーダルには個別金額を出さず_不正送信でも設定を保存しない',async t=>{
+ const f=await fixture(t),ready=await act(f,'v1:b:variable');
+ const schedule=await f.fill(ready,{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25'});
+ const opened=await f.click(button(schedule.screen,'分担を入力'));
+ assert.equal(opened.type,9);
+ const split=opened.data.components.find(c=>c.component.custom_id==='split');
+ assert.deepEqual(split.component.options.map(o=>o.value),['equal','ratio']);
+ const {screen}=await f.settled(envelope(5,{custom_id:opened.data.custom_id,components:[
+  {type:18,component:{type:3,custom_id:'payer',values:['M-1']}},
+  {type:18,component:{type:22,custom_id:'participants',values:['M-1','M-2']}},
+  {type:18,component:{type:3,custom_id:'split',values:['amounts']}},
+ ]},{message:owned}));
+ assert.match(messageText(screen),/⚠️ エラー/);
+ assert.deepEqual(await table(f,'billing_rules'),[]);
+ assert.equal((await table(f,'billing_submissions')).length,1);
+});
+test('変動型の登録依頼から戻って修正すれば_その回だけ個別金額で登録でき設定は変わらない',async t=>{
+ const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');
+ const before=await table(f,'billing_rule_versions'),shares=await table(f,'billing_rule_shares');
+ const draft=await amountDraft(f,'1200');
+ const edit=await f.fill(draft,{participants:['M-1','M-2'],split:['amounts']},'戻って修正');
+ const numbers=await f.fill(edit.screen,{share0:'500',share1:'700'},'個別金額を入力');
+ await press(f,numbers.screen,'この内容で登録');
+ assert.deepEqual(await table(f,'billing_rule_versions'),before);assert.deepEqual(await table(f,'billing_rule_shares'),shares);
+ const id=(await table(f,'ledger_events'))[0].confirmation;
+ assert.deepEqual((await table(f,'expense_shares')).filter(r=>r.confirmation===id).map(r=>[r.member,r.share_n,r.share_d]),[[1,'500','1'],[2,'700','1']]);
 });
 test('誤登録で取り消した回は_有効な立替がないので_登録前の請求なしを別の確認で確定できる',async t=>{
  const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');await press(f,await amountDraft(f),'この内容で登録');

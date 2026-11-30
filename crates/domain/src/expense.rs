@@ -134,20 +134,12 @@ impl ExpenseForm {
 
     /// 設定額を持たない定期支払いの件名・人・配分だけを検証する。
     pub fn validate_recurring(&self, members: &[MemberId]) -> Result<(), ExpenseInputError> {
-        // Equal/Ratio は総額に依存しない。Amounts は指定額の合計を検証に使う。
+        // 変動型は総額を持たないため、均等・比率だけを許す。
+        if self.split == Some(SplitMethod::Amounts) {
+            return Err(TermsError::Split.into());
+        }
         let mut form = self.clone();
-        form.amount = match self.split {
-            Some(SplitMethod::Amounts) => {
-                let mut total = num_bigint::BigInt::from(0);
-                for id in &self.participants {
-                    let text = self.amounts.get(id).ok_or(TermsError::Amounts)?;
-                    total += AllocationSpec::parse_amount_input(text)
-                        .map_err(|_| TermsError::Amounts)?;
-                }
-                total.to_string()
-            }
-            Some(SplitMethod::Equal | SplitMethod::Ratio) | None => "1".into(),
-        };
+        form.amount = "1".into();
         form.validate(members).map(|_| ())
     }
 

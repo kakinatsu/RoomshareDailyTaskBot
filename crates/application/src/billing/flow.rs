@@ -756,6 +756,15 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
         }
         let mut input = session.input.clone();
         input.expense = form;
+        if input.kind == BillingKind::Variable && input.expense.split == Some(SplitMethod::Amounts)
+        {
+            return Err(
+                AppError::Expense(roomshare_domain::expense::ExpenseInputError::Terms(
+                    roomshare_domain::expense::TermsError::Split,
+                ))
+                .into(),
+            );
+        }
         let stage = match RecordForm::Expense(input.expense.clone()).numbers_stage() {
             Stage::Ratio if session.stage == BillingStage::People => BillingStage::Ratio,
             Stage::Amounts if session.stage == BillingStage::People => BillingStage::Amounts,
