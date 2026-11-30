@@ -612,6 +612,23 @@ for(const scenario of [
   const request=(await table(f,'billing_requests'))[0];assert.equal(request.result_status,'sent');
  });
 }
+test('請求なしの保存後に応答が失われても_1回目の確定で成功し依頼の結果更新まで終える',async t=>{
+ const f=await fixture(t,{TEST_VARIABLE_FAILURE:'reply'});await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');
+ const confirmation=await act(f,requestCode('skip'));
+ const result=await press(f,confirmation,'請求なしにする');
+ assert.equal(result.content,'✅ 今回は請求なしにしました');
+ assert.equal((await table(f,'billing_skips')).length,1);
+ assert.equal((await table(f,'billing_requests'))[0].result_status,'sent');
+});
+test('下書きの保存後に応答が失われても_1回目の提出で次の段階へ進み_下書きは1件だけ保たれる',async t=>{
+ const f=await fixture(t,{TEST_BILLING_DRAFT_FAILURE:'reply'});
+ const schedule=await f.fill(await act(f,'v1:b:variable'),{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25'});
+ assert.equal(schedule.screen.embeds.length,0);
+ assert.ok(button(schedule.screen,'入力フォームを開く'));
+ assert.equal((await table(f,'billing_submissions')).length,1);
+ const confirmation=await f.fill(schedule.screen,{participants:['M-1','M-2']});
+ assert.ok(button(confirmation.screen,'作成する'));
+});
 test('登録の保存直前に設定が終了したら_バッチの照合で登録も回との関連も保存しない',async t=>{
  const f=await fixture(t,{TEST_VARIABLE_FAILURE:'end'});await createVariable(f);await tick(f,'2026-12-25T09:00:00Z');
  await press(f,await amountDraft(f,'1200','2026-12'),'この内容で登録');

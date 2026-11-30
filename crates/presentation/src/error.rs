@@ -21,6 +21,7 @@ impl Text for AppError {
             Self::Change(e) => change(e),
             Self::Form(e) => form(e),
             Self::Settlement(e) => settlement(e),
+            Self::Billing(e) => billing(e),
             Self::Members(e) => members(e),
             Self::Bot(e) => bot(e),
             Self::InteractionUnavailable => ja!("interaction.unavailable"),
@@ -126,6 +127,14 @@ fn settlement(e: SettlementError) -> &'static str {
         SettlementError::Stale => ja!("settlement.stale"),
         SettlementError::Empty => ja!("settlement.empty"),
         SettlementError::ClosedChanged => ja!("settlement.closed_changed"),
+    }
+}
+
+fn billing(e: BillingFlowError) -> &'static str {
+    match e {
+        BillingFlowError::InvalidSchedule => ja!("billing.invalid_schedule"),
+        BillingFlowError::InvalidEnding => ja!("billing.invalid_ending"),
+        BillingFlowError::AlreadyEnded => ja!("billing.already_ended"),
     }
 }
 

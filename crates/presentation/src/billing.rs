@@ -4,6 +4,7 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::record::{self, button};
+use roomshare_application::billing::flow::{BillingScreen, OccurrenceBlock, SkipSource};
 use roomshare_application::billing::*;
 use roomshare_application::record::{Definition, FormSession, RecordForm, Stage};
 use roomshare_domain::billing::*;
@@ -987,6 +988,171 @@ pub fn occurrence_detail(
         ),
         rule.no,
     )
+}
+
+pub fn blocked(block: &OccurrenceBlock) -> UiResult<Value> {
+    Ok(match block {
+        OccurrenceBlock::AlreadyRegistered { record } => embed_message(
+            ja!("message.error_title"),
+            ja!("billing.already_registered"),
+            COLOR_CONFIRM,
+            vec![
+                vec![button(
+                    ja!("expense.detail"),
+                    &format!("v1:e:detail:{}", record.as_str()),
+                )],
+                vec![danger_button(
+                    ja!("change.cancel"),
+                    &format!("v1:r:change:{}:cancel", record.as_str()),
+                )],
+            ],
+        ),
+        OccurrenceBlock::Cancelled { occurrence } => embed_message(
+            ja!("message.error_title"),
+            ja!("billing.cancelled"),
+            COLOR_DANGER,
+            vec![occurrence_buttons(*occurrence, false, false)],
+        ),
+        OccurrenceBlock::NoCharge { rule } => embed_message(
+            ja!("message.error_title"),
+            ja!("billing.no_charge"),
+            COLOR_CONFIRM,
+            vec![vec![button(
+                ja!("expense.detail"),
+                &format!("v1:b:detail:{}", rule.get()),
+            )]],
+        ),
+        OccurrenceBlock::Ended { occurrence, last } => {
+            let month = ja!("billing.month", month = last.month(), year = last.year());
+            embed_message(
+                ja!("message.error_title"),
+                &ja!("billing.ended_request", month = month),
+                COLOR_CONFIRM,
+                vec![occurrence_buttons(*occurrence, false, false)],
+            )
+        }
+    })
+}
+
+pub fn screen(screen: &BillingScreen) -> UiResult<Value> {
+    match screen {
+        BillingScreen::List { rules, page } => list(rules, *page),
+        BillingScreen::ChooseKind => Ok(choose_kind()),
+        BillingScreen::DraftChoice { session } => Ok(embed_message(
+            ja!("billing.draft_choice"),
+            "",
+            COLOR_CONFIRM,
+            vec![
+                vec![primary_button(
+                    ja!("billing.resume"),
+                    &format!("v1:b:resume:{}", session.id),
+                )],
+                vec![danger_button(
+                    ja!("draft.discard"),
+                    &format!("v1:b:discard:{}", session.id),
+                )],
+            ],
+        )),
+        BillingScreen::OtherDraftExists => Ok(embed_message(
+            ja!("billing.draft_choice"),
+            ja!("draft.already_exists"),
+            COLOR_CONFIRM,
+            vec![vec![primary_button(ja!("billing.resume"), "v1:r:resume")]],
+        )),
+        BillingScreen::Ready(session) => Ok(ready(session)),
+        BillingScreen::Confirmation { session, now, page } => {
+            confirmation_page(session, *now, *page)
+        }
+        BillingScreen::Created { rule } => Ok(record::message(
+            ja!("billing.create_result"),
+            vec![button(
+                ja!("expense.detail"),
+                &format!("v1:b:detail:{}", rule.get()),
+            )],
+        )),
+        BillingScreen::Detail {
+            rule,
+            next,
+            recent,
+            waiting,
+            delivery,
+            page,
+        } => detail(rule, *next, recent, waiting, *delivery, *page),
+        BillingScreen::EndConfirmation {
+            session,
+            after,
+            page,
+        } => end_confirmation(session, after, *page),
+        BillingScreen::Ended => Ok(record::message(
+            ja!("billing.ended_result"),
+            vec![button(ja!("billing.back"), "v1:b:list:0")],
+        )),
+        BillingScreen::Discarded => Ok(record::message(
+            ja!("draft.discarded"),
+            vec![primary_button(ja!("billing.new"), "v1:b:new")],
+        )),
+        BillingScreen::Occurrences {
+            rule,
+            title,
+            rows,
+            total,
+            page,
+        } => occurrences(*rule, title, rows, *total, *page),
+        BillingScreen::OccurrenceDetail {
+            rule,
+            occurrence,
+            state,
+            record,
+            page,
+        } => occurrence_detail(
+            rule,
+            *occurrence,
+            *state,
+            record.as_ref().map(|k| k.as_str()),
+            *page,
+        ),
+        BillingScreen::AmountReady {
+            session,
+            rule_title,
+            occurrence,
+        } => Ok(message_rows(
+            &ja!(
+                "billing.amount_ready",
+                period = occurrence_period(*occurrence)?,
+                title = rule_title
+            ),
+            vec![
+                vec![primary_button(
+                    ja!("form.open"),
+                    &format!("v1:b:amountopen:{}", session.id),
+                )],
+                vec![button(ja!("preparation.leave"), "v1:n:account")],
+            ],
+        )),
+        BillingScreen::SkipConfirmation {
+            rule,
+            occurrence,
+            confirmation,
+            source,
+        } => skip_confirmation(
+            rule,
+            *occurrence,
+            confirmation.as_str(),
+            matches!(source, SkipSource::Detail),
+        ),
+        BillingScreen::SkipResult { rule } => Ok(record::message(
+            ja!("billing.skip_result"),
+            vec![button(
+                ja!("expense.detail"),
+                &format!("v1:b:detail:{}", rule.get()),
+            )],
+        )),
+        BillingScreen::QuitSkip => Ok(record::message(
+            ja!("billing.quit_result"),
+            vec![button(ja!("billing.back"), "v1:b:list:0")],
+        )),
+        BillingScreen::Blocked(block) => blocked(block),
+    }
 }
 
 #[cfg(test)]

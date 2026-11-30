@@ -1,4 +1,7 @@
 use super::*;
+use roomshare_application::billing::flow::{
+    ConfirmSkipOutcome, ConfirmSkipRequest, SkipConfirmation, SkipSource,
+};
 use roomshare_application::billing::{occurrence_state, BillingRequest, BillingSkip};
 use roomshare_application::ids::ChannelId;
 use roomshare_domain::billing::OccurrenceState;
@@ -27,15 +30,34 @@ impl RequestRow {
         })
     }
 }
+
 #[derive(Deserialize)]
-pub struct SkipConfirmation {
-    pub id: String,
-    pub channel: String,
-    pub rule: u64,
-    pub month: String,
-    pub expires: u64,
-    pub source: String,
+struct SkipConfirmationRow {
+    id: String,
+    channel: String,
+    rule: u64,
+    month: String,
+    expires: u64,
+    source: String,
 }
+impl SkipConfirmationRow {
+    fn decode(self) -> AppResult<SkipConfirmation> {
+        let source = match self.source.as_str() {
+            "request" => SkipSource::Request,
+            "detail" => SkipSource::Detail,
+            _ => return Err(invalid()),
+        };
+        Ok(SkipConfirmation {
+            id: read(SessionId::parse(&self.id))?,
+            channel: read(ChannelId::parse(&self.channel))?,
+            rule: read(BillingRuleNo::new(self.rule))?,
+            month: BillingMonth::parse(&self.month).map_err(|_| invalid())?,
+            expires: crate::record::time(self.expires)?,
+            source,
+        })
+    }
+}
+
 impl D1Accounting {
     pub async fn billing_months(&self, no: BillingRuleNo) -> AppResult<Vec<BillingMonth>> {
         #[derive(Deserialize)]
@@ -95,17 +117,22 @@ impl D1Accounting {
         if occurrence.at > now {
             return Err(invalid());
         }
-        let batch=vec![
-            self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (NOT EXISTS(SELECT 1 FROM billing_occurrences WHERE guild=?1 AND rule=?2 AND month=?3) AND NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3))", &[self.g(),number(rule.no.get())?,month.to_string().into()])?,
-            self.sql("INSERT INTO billing_occurrences(guild,rule,month,created_at) VALUES(?1,?2,?3,?4)", &[self.g(),number(rule.no.get())?,month.to_string().into(),number(millis(now)?)?])?,
-            self.sql("INSERT INTO billing_requests(guild,rule,month,status) VALUES(?1,?2,?3,'pending')", &[self.g(),number(rule.no.get())?,month.to_string().into()])?,
+        let batch = vec![
+            self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (NOT EXISTS(SELECT 1 FROM billing_occurrences WHERE guild=?1 AND rule=?2 AND month=?3) AND NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3))", &[self.g(), number(rule.no.get())?, month.to_string().into()])?,
+            self.sql("INSERT INTO billing_occurrences(guild,rule,month,created_at) VALUES(?1,?2,?3,?4)", &[self.g(), number(rule.no.get())?, month.to_string().into(), number(millis(now)?)?])?,
+            self.sql("INSERT INTO billing_requests(guild,rule,month,status) VALUES(?1,?2,?3,'pending')", &[self.g(), number(rule.no.get())?, month.to_string().into()])?,
         ];
         if let Err(e) = self.db.batch(batch).await {
             // 同じ回の先行処理・終了・成功後の応答消失は保存済みの事実から判定する。
             if self.billing_months(rule.no).await?.contains(&month) {
                 return Ok(());
             }
-            let latest = read(self.rules().await?.into_iter().find(|r| r.no == rule.no))?;
+            let latest = read(
+                BillingStore::rules(self)
+                    .await?
+                    .into_iter()
+                    .find(|r| r.no == rule.no),
+            )?;
             if latest.ending.is_some_and(|last| month > last) {
                 return Ok(());
             }
@@ -181,93 +208,99 @@ impl D1Accounting {
             ordinal: u64,
         }
         self.billing_rows::<Row>("SELECT s.rule,s.month,s.title,s.actor,s.at,s.through_seq,s.rowid AS ordinal,r.interval_months FROM billing_skips s JOIN billing_rules r ON r.guild=s.guild AND r.no=s.rule WHERE s.guild=?1 ORDER BY s.at,s.rule,s.month").await?.into_iter().map(|r| Ok(BillingSkip {
-                    after: match r.through_seq { 0=>None, n=>Some(read(roomshare_domain::revision::EventSeq::new(n))?) },
-                    order:r.ordinal, occurrence: BillingOccurrence { rule:read(BillingRuleNo::new(r.rule))?, month:BillingMonth::parse(&r.month).map_err(|_|invalid())?, interval:IntervalMonths::new(r.interval_months).map_err(|_|invalid())? }, title:r.title, actor:read(DiscordUserId::parse(&r.actor))?, at:crate::record::time(r.at)? })).collect()
+                    after: match r.through_seq { 0 => None, n => Some(read(roomshare_domain::revision::EventSeq::new(n))?) },
+                    order: r.ordinal,
+                    occurrence: BillingOccurrence {
+                        rule: read(BillingRuleNo::new(r.rule))?,
+                        month: BillingMonth::parse(&r.month).map_err(|_| invalid())?,
+                        interval: IntervalMonths::new(r.interval_months).map_err(|_| invalid())?,
+                    },
+                    title: r.title,
+                    actor: read(DiscordUserId::parse(&r.actor))?,
+                    at: crate::record::time(r.at)?,
+                })).collect()
     }
-    pub async fn prepare_billing_skip(
+    pub(super) async fn read_skip_confirmation(
         &self,
         id: &SessionId,
         channel: ChannelId,
+    ) -> AppResult<Option<SkipConfirmation>> {
+        self.sql(
+            "SELECT id,channel,rule,month,expires,source FROM billing_skip_confirmations WHERE guild=?1 AND id=?2 AND actor=?3 AND channel=?4",
+            &[
+                self.g(),
+                id.as_str().into(),
+                self.a(),
+                channel.to_string().into(),
+            ],
+        )?
+        .first::<SkipConfirmationRow>(None)
+        .await
+        .map_err(|_| unknown())?
+        .map(SkipConfirmationRow::decode)
+        .transpose()
+    }
+    pub(super) async fn read_skip_confirmation_for(
+        &self,
         o: BillingOccurrence,
-        detail: bool,
-        now: Timestamp,
-    ) -> AppResult<()> {
-        let rule = read(self.rules().await?.into_iter().find(|r| r.no == o.rule))?;
-        rule.occurrence(o.month).map_err(|_| invalid())?;
-        if rule.terms.kind() != BillingKind::Variable
-            || !self.billing_months(o.rule).await?.contains(&o.month)
-            || !self.billing_state(o.rule, o.month).await?.0.allows_skip()
-        {
-            return Err(stale());
-        }
-        let expires = now
-            .checked_add(roomshare_application::draft::CONFIRMATION_LIFETIME)
-            .ok_or_else(invalid)?;
-        self.sql("INSERT INTO billing_skip_confirmations(guild,id,actor,channel,rule,month,expires,source) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)", &[self.g(),id.as_str().into(),self.a(),channel.to_string().into(),number(o.rule.get())?,o.month.to_string().into(),number(millis(expires)?)?,(if detail {"detail"}else{"request"}).into()])?.run().await.map_err(|_|unknown())?;
-        Ok(())
+    ) -> AppResult<Option<SessionId>> {
+        self.sql(
+            "SELECT confirmation FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3 AND actor=?4",
+            &[
+                self.g(),
+                number(o.rule.get())?,
+                o.month.to_string().into(),
+                self.a(),
+            ],
+        )?
+        .first::<String>(Some("confirmation"))
+        .await
+        .map_err(|_| unknown())?
+        .map(|s| read(SessionId::parse(&s)))
+        .transpose()
     }
-    pub async fn billing_skip_confirmation(
+    pub(super) async fn commit_skip(
         &self,
-        id: &SessionId,
-        channel: ChannelId,
-    ) -> AppResult<SkipConfirmation> {
-        self.sql("SELECT id,channel,rule,month,expires,source FROM billing_skip_confirmations WHERE guild=?1 AND id=?2 AND actor=?3 AND channel=?4", &[self.g(),id.as_str().into(),self.a(),channel.to_string().into()])?.first::<SkipConfirmation>(None).await.map_err(|_|unknown())?.ok_or_else(stale)
-    }
-    pub async fn confirm_billing_skip(
-        &self,
-        id: &SessionId,
-        channel: ChannelId,
-        now: Timestamp,
-    ) -> AppResult<BillingOccurrence> {
-        let c = self.billing_skip_confirmation(id, channel).await?;
-        let rule = read(
-            self.rules()
-                .await?
-                .into_iter()
-                .find(|r| r.no.get() == c.rule),
-        )?;
-        let o = rule
-            .occurrence(BillingMonth::parse(&c.month).map_err(|_| invalid())?)
-            .map_err(|_| invalid())?;
-        let already = || {
-            self.sql("SELECT confirmation FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3 AND actor=?4", &[self.g(),number(o.rule.get())?,o.month.to_string().into(),self.a()])
-        };
-        if already()?
-            .first::<String>(Some("confirmation"))
-            .await
-            .map_err(|_| unknown())?
-            .as_deref()
-            == Some(id.as_str())
-        {
-            return Ok(o);
-        }
-        if millis(now)? >= c.expires || !self.billing_state(o.rule, o.month).await?.0.allows_skip()
-        {
-            return Err(stale());
-        }
-        let batch=vec![
+        request: &ConfirmSkipRequest,
+    ) -> AppResult<ConfirmSkipOutcome> {
+        let o = request.occurrence();
+        let batch = vec![
             self.pending_occurrence_guard(o, false)?,
-            self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT EXISTS(SELECT 1 FROM billing_skip_confirmations WHERE guild=?1 AND id=?2 AND actor=?3 AND channel=?4 AND expires>?5)", &[self.g(),id.as_str().into(),self.a(),channel.to_string().into(),number(millis(now)?)?])?,
-            self.sql("INSERT INTO billing_skips(guild,rule,month,actor,at,title,confirmation,through_seq) VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(seq),0) FROM ledger_events WHERE guild=?1))", &[self.g(),number(o.rule.get())?,o.month.to_string().into(),self.a(),number(millis(now)?)?,rule.terms.form().title.into(),id.as_str().into()])?,
-            self.sql("UPDATE billing_requests SET result_status='pending' WHERE guild=?1 AND rule=?2 AND month=?3", &[self.g(),number(o.rule.get())?,o.month.to_string().into()])?,
+            self.sql(
+                "INSERT INTO write_guards(ok) SELECT NULL WHERE NOT EXISTS(SELECT 1 FROM billing_skip_confirmations WHERE guild=?1 AND id=?2 AND actor=?3 AND channel=?4 AND expires>?5)",
+                &[
+                    self.g(),
+                    request.confirmation().as_str().into(),
+                    self.a(),
+                    request.channel().to_string().into(),
+                    number(millis(request.now())?)?,
+                ],
+            )?,
+            self.sql(
+                "INSERT INTO billing_skips(guild,rule,month,actor,at,title,confirmation,through_seq) VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(seq),0) FROM ledger_events WHERE guild=?1))",
+                &[
+                    self.g(),
+                    number(o.rule.get())?,
+                    o.month.to_string().into(),
+                    self.a(),
+                    number(millis(request.now())?)?,
+                    request.title().into(),
+                    request.confirmation().as_str().into(),
+                ],
+            )?,
+            self.sql(
+                "UPDATE billing_requests SET result_status='pending' WHERE guild=?1 AND rule=?2 AND month=?3",
+                &[self.g(), number(o.rule.get())?, o.month.to_string().into()],
+            )?,
         ];
         if let Err(e) = self.db.batch(batch).await {
-            if already()?
-                .first::<String>(Some("confirmation"))
-                .await
-                .map_err(|_| unknown())?
-                .as_deref()
-                == Some(id.as_str())
-            {
-                return Ok(o);
-            }
-            return Err(if crate::d1::retryable(&e.to_string()) {
-                stale()
+            return if crate::d1::retryable(&e.to_string()) {
+                Ok(ConfirmSkipOutcome::Conflict)
             } else {
-                unknown()
-            });
+                Err(unknown())
+            };
         }
-        Ok(o)
+        Ok(ConfirmSkipOutcome::Skipped)
     }
     pub(crate) fn pending_occurrence_guard(
         &self,
@@ -275,6 +308,6 @@ impl D1Accounting {
         registration: bool,
     ) -> AppResult<D1PreparedStatement> {
         // 第一段では再登録を提供しない。関連記録・請求なしが一つでもあれば新規登録しない。
-        self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM billing_occurrences o JOIN billing_rules r ON r.guild=o.guild AND r.no=o.rule WHERE o.guild=?1 AND o.rule=?2 AND o.month=?3 AND r.kind='variable') AND (NOT EXISTS(SELECT 1 FROM billing_occurrence_records WHERE guild=?1 AND rule=?2 AND month=?3) OR (?4=0 AND EXISTS(SELECT 1 FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record JOIN record_changes c ON c.guild=e.guild AND c.confirmation=e.confirmation WHERE r.guild=?1 AND r.rule=?2 AND r.month=?3 AND e.seq=(SELECT MAX(seq) FROM ledger_events WHERE guild=r.guild AND record=r.record) AND e.kind='expense_cancelled' AND c.reason_preset IS NOT 'no_charge'))) AND NOT EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3) AND (?4=0 OR NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3)))", &[self.g(),number(o.rule.get())?,o.month.to_string().into(),number(u64::from(registration))?])
+        self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM billing_occurrences o JOIN billing_rules r ON r.guild=o.guild AND r.no=o.rule WHERE o.guild=?1 AND o.rule=?2 AND o.month=?3 AND r.kind='variable') AND (NOT EXISTS(SELECT 1 FROM billing_occurrence_records WHERE guild=?1 AND rule=?2 AND month=?3) OR (?4=0 AND EXISTS(SELECT 1 FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record JOIN record_changes c ON c.guild=e.guild AND c.confirmation=e.confirmation WHERE r.guild=?1 AND r.rule=?2 AND r.month=?3 AND e.seq=(SELECT MAX(seq) FROM ledger_events WHERE guild=r.guild AND record=r.record) AND e.kind='expense_cancelled' AND c.reason_preset IS NOT 'no_charge'))) AND NOT EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3) AND (?4=0 OR NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3)))", &[self.g(), number(o.rule.get())?, o.month.to_string().into(), number(u64::from(registration))?])
     }
 }
