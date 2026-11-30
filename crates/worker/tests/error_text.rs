@@ -132,6 +132,18 @@ fn every_app_error_shows_the_message_of_its_locale_key() {
             Settlement(SettlementError::ClosedChanged),
             "settlement.closed_changed",
         ),
+        (
+            Billing(BillingFlowError::InvalidSchedule),
+            "billing.invalid_schedule",
+        ),
+        (
+            Billing(BillingFlowError::InvalidEnding),
+            "billing.invalid_ending",
+        ),
+        (
+            Billing(BillingFlowError::AlreadyEnded),
+            "billing.already_ended",
+        ),
         (Members(MembersError::None), "member.none"),
         (Members(MembersError::ReadFailed), "member.read_failed"),
         (Bot(BotError::InvalidSettings), "bot.invalid_settings"),

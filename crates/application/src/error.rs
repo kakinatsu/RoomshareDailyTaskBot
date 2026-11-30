@@ -19,6 +19,7 @@ pub enum AppError {
     Change(ChangeError),
     Form(FormError),
     Settlement(SettlementError),
+    Billing(BillingFlowError),
     Members(MembersError),
     Bot(BotError),
     /// この画面からは操作できない（メニューから開き直す）。
@@ -140,6 +141,16 @@ pub enum SettlementError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BillingFlowError {
+    /// 周期・最初の対象月・初回処理予定日のいずれかが規則に合わない。
+    InvalidSchedule,
+    /// 終了の最後の対象月が最初の対象月より前か、周期に合わない。
+    InvalidEnding,
+    /// すでに終了している定期設定をもう一度終了しようとした。
+    AlreadyEnded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MembersError {
     /// 会計メンバーがいない。
     None,
@@ -206,6 +217,11 @@ impl From<FormError> for AppError {
 impl From<SettlementError> for AppError {
     fn from(e: SettlementError) -> Self {
         Self::Settlement(e)
+    }
+}
+impl From<BillingFlowError> for AppError {
+    fn from(e: BillingFlowError) -> Self {
+        Self::Billing(e)
     }
 }
 impl From<MembersError> for AppError {

@@ -354,7 +354,7 @@ pub async fn respond(mut request: Request, env: Env, ctx: Context) -> Result<Res
     }
     if id.starts_with("v1:r:") && !id.ends_with(":cancel") {
         if let Some(channel) = ChannelId::parse(&channel) {
-            match crate::billing_http::intercept_draft(&application, channel).await {
+            match crate::billing_http::intercept_draft(&application, &env, channel).await {
                 Ok(Some(screen)) => return Response::from_json(&callback(update_kind, screen)),
                 Ok(None) => {}
                 Err(error) => {
