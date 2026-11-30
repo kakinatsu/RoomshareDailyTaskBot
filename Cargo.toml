@@ -1,0 +1,16 @@
+# すべての crate をまとめるワークスペース。Workers の入口（wasm の cdylib）は crates/worker。
+[workspace]
+resolver = "2"
+members = [
+    "crates/domain",
+    "crates/application",
+    "crates/persistence",
+    "crates/presentation",
+    "crates/worker",
+]
+
+# Workers に載せる wasm の大きさを抑える。
+[profile.release]
+opt-level = "s"
+lto = true
+

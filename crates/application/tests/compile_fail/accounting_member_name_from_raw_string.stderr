@@ -1,0 +1,13 @@
+error[E0308]: mismatched types
+ --> tests/compile_fail/accounting_member_name_from_raw_string.rs:7:21
+  |
+7 |     Member::new(id, String::from("利用者"), None, Participation::Active);
+  |     -----------     ^^^^^^^^^^^^^^^^^^^^^^ expected `DisplayName`, found `String`
+  |     |
+  |     arguments to this function are incorrect
+  |
+note: associated function defined here
+ --> src/record.rs
+  |
+  |     pub fn new(
+  |            ^^^

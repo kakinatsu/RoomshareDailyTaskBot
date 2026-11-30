@@ -1,0 +1,17 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/compile_fail/task_title_without_validation.rs:5:13
+  |
+5 |     let _ = Title(String::new());
+  |             ^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> src/task.rs
+  |
+  | pub struct Title(String);
+  |                  ^^^^^^ private field
+help: consider importing one of these unit variants instead
+  |
+2 + use roomshare_domain::expense::ExpenseInputError::Title;
+  |
+2 + use roomshare_domain::task::InputError::Title;
+  |

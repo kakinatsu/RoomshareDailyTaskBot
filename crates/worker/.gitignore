@@ -1,0 +1,7 @@
+/build/
+/.wrangler/
+/commands.discord.json
+/members.local.sql
+.dev.vars*
+!.dev.vars.example
+wrangler.local.toml

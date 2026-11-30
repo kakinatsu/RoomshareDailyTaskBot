@@ -1,0 +1,5 @@
+error[E0616]: field `name` of struct `roomshare_application::record::Member` is private
+ --> tests/compile_fail/accounting_member_edited_from_outside.rs:5:12
+  |
+5 |     member.name = name;
+  |            ^^^^ private field

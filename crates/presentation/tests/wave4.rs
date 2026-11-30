@@ -1,0 +1,689 @@
+#![allow(clippy::unwrap_used)]
+use roomshare_application::billing::*;
+use roomshare_application::draft::ConfirmationId;
+use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+use roomshare_application::record::{self, Delivery, Receipt, ReceiptKind, RecordForm};
+use roomshare_domain::{
+    ledger::{RecordKey, RecordNo},
+    member::DiscordUserId,
+    time::Timestamp,
+};
+use serde_json::{json, Value};
+
+use roomshare_application::record::Member;
+use roomshare_domain::{billing::*, expense::ExpenseForm, expense::SplitMethod, MemberId};
+use roomshare_presentation::{billing as ui, discord::*, record::validate_message};
+
+fn members() -> Vec<Member> {
+    vec![Member::new(
+        MemberId::parse("M-1").unwrap(),
+        roomshare_domain::member::DisplayName::parse("なつ").unwrap(),
+        None,
+        roomshare_domain::member::Participation::Active,
+    )]
+}
+fn rule(no: u64) -> BillingRule {
+    BillingRule {
+        no: BillingRuleNo::new(no).unwrap(),
+        terms: BillingInput {
+            kind: BillingKind::Variable,
+            expense: ExpenseForm {
+                title: "電気代".into(),
+                payer: "M-1".into(),
+                participants: vec!["M-1".into()],
+                split: Some(SplitMethod::Equal),
+                ..Default::default()
+            },
+            interval: "1".into(),
+            first_month: "2026-11".into(),
+            first_run: "2026-11-25".into(),
+        }
+        .validate(&members())
+        .unwrap(),
+        ending: None,
+    }
+}
+
+#[test]
+fn 空の一覧は新規作成と会計メニューへの入口を示す() {
+    let v = ui::list(&[], 0).unwrap();
+    check(&v);
+    assert_eq!(
+        v,
+        json!({"content":"","embeds":[{"title":"定期支払い","description":"定期支払いはまだありません。","color":COLOR_ACCOUNTING}],"components":[
+        {"type":1,"components":[{"type":2,"style":1,"label":"新しく作る","custom_id":"v1:b:new"}]},
+        {"type":1,"components":[{"type":2,"style":2,"label":"会計メニューに戻る","custom_id":"v1:n:account"}]}
+    ],"allowed_mentions":{"parse":[]}})
+    );
+}
+#[test]
+fn 一覧は十件区切りで状態とidを省き選択メニューを使う() {
+    for (count, title) in [
+        (10, "定期支払い（1/1ページ）"),
+        (11, "定期支払い（1/2ページ）"),
+    ] {
+        let rows = (1..=count).map(|n| (rule(n), None)).collect::<Vec<_>>();
+        let v = ui::list(&rows, 0).unwrap();
+        check(&v);
+        assert_eq!(v["embeds"][0]["color"], COLOR_ACCOUNTING);
+        assert_eq!(v["embeds"][0]["title"], title);
+        let description = v["embeds"][0]["description"].as_str().unwrap();
+        assert!(!description.contains("有効"));
+        assert!(!description.contains("R-"));
+        assert_eq!(description.lines().count(), 10);
+        assert_eq!(
+            v["components"][0]["components"][0]["custom_id"],
+            "v1:b:list:pick"
+        );
+        assert_eq!(
+            v["components"][0]["components"][0]["options"]
+                .as_array()
+                .unwrap()
+                .len(),
+            10
+        );
+    }
+}
+
+fn body(v: &Value) -> String {
+    v["embeds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["description"].as_str().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("")
+}
+fn components(v: &Value) -> Vec<&Value> {
+    v["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|r| r["components"].as_array().unwrap())
+        .collect()
+}
+fn check(v: &Value) {
+    validate_message(v).unwrap();
+    assert!(v["components"].as_array().unwrap().len() <= 5);
+    for c in v.to_string().chars() {
+        assert!(!('\u{1f300}'..='\u{1faff}').contains(&c), "{c}");
+        assert!(
+            !('\u{2600}'..='\u{27bf}').contains(&c) || ['✅', '⚠', '❌'].contains(&c),
+            "{c}"
+        );
+    }
+    for c in components(v).into_iter().filter(|c| c["type"] == 2) {
+        assert!(!c["label"].as_str().unwrap().contains('✅'));
+    }
+}
+fn input(kind: BillingKind) -> BillingInput {
+    BillingInput {
+        kind,
+        expense: ExpenseForm {
+            amount: "1000".into(),
+            ..rule(1).terms.form()
+        },
+        interval: "1".into(),
+        first_month: "2026-11".into(),
+        first_run: "2026-11-25".into(),
+    }
+}
+fn session(stage: BillingStage) -> BillingSession {
+    BillingSession {
+        id: SessionId::from_bytes([1; 16]),
+        guild: GuildId::parse("1").unwrap(),
+        actor: DiscordUserId::parse("1").unwrap(),
+        channel: ChannelId::parse("1").unwrap(),
+        expires: Timestamp::from_unix_millis(1795597200000).unwrap(),
+        guard: None,
+        input: input(BillingKind::Fixed),
+        members: members(),
+        stage,
+        roster_version: 0,
+    }
+}
+fn month(offset: u32) -> BillingMonth {
+    BillingMonth::parse("2026-11")
+        .unwrap()
+        .advance(offset)
+        .unwrap()
+}
+fn receipt(n: u64) -> Receipt {
+    Receipt {
+        recurring: None,
+        kind: ReceiptKind::Registered {
+            record: RecordKey::parse(&format!("record{n}")).unwrap(),
+            no: Some(RecordNo::new(n).unwrap()),
+        },
+        confirmation: ConfirmationId::restore("confirmation").unwrap(),
+        guard: None,
+        preview: record::calculate(
+            &RecordForm::Expense(input(BillingKind::Fixed).expense),
+            &members(),
+        )
+        .unwrap(),
+        at: session(BillingStage::Confirm).expires,
+        delivery: Delivery::Sent,
+    }
+}
+#[test]
+fn 終了済み一覧は固定額と状態を一行で示し選択肢の長い件名を安全に縮める() {
+    let mut r = rule(1);
+    let mut i = input(BillingKind::Fixed);
+    i.expense.title = "𠮷".repeat(100);
+    r.terms = i.validate(&members()).unwrap();
+    r.ending = Some(month(0));
+    let v = ui::list(&[(r, None)], 0).unwrap();
+    check(&v);
+    assert!(body(&v).contains("（終了済み）・1,000円・次の予定なし"));
+    let select = &v["components"][0]["components"][0];
+    assert_eq!(select["placeholder"], "詳しく見る定期支払いを選ぶ");
+    assert_eq!(select["options"][0]["description"], "固定型・1,000円");
+    assert!(
+        select["options"][0]["label"]
+            .as_str()
+            .unwrap()
+            .encode_utf16()
+            .count()
+            <= 100
+    );
+    assert!(select["options"][0]["label"]
+        .as_str()
+        .unwrap()
+        .ends_with("…（終了済み）"));
+}
+#[test]
+fn 一覧の二ページ目と範囲外指定は十一件目と補正したページを示す() {
+    let rows = (1..=11).map(|n| (rule(n), None)).collect::<Vec<_>>();
+    for page in [1, usize::MAX] {
+        let v = ui::list(&rows, page).unwrap();
+        check(&v);
+        assert_eq!(v["embeds"][0]["title"], "定期支払い（2/2ページ）");
+        assert_eq!(
+            v["components"][0]["components"][0]["options"],
+            json!([{"label":"電気代","description":"変動・1か月ごと","value":"v1:b:detail:11"}])
+        );
+        assert_eq!(
+            v["components"][2]["components"][0]["custom_id"],
+            "v1:b:list:0"
+        );
+    }
+}
+#[test]
+fn 詳細は十五件を一つの選択欄にまとめ主操作と終了と戻るを分ける() {
+    let r = rule(1);
+    let waiting = (0..5)
+        .map(|n| (month(n), OccurrenceState::Pending))
+        .collect::<Vec<_>>();
+    let recent = (5..15)
+        .map(|n| (month(n), receipt(u64::from(n)), OccurrenceState::Registered))
+        .collect::<Vec<_>>();
+    let v = ui::detail(&r, None, &recent, &waiting, Delivery::Sent, 0).unwrap();
+    check(&v);
+    assert_eq!(v["embeds"][0]["title"], "電気代");
+    assert!(body(&v).ends_with("-# ID: R-1"));
+    let select = &v["components"][0]["components"][0];
+    assert_eq!(select["custom_id"], "v1:b:detail:pick");
+    assert_eq!(select["placeholder"], "請求回・明細を選ぶ");
+    let options = select["options"].as_array().unwrap();
+    assert_eq!(options.len(), 15);
+    for o in options {
+        assert!(!o.to_string().contains("<t:"));
+        assert!(!o.to_string().contains("<@"));
+        assert!(!o.to_string().contains("R-"));
+        assert!(!o.to_string().contains("E-"));
+    }
+    assert_eq!(v["components"][1]["components"][0]["style"], 1);
+    assert_eq!(v["components"][2]["components"][0]["style"], 4);
+    assert_eq!(
+        v["components"][3]["components"][0]["label"],
+        "定期支払いに戻る"
+    );
+}
+#[test]
+fn 詳細の重複した請求回と明細は選択肢で一度だけ示す() {
+    let r = rule(1);
+    let recent = vec![(month(0), receipt(1), OccurrenceState::Registered); 2];
+    let waiting = vec![(month(1), OccurrenceState::Pending); 2];
+    let v = ui::detail(&r, None, &recent, &waiting, Delivery::Pending, 0).unwrap();
+    check(&v);
+    assert_eq!(
+        v["components"][0]["components"][0]["options"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+#[test]
+fn 終了済み詳細は灰色で終了ボタンを出さない() {
+    let mut r = rule(1);
+    r.ending = Some(month(0));
+    let v = ui::detail(&r, None, &[], &[], Delivery::Sent, 0).unwrap();
+    check(&v);
+    assert_eq!(v["embeds"][0]["title"], "電気代（終了済み）");
+    assert_eq!(v["embeds"][0]["color"], COLOR_MUTED);
+    assert_eq!(
+        components(&v)
+            .iter()
+            .filter(|b| b["label"] == "終了する")
+            .count(),
+        0
+    );
+}
+#[test]
+fn 比率と個別金額には保存済みの表示名を使い同名だけidを添える() {
+    for (split, second, expected) in [
+        (SplitMethod::Ratio, "たろう", "比率 なつ:1、たろう:2"),
+        (
+            SplitMethod::Ratio,
+            "なつ",
+            "比率 なつ（M-1）:1、なつ（M-2）:2",
+        ),
+        (
+            SplitMethod::Amounts,
+            "たろう",
+            "個別金額 なつ:400円、たろう:600円",
+        ),
+    ] {
+        let mut people = members();
+        people.push(Member::new(
+            MemberId::parse("M-2").unwrap(),
+            roomshare_domain::member::DisplayName::parse(second).unwrap(),
+            None,
+            roomshare_domain::member::Participation::Active,
+        ));
+        let mut i = input(BillingKind::Variable);
+        i.expense.split = Some(split);
+        i.expense.participants.push("M-2".into());
+        i.expense.ratios = [("M-1".into(), "1".into()), ("M-2".into(), "2".into())].into();
+        i.expense.amounts = [("M-1".into(), "400".into()), ("M-2".into(), "600".into())].into();
+        let r = BillingRule {
+            terms: i.validate(&people).unwrap(),
+            ..rule(1)
+        };
+        let v = ui::detail(&r, None, &[], &[], Delivery::Sent, 0).unwrap();
+        check(&v);
+        assert!(body(&v).contains(expected), "{}", body(&v));
+        let request = ui::request(&r, r.occurrence(month(0)).unwrap(), &people).unwrap();
+        check(&request);
+        assert!(body(&request).contains(expected));
+    }
+}
+#[test]
+fn 請求回一覧は五件区切りの総ページ数と対象月選択と末尾idを示す() {
+    for (total, page, count, title) in [
+        (0, 0, 0, "電気代の請求回"),
+        (5, 0, 5, "電気代の請求回（1/1ページ）"),
+        (6, 0, 5, "電気代の請求回（1/2ページ）"),
+        (6, 1, 1, "電気代の請求回（2/2ページ）"),
+    ] {
+        let r = rule(1);
+        let rows = (0..count)
+            .map(|n| (r.occurrence(month(n)).unwrap(), OccurrenceState::Pending))
+            .collect::<Vec<_>>();
+        let v = ui::occurrences(r.no, "電気代", &rows, total, page).unwrap();
+        check(&v);
+        assert_eq!(v["embeds"][0]["title"], title);
+        assert!(body(&v).ends_with("-# ID: R-1"));
+        assert_eq!(body(&v).matches("R-1").count(), 1);
+        assert_eq!(
+            components(&v)
+                .into_iter()
+                .filter(|c| c["type"] == 3)
+                .flat_map(|c| c["options"].as_array().unwrap())
+                .count(),
+            usize::try_from(count).unwrap()
+        );
+    }
+}
+#[test]
+fn 請求回詳細は状態色を変え終了境界後の登録を出さず請求なしは残す() {
+    for (state, color, labels) in [
+        (
+            OccurrenceState::Pending,
+            COLOR_ACCOUNTING,
+            vec!["今回は請求なし", "定期支払いに戻る"],
+        ),
+        (
+            OccurrenceState::Registered,
+            COLOR_SUCCESS,
+            vec!["定期支払いに戻る"],
+        ),
+        (
+            OccurrenceState::NoCharge,
+            COLOR_MUTED,
+            vec!["定期支払いに戻る"],
+        ),
+        (
+            OccurrenceState::Cancelled,
+            COLOR_DANGER,
+            vec!["今回は請求なし", "定期支払いに戻る"],
+        ),
+    ] {
+        let mut r = rule(1);
+        r.ending = Some(month(0));
+        let o = r.occurrence(month(1)).unwrap();
+        let v = ui::occurrence_detail(&r, o, state, None, 0).unwrap();
+        check(&v);
+        assert_eq!(v["embeds"][0]["title"], "電気代（2026年12月分）");
+        assert_eq!(v["embeds"][0]["color"], color);
+        assert!(body(&v).ends_with("-# ID: R-1"));
+        assert!(body(&v).contains("2026年11月分までで終了"));
+        assert_eq!(
+            components(&v)
+                .iter()
+                .map(|b| b["label"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            labels
+        );
+    }
+}
+#[test]
+fn 作成確認は黄で緑確定と灰修正と赤破棄を別行にする() {
+    let s = session(BillingStage::Confirm);
+    let v = ui::confirmation(&s, s.expires).unwrap();
+    check(&v);
+    assert_eq!(v["embeds"][0]["title"], "定期支払いの作成確認");
+    assert_eq!(v["embeds"][0]["color"], COLOR_CONFIRM);
+    assert_eq!(
+        v["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["components"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["style"].as_u64().unwrap())
+                .collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        vec![vec![3], vec![2, 2], vec![4]]
+    );
+    assert!(!body(&v).contains("R-"));
+}
+#[test]
+fn 終了確認は赤で境界後の件数と対象月と不可逆の注意を示す() {
+    let v = ui::end_confirmation(
+        &session(BillingStage::EndConfirm(
+            BillingRuleNo::new(1).unwrap(),
+            month(0),
+        )),
+        &[month(1)],
+        0,
+    )
+    .unwrap();
+    check(&v);
+    assert_eq!(v["embeds"][0]["color"], COLOR_DANGER);
+    assert_eq!(v["embeds"][0]["title"], "⚠️ 定期支払いの終了確認");
+    assert!(body(&v).contains("1件（2026-12）"));
+    assert!(body(&v).contains("変更・一時停止・再開・終了のやり直しができません"));
+    assert!(body(&v).ends_with("-# ID: R-1"));
+    assert_eq!(v["components"][0]["components"][0]["style"], 4);
+    assert_eq!(v["components"][1]["components"][0]["style"], 2);
+}
+#[test]
+fn 請求なし確認は黄で赤確定と入口別の戻りを分ける() {
+    let r = rule(1);
+    let o = r.occurrence(month(0)).unwrap();
+    for (detail, label, route) in [
+        (true, "請求回に戻る", "v1:b:occurrence:1:2026-11"),
+        (false, "やめる", "v1:b:quit"),
+    ] {
+        let v = ui::skip_confirmation(&r, o, "session", detail).unwrap();
+        check(&v);
+        assert_eq!(v["embeds"][0]["title"], "⚠️ 請求なしの確認");
+        assert_eq!(v["embeds"][0]["color"], COLOR_CONFIRM);
+        assert_eq!(v["components"][0]["components"][0]["style"], 4);
+        assert_eq!(v["components"][1]["components"][0]["label"], label);
+        assert_eq!(v["components"][1]["components"][0]["custom_id"], route);
+        assert!(body(&v).contains("立替も残高の変更もありません"));
+        assert!(body(&v).ends_with("-# ID: R-1"));
+    }
+}
+#[test]
+fn 全準備画面と公開投稿と解決結果は通知先と表示の契約を満たす() {
+    let r = rule(1);
+    let o = r.occurrence(month(0)).unwrap();
+    for v in [
+        ui::choose_kind(),
+        ui::ready(&session(BillingStage::Schedule)),
+        ui::created(&r).unwrap(),
+        ui::resolved_request(&r, o, false, "金額：1,000円").unwrap(),
+        ui::resolved_request(&r, o, true, "請求なし").unwrap(),
+        problem("入力を確認してください"),
+    ] {
+        check(&v);
+        assert_eq!(v["allowed_mentions"], json!({"parse":[]}));
+        assert!(!v.to_string().contains("R-1"));
+    }
+    for (skipped, title, color) in [
+        (false, "✅ 電気代（2026年11月分）", COLOR_SUCCESS),
+        (true, "電気代（2026年11月分）", COLOR_MUTED),
+    ] {
+        let v = ui::resolved_request(&r, o, skipped, "結果").unwrap();
+        assert_eq!(v["embeds"][0]["title"], title);
+        assert_eq!(v["embeds"][0]["color"], color);
+        assert_eq!(v["content"], "");
+        assert_eq!(v["components"], json!([]));
+    }
+}
+#[test]
+fn 定期モーダルは全入力段階で検証を通り金額と予定に入力例がある() {
+    for (stage, examples) in [
+        (
+            BillingStage::Schedule,
+            vec![
+                ("amount", "例：12000"),
+                ("interval", "例：1"),
+                ("first_month", "例：2026-11"),
+                ("first_run", "例：2026-11-25"),
+            ],
+        ),
+        (BillingStage::People, vec![("amount", "例：1200")]),
+        (BillingStage::Ratio, vec![("share0", "例：1")]),
+        (BillingStage::Amounts, vec![("share0", "例：1200")]),
+        (
+            BillingStage::End(BillingRuleNo::new(1).unwrap()),
+            vec![("last_month", "例：2026-11")],
+        ),
+    ] {
+        let v = ui::modal(&session(stage)).unwrap();
+        roomshare_presentation::record::validate_modal(&v).unwrap();
+        for (id, example) in examples {
+            let c = &v["components"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["component"]["custom_id"] == id)
+                .unwrap()["component"];
+            assert_eq!(c["placeholder"], example);
+            assert!(c["placeholder"].as_str().unwrap().encode_utf16().count() <= 100);
+        }
+    }
+    let s = ui::shared_session(&session(BillingStage::People));
+    let v = ui::amount_modal(&record::FormSession {
+        input: RecordForm::Recurring(
+            rule(1).occurrence(month(0)).unwrap(),
+            input(BillingKind::Fixed).expense,
+        ),
+        ..s
+    })
+    .unwrap();
+    roomshare_presentation::record::validate_modal(&v).unwrap();
+    assert_eq!(v["components"][0]["component"]["placeholder"], "例：12000");
+}
+#[test]
+fn 立替と残高調整の金額欄は例を示し長過ぎる例は検証で拒む() {
+    let s = ui::shared_session(&session(BillingStage::People));
+    let adjustment = RecordForm::Adjustment(record::AdjustmentDraft {
+        form: roomshare_domain::adjustment::AdjustmentForm {
+            increase: "M-1".into(),
+            decrease: "M-2".into(),
+            amount: "1000".into(),
+            reason: "調整".into(),
+        },
+        reference: None,
+    });
+    for input in [s.input.clone(), adjustment] {
+        let v = roomshare_presentation::record::modal(&record::FormSession { input, ..s.clone() })
+            .unwrap();
+        roomshare_presentation::record::validate_modal(&v).unwrap();
+        assert_eq!(
+            v["components"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["component"]["custom_id"] == "amount")
+                .unwrap()["component"]["placeholder"],
+            "例：1200"
+        );
+    }
+    let mut v = roomshare_presentation::record::modal(&s).unwrap();
+    v["components"][1]["component"]["placeholder"] = json!("a".repeat(101));
+    assert!(roomshare_presentation::record::validate_modal(&v).is_err());
+}
+
+#[test]
+fn 長い詳細と確認も表示ページを往復でき五行以内で末尾idを保つ() {
+    let mut s = session(BillingStage::Confirm);
+    s.members = (1..=25)
+        .map(|n| {
+            Member::new(
+                MemberId::parse(&format!("M-{n}")).unwrap(),
+                roomshare_domain::member::DisplayName::parse(
+                    &(format!("{}{:02}", "𠮷".repeat(30), n)),
+                )
+                .unwrap(),
+                None,
+                roomshare_domain::member::Participation::Active,
+            )
+        })
+        .collect();
+    s.input.expense.amount = "9".repeat(100);
+    s.input.expense.participants = s
+        .members
+        .iter()
+        .map(|m| m.id().as_str().to_owned())
+        .collect();
+    let r = BillingRule {
+        terms: s.input.validate(&s.members).unwrap(),
+        ..rule(1)
+    };
+    let first = ui::detail(&r, None, &[], &[], Delivery::Pending, 0).unwrap();
+    check(&first);
+    assert!(body(&first).ends_with("-# ID: R-1"));
+    let next = components(&first)
+        .into_iter()
+        .find(|b| b["label"] == "次のページ")
+        .unwrap();
+    assert!(next["custom_id"]
+        .as_str()
+        .unwrap()
+        .starts_with("v1:b:detailtext:1:"));
+    let last = ui::detail(&r, None, &[], &[], Delivery::Pending, usize::MAX).unwrap();
+    check(&last);
+    assert!(body(&last).ends_with("-# ID: R-1"));
+    assert!(components(&last).iter().any(|b| b["label"] == "前のページ"));
+    for page in [0, usize::MAX] {
+        let v = ui::confirmation_page(&s, s.expires, page).unwrap();
+        check(&v);
+        assert!(components(&v)
+            .iter()
+            .any(|b| b["label"] == "次のページ" || b["label"] == "前のページ"));
+    }
+}
+#[test]
+fn 長い終了確認も全ページで境界を照合できる() {
+    let s = session(BillingStage::EndConfirm(
+        BillingRuleNo::new(1).unwrap(),
+        month(0),
+    ));
+    let after = (1..1000).map(month).collect::<Vec<_>>();
+    for page in [0, 1, usize::MAX] {
+        let v = ui::end_confirmation(&s, &after, page).unwrap();
+        check(&v);
+        assert_eq!(v["embeds"][0]["color"], COLOR_DANGER);
+        assert!(body(&v).ends_with("-# ID: R-1"));
+        assert!(components(&v)
+            .iter()
+            .any(|b| b["label"] == "次のページ" || b["label"] == "前のページ"));
+    }
+}
+#[test]
+fn 選択肢内に日時とメンション構文を持つ件名も生の構文を渡さない() {
+    let mut i = input(BillingKind::Fixed);
+    i.expense.title = "水道 <@123> <t:123:f>".into();
+    let r = BillingRule {
+        terms: i.validate(&members()).unwrap(),
+        ..rule(1)
+    };
+    let next = r.terms.schedule().occurrence(month(0)).unwrap();
+    let v = ui::list(&[(r, Some(next))], 0).unwrap();
+    check(&v);
+    let select = &v["components"][0]["components"][0];
+    assert!(!select.to_string().contains("<@"));
+    assert!(!select.to_string().contains("<t:"));
+    assert_eq!(select["options"][0]["label"], "水道 ＜@123＞ ＜t:123:f＞");
+}
+
+#[test]
+fn 境界内の請求回は青い登録と灰色の明細と別行の赤い請求なしを示す() {
+    let r = rule(1);
+    let v = ui::occurrence_detail(
+        &r,
+        r.occurrence(month(0)).unwrap(),
+        OccurrenceState::Pending,
+        Some("record"),
+        0,
+    )
+    .unwrap();
+    check(&v);
+    assert_eq!(
+        v["components"],
+        json!([
+            {"type":1,"components":[{"type":2,"style":1,"label":"金額を登録","custom_id":"v1:b:register:1:2026-11"},{"type":2,"style":2,"label":"詳細","custom_id":"v1:e:detail:record"}]},
+            {"type":1,"components":[{"type":2,"style":4,"label":"今回は請求なし","custom_id":"v1:b:skipdetail:1:2026-11"}]},
+            {"type":1,"components":[{"type":2,"style":2,"label":"定期支払いに戻る","custom_id":"v1:b:detail:1"}]}
+        ])
+    );
+}
+#[test]
+fn 複数月の依頼は対象範囲を示し通知を本文の支払者だけに許す() {
+    let mut i = input(BillingKind::Variable);
+    i.interval = "2".into();
+    let mut people = members();
+    people[0] = Member::new(
+        people[0].id().clone(),
+        people[0].name().clone(),
+        DiscordUserId::parse("123"),
+        people[0].participation(),
+    );
+    let r = BillingRule {
+        terms: i.validate(&people).unwrap(),
+        ..rule(1)
+    };
+    let v = ui::request(&r, r.occurrence(month(0)).unwrap(), &people).unwrap();
+    validate_message(&v).unwrap();
+    assert_eq!(
+        v,
+        json!({"content":"<@123>","embeds":[{"title":"金額の登録をお願いします：電気代","description":"対象：2026年11〜12月分\n支払った人：なつ\n負担する人：なつ\n分け方：均等","color":COLOR_ACCOUNTING}],"allowed_mentions":{"parse":[],"users":["123"]},"components":[{"type":1,"components":[{"type":2,"style":1,"label":"金額を登録","custom_id":"v1:b:register:1:2026-11"},{"type":2,"style":2,"label":"今回は請求なし","custom_id":"v1:b:skip:1:2026-11"}]}]})
+    );
+}
+
+#[test]
+fn 保存された件名に改行があっても一覧の一件は一行に収まる() {
+    let mut i = input(BillingKind::Fixed);
+    i.expense.title = "電気\n基本料\r調整".into();
+    let r = BillingRule {
+        terms: i.validate(&members()).unwrap(),
+        ..rule(1)
+    };
+    let v = ui::list(&[(r, None)], 0).unwrap();
+    check(&v);
+    assert_eq!(body(&v), "電気 基本料 調整・1,000円・次の予定なし");
+    assert_eq!(
+        v["components"][0]["components"][0]["options"][0]["label"],
+        "電気 基本料 調整"
+    );
+}

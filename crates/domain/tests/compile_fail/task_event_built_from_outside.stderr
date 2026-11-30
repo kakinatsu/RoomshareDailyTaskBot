@@ -1,0 +1,15 @@
+error[E0451]: fields `actor`, `kind`, `at`, `before` and `after` of struct `TaskEvent` are private
+  --> tests/compile_fail/task_event_built_from_outside.rs:9:9
+   |
+ 8 |     TaskEvent {
+   |     --------- in this type
+ 9 |         actor,
+   |         ^^^^^ private field
+10 |         kind: TaskEventKind::Edit,
+   |         ^^^^ private field
+11 |         at: Timestamp::from_signed_unix_millis(0),
+   |         ^^ private field
+12 |         before: Some(other),
+   |         ^^^^^^ private field
+13 |         after: task,
+   |         ^^^^^ private field

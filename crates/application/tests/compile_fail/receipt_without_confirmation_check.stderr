@@ -1,0 +1,9 @@
+error[E0451]: fields `workspace` and `confirmation` of struct `roomshare_application::draft::Ready` are private
+  --> tests/compile_fail/receipt_without_confirmation_check.rs:20:9
+   |
+19 |     let ready = Ready {
+   |                 ----- in this type
+20 |         workspace,
+   |         ^^^^^^^^^ private field
+21 |         confirmation,
+   |         ^^^^^^^^^^^^ private field

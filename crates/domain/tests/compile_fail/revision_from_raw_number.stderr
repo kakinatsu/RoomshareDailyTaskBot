@@ -1,0 +1,11 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/compile_fail/revision_from_raw_number.rs:6:13
+  |
+6 |     let _ = Revision(NonZeroU64::MIN);
+  |             ^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> src/revision.rs
+  |
+  | pub struct Revision(NonZeroU64);
+  |                     ^^^^^^^^^^ private field

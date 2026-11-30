@@ -1,0 +1,13 @@
+error[E0451]: fields `seq`, `kind`, `record` and `link` of struct `LedgerEntry` are private
+  --> tests/compile_fail/ledger_entry_built_from_outside.rs:8:9
+   |
+ 7 |     LedgerEntry {
+   |     ----------- in this type
+ 8 |         seq,
+   |         ^^^ private field
+ 9 |         kind: EntryKind::SettlementConfirmed,
+   |         ^^^^ private field
+10 |         record: None,
+   |         ^^^^^^ private field
+11 |         link: Link::None,
+   |         ^^^^ private field

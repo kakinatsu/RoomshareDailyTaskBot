@@ -1,0 +1,16 @@
+{
+  "name": "roomshare-daily-task-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node crates/worker/build.mjs",
+    "test": "node --test crates/worker/tests/*.test.mjs",
+    "check": "wrangler deploy --config crates/worker/wrangler.toml --dry-run",
+    "test:docs": "python scripts/check_docs.py all",
+    "test:core": "python scripts/check_core_purity.py && cargo test -p roomshare-domain -p roomshare-application --locked"
+  },
+  "devDependencies": {
+    "wrangler": "4.157.0"
+  }
+}

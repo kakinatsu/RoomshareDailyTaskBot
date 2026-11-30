@@ -1,0 +1,5 @@
+error[E0616]: field `members` of struct `Roster` is private
+ --> tests/compile_fail/roster_edited_from_outside.rs:6:20
+  |
+6 |     let _ = roster.members;
+  |                    ^^^^^^^ private field

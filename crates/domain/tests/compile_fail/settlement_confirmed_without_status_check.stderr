@@ -1,0 +1,11 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/compile_fail/settlement_confirmed_without_status_check.rs:6:5
+  |
+6 |     OpenSettlement(())
+  |     ^^^^^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> src/settlement.rs
+  |
+  | pub struct OpenSettlement(());
+  |                           ^^ private field

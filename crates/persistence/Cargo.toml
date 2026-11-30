@@ -1,0 +1,39 @@
+[package]
+name = "roomshare-persistence"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+# 保存層。アプリ層の保存先（trait）を D1 で実装し、保存形式（JSON）との変換を持つ。
+# 変換は Worker なしで試験できるように、D1 の読み書き（wasm32 のときだけ作る）と分ける。
+[features]
+test-support = []
+
+[dev-dependencies]
+proptest = "1"
+
+[dependencies]
+roomshare-domain = { path = "../domain" }
+roomshare-application = { path = "../application" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+num-traits = "0.2"
+num-bigint = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+worker = { version = "=0.8.7", features = ["d1"] }
+
+# コーディング方針（docs/implementation/コーディング方針.md）の機械による検査。
+# 試験のコードでは外す（lib.rs の cfg_attr）。
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+as_conversions = "deny"
+arithmetic_side_effects = "deny"
+wildcard_enum_match_arm = "deny"

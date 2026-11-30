@@ -1,0 +1,6 @@
+# Rust の版を固定する。CI（.github/workflows/worker.yml）と同じ版。
+# 「コンパイルできないこと」の試験（tests/compile_fail/*.stderr）は、この版のエラー文で固定している。
+[toolchain]
+channel = "1.91.0"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]

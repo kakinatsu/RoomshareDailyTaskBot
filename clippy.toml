@@ -1,0 +1,3 @@
+# 有理数と多倍長整数の演算は溢れないので、溢れる算術の検査（arithmetic_side_effects）から外す。
+# 64 ビットまでの整数などの演算は、これまでどおり検査する。
+arithmetic-side-effects-allowed = ["num_bigint::BigInt", "num_rational::Ratio"]

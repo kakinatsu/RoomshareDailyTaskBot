@@ -1,0 +1,67 @@
+name: Worker
+# コードに関わる変更だけで実行する（文書だけの変更では実行しない）
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'clippy.toml'
+      - 'rust-toolchain.toml'
+      - 'scripts/check_core_purity.py'
+      - 'scripts/test_check_core_purity.py'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/worker.yml'
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'clippy.toml'
+      - 'rust-toolchain.toml'
+      - 'scripts/check_core_purity.py'
+      - 'scripts/test_check_core_purity.py'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/worker.yml'
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.91.0'
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # 業務の規則（domain）と手順（application）が、serde・Worker・D1 に依存していないこと
+      - run: python3 -m unittest discover -s scripts -p 'test_check_core_purity.py'
+      - run: python3 scripts/check_core_purity.py
+      # TODO は Issue にする（docs/decisions/0003_コメントの書き方.md）
+      - run: "if git grep -nwE 'TODO|FIXME|XXX|HACK' -- crates scripts; then exit 1; fi"
+      - run: cargo fmt --all --check
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # D1 の読み書きと Workers の入口は wasm32 のときだけ作るので、wasm32 でも検査する
+      - run: cargo clippy -p roomshare-persistence -p roomshare-worker --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: node crates/worker/build.mjs
+      - run: node --test crates/worker/tests/*.test.mjs
+      - run: node node_modules/wrangler/bin/wrangler.js deploy --config crates/worker/wrangler.toml --dry-run

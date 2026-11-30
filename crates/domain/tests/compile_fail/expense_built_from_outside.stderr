@@ -1,0 +1,15 @@
+error[E0451]: fields `title`, `description`, `people`, `participants` and `terms` of struct `roomshare_domain::expense::Expense` are private
+  --> tests/compile_fail/expense_built_from_outside.rs:8:9
+   |
+ 7 |     Expense {
+   |     ------- in this type
+ 8 |         title: String::new(),
+   |         ^^^^^ private field
+ 9 |         description: String::new(),
+   |         ^^^^^^^^^^^ private field
+10 |         people: Vec::new(),
+   |         ^^^^^^ private field
+11 |         participants: Vec::new(),
+   |         ^^^^^^^^^^^^ private field
+12 |         terms,
+   |         ^^^^^ private field

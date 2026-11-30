@@ -1,0 +1,299 @@
+mod allocation;
+
+pub use allocation::{AllocationSpec, ExpenseTerms};
+
+use crate::{ExactAmount, MemberId, PositiveYen};
+use std::collections::BTreeMap;
+
+/// 件名の上限（文字数）。
+pub const TITLE_MAX_CHARS: usize = 100;
+/// 説明の上限（文字数）。
+pub const DESCRIPTION_MAX_CHARS: usize = 1000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SplitMethod {
+    Equal,
+    Ratio,
+    /// 一人ずつ金額を決める。
+    Amounts,
+}
+
+/// 立替の入力のどこが規則に合わないか。最初に見つかった1つを返す。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpenseInputError {
+    /// 説明が長すぎる。
+    Description,
+    /// 件名が空か、長すぎる。
+    Title,
+    /// 支払った人か負担する人が、今の候補にいない。
+    CandidatesChanged,
+    /// 金額・人・分け方の条件が規則に合わない。
+    Terms(TermsError),
+}
+
+/// 金額・人・分け方の条件（[`ExpenseForm::terms`]）のどこが規則に合わないか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TermsError {
+    /// 人の ID の形が誤っている（フォームの外から来た値）。
+    Malformed,
+    /// 分け方が未選択。
+    Split,
+    /// 比率が足りないか、数として読めない。
+    Ratios,
+    /// 一人ずつの金額が足りないか、数として読めない。
+    Amounts,
+    /// 負担する人の選び方が規則に合わない（空、重複など）。
+    Participants,
+    /// 合計金額が正の整数でない。
+    Total,
+    /// 一人ずつの金額の合計が、合計金額と合わない。
+    Mismatch,
+}
+
+impl From<TermsError> for ExpenseInputError {
+    fn from(error: TermsError) -> Self {
+        Self::Terms(error)
+    }
+}
+
+/// 立替のフォームに打たれたままの値（未検証の入力）。自由入力は誤った値も消さずにフォームへ戻すため、文字列で持つ。分け方は未選択も表せる。
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct ExpenseForm {
+    pub title: String,
+    pub description: String,
+    pub amount: String,
+    pub payer: String,
+    pub participants: Vec<String>,
+    pub split: Option<SplitMethod>,
+    pub ratios: BTreeMap<String, String>,
+    pub amounts: BTreeMap<String, String>,
+}
+
+/// 検証済みの立替。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Expense {
+    title: String,
+    description: String,
+    /// 支払った人と負担する人。並びは検証のときの候補の順。
+    people: Vec<MemberId>,
+    /// フォームへ戻す順。候補の並びとは別に保持する。
+    participants: Vec<MemberId>,
+    terms: ExpenseTerms,
+}
+
+/// 一人分の負担額と、残高の増減。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpenseLine {
+    member: MemberId,
+    share: ExactAmount,
+    delta: ExactAmount,
+}
+
+impl ExpenseLine {
+    pub fn member(&self) -> &MemberId {
+        &self.member
+    }
+    /// この立替で負担する額。
+    pub fn share(&self) -> &ExactAmount {
+        &self.share
+    }
+    /// 残高の増減（支払った額 − 負担する額）。
+    pub fn delta(&self) -> &ExactAmount {
+        &self.delta
+    }
+}
+
+impl ExpenseForm {
+    /// 件名・説明・人・金額・分け方を確かめる。`members` は今の候補。
+    /// 確かめる順は、説明 → 件名 → 人が候補にいるか → 金額と分け方（[`ExpenseForm::terms`]）。
+    pub fn validate(&self, members: &[MemberId]) -> Result<Expense, ExpenseInputError> {
+        if self.description.chars().count() > DESCRIPTION_MAX_CHARS {
+            return Err(ExpenseInputError::Description);
+        }
+        if self.title.trim().is_empty() || self.title.chars().count() > TITLE_MAX_CHARS {
+            return Err(ExpenseInputError::Title);
+        }
+        let known = |id: &str| members.iter().any(|m| m.as_str() == id);
+        if !known(&self.payer) || !self.participants.iter().all(|p| known(p)) {
+            return Err(ExpenseInputError::CandidatesChanged);
+        }
+        let (terms, participants) = self.checked_terms()?;
+        let people = members
+            .iter()
+            .filter(|m| *m == terms.payer() || participants.contains(m))
+            .cloned()
+            .collect();
+        Ok(Expense {
+            title: self.title.clone(),
+            description: self.description.clone(),
+            people,
+            participants,
+            terms,
+        })
+    }
+
+    /// 設定額を持たない定期支払いの件名・人・配分だけを検証する。
+    pub fn validate_recurring(&self, members: &[MemberId]) -> Result<(), ExpenseInputError> {
+        // Equal/Ratio は総額に依存しない。Amounts は指定額の合計を検証に使う。
+        let mut form = self.clone();
+        form.amount = match self.split {
+            Some(SplitMethod::Amounts) => {
+                let mut total = num_bigint::BigInt::from(0);
+                for id in &self.participants {
+                    let text = self.amounts.get(id).ok_or(TermsError::Amounts)?;
+                    total += AllocationSpec::parse_amount_input(text)
+                        .map_err(|_| TermsError::Amounts)?;
+                }
+                total.to_string()
+            }
+            Some(SplitMethod::Equal | SplitMethod::Ratio) | None => "1".into(),
+        };
+        form.validate(members).map(|_| ())
+    }
+
+    /// 金額と分け方を、会計ドメインの条件にする。候補にいるかは確かめない
+    /// （保存されていた記録を読み戻すときにも使うため）。
+    /// 確かめる順は、負担する人の ID → 分け方 → 比率・金額 → 負担する人の選び方 → 合計金額
+    /// → 支払った人の ID → 合計の一致。
+    pub fn terms(&self) -> Result<ExpenseTerms, TermsError> {
+        self.checked_terms().map(|(terms, _)| terms)
+    }
+
+    /// [`ExpenseForm::terms`] と、読んだ負担する人の ID（入力の順）。
+    fn checked_terms(&self) -> Result<(ExpenseTerms, Vec<MemberId>), TermsError> {
+        let ids: Vec<MemberId> = self
+            .participants
+            .iter()
+            .map(|id| MemberId::parse(id))
+            .collect::<Result<_, _>>()
+            .map_err(|_| TermsError::Malformed)?;
+        let spec = match self.split.ok_or(TermsError::Split)? {
+            SplitMethod::Equal => AllocationSpec::equal(ids.clone()),
+            SplitMethod::Ratio => AllocationSpec::ratio(Self::rows(
+                &ids,
+                &self.ratios,
+                ExactAmount::parse_ratio_input,
+                TermsError::Ratios,
+            )?),
+            SplitMethod::Amounts => AllocationSpec::amounts(Self::rows(
+                &ids,
+                &self.amounts,
+                AllocationSpec::parse_amount_input,
+                TermsError::Amounts,
+            )?),
+        }
+        .map_err(|_| TermsError::Participants)?;
+        let amount = PositiveYen::parse_input(&self.amount).map_err(|_| TermsError::Total)?;
+        let payer = MemberId::parse(&self.payer).map_err(|_| TermsError::Malformed)?;
+        let terms = ExpenseTerms::new(amount, payer, spec).map_err(|_| TermsError::Mismatch)?;
+        Ok((terms, ids))
+    }
+
+    /// 一人ずつの値（比率か金額）を、負担する人の順に読む。足りないか読めなければ `error`。
+    fn rows<T, E>(
+        ids: &[MemberId],
+        values: &BTreeMap<String, String>,
+        parse: impl Fn(&str) -> Result<T, E>,
+        error: TermsError,
+    ) -> Result<Vec<(MemberId, T)>, TermsError> {
+        ids.iter()
+            .map(|id| {
+                let value = values.get(id.as_str()).ok_or(error)?;
+                let parsed = parse(value).map_err(|_| error)?;
+                Ok((id.clone(), parsed))
+            })
+            .collect()
+    }
+
+    /// 訂正の内容が、元の記録と同じか。金額・人・分け方の条件と、件名・説明を比べる。
+    /// 条件は読んだあとの値で比べるので、比率の「1」と「1.0」は同じとみなす。
+    /// どちらかの条件が読めなければ、その誤りを返す（この入力 → 元の記録の順）。
+    pub fn is_unchanged_from(&self, before: &Self) -> Result<bool, TermsError> {
+        let after_terms = self.terms()?;
+        let before_terms = before.terms()?;
+        Ok(after_terms == before_terms
+            && self.title == before.title
+            && self.description == before.description)
+    }
+}
+
+impl Expense {
+    pub fn matches_form(&self, form: &ExpenseForm) -> Result<bool, TermsError> {
+        Ok(form.terms()? == self.terms
+            && form.title == self.title
+            && form.description == self.description)
+    }
+
+    /// 訂正フォームの初期値。数値は検証済みの値から正規化して作る。
+    pub fn to_form(&self) -> ExpenseForm {
+        let allocation = self.terms.allocation();
+        let ratios = allocation.ratio_weights();
+        let amounts = allocation.individual_amounts();
+        ExpenseForm {
+            title: self.title.clone(),
+            description: self.description.clone(),
+            amount: self.terms.amount().as_integer().to_string(),
+            payer: self.terms.payer().as_str().into(),
+            participants: self
+                .participants
+                .iter()
+                .map(|id| id.as_str().into())
+                .collect(),
+            split: Some(allocation.method()),
+            ratios: ratios
+                .into_iter()
+                .flatten()
+                .map(|(id, value)| (id.as_str().into(), value.decimal_or_fraction()))
+                .collect(),
+            amounts: amounts
+                .into_iter()
+                .flatten()
+                .map(|(id, value)| (id.as_str().into(), value.to_string()))
+                .collect(),
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+    pub fn description(&self) -> &str {
+        &self.description
+    }
+    pub fn terms(&self) -> &ExpenseTerms {
+        &self.terms
+    }
+
+    pub fn participants(&self) -> &[MemberId] {
+        &self.participants
+    }
+
+    /// 支払った人と負担する人の一人ずつの額。並びは検証のときの候補の順で、ほかの人は含めない。
+    /// 増減を全員分足すと 0 になる。
+    pub fn lines(&self) -> Vec<ExpenseLine> {
+        let payer = self.terms.payer();
+        self.people
+            .iter()
+            .map(|member| {
+                let share = self
+                    .terms
+                    .shares()
+                    .get(member)
+                    .cloned()
+                    .unwrap_or_else(ExactAmount::zero);
+                let paid = if member == payer {
+                    ExactAmount::from_yen(self.terms.amount())
+                } else {
+                    ExactAmount::zero()
+                };
+                ExpenseLine {
+                    member: member.clone(),
+                    delta: paid.minus(&share),
+                    share,
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests;

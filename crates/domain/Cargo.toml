@@ -1,0 +1,35 @@
+[package]
+name = "roomshare-domain"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+# ドメイン層。serde・Discord・D1 に依存しない。
+[dependencies]
+# 正確な金額（有理数）の計算に使う。
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+# 期限（JST の日付）の解釈に使う。時計（clock）は使わず、今の時刻は引数で受け取る。
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+
+# 「コンパイルできないこと」の試験（tests/compile_fail）。試験だけで使う。
+[dev-dependencies]
+trybuild = "1"
+# 金額の計算の性質を、乱数の入力で確かめる。
+proptest = "1"
+
+# コーディング方針（docs/implementation/コーディング方針.md）の機械による検査。
+# 試験のコードでは外す。単体試験は lib.rs の cfg_attr、tests/ の試験は各ファイルの先頭の allow で外す。
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+as_conversions = "deny"
+arithmetic_side_effects = "deny"
+wildcard_enum_match_arm = "deny"

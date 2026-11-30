@@ -1,0 +1,9 @@
+error[E0451]: fields `preset` and `text` of struct `ChangeReason` are private
+ --> tests/compile_fail/change_reason_without_validation.rs:7:9
+  |
+6 |     ChangeReason {
+  |     ------------ in this type
+7 |         preset: None,
+  |         ^^^^^^ private field
+8 |         text: "x".repeat(1000),
+  |         ^^^^ private field

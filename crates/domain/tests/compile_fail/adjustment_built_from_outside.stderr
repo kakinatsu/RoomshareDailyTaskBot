@@ -1,0 +1,9 @@
+error[E0451]: fields `terms` and `reason` of struct `roomshare_domain::adjustment::Adjustment` are private
+ --> tests/compile_fail/adjustment_built_from_outside.rs:8:9
+  |
+7 |     Adjustment {
+  |     ---------- in this type
+8 |         terms,
+  |         ^^^^^ private field
+9 |         reason: String::new(),
+  |         ^^^^^^ private field

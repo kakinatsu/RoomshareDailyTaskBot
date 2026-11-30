@@ -1,0 +1,11 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/compile_fail/display_name_without_validation.rs:5:13
+  |
+5 |     let _ = DisplayName(String::from("\n"));
+  |             ^^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> src/member.rs
+  |
+  | pub struct DisplayName(String);
+  |                        ^^^^^^ private field

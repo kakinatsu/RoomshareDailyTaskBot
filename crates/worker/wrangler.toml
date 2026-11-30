@@ -1,0 +1,26 @@
+name = "roomshare-daily-task-bot"
+main = "entry.mjs"
+compatibility_date = "2026-11-04"
+workers_dev = true
+preview_urls = false
+send_metrics = false
+
+[triggers]
+crons = ["0 9 * * *"]
+
+[vars]
+DISCORD_APPLICATION_ID = "REPLACE_APPLICATION_ID"
+DISCORD_GUILD_ID = "REPLACE_GUILD_ID"
+ACCOUNTING_CHANNEL_ID = "REPLACE_ACCOUNTING_CHANNEL_ID"
+TASK_CHANNEL_ID = "REPLACE_TASK_CHANNEL_ID"
+OPERATION_CHANNEL_ID = "REPLACE_OPERATION_CHANNEL_ID"
+DISCORD_PUBLIC_KEY = "REPLACE_PUBLIC_KEY"
+FAKE_PREPARE_DELAY_MS = "0"
+FORM_SESSION_TTL_MS = "600000"
+FAKE_CONFIRM_OUTCOME = "success"
+
+[[d1_databases]]
+binding = "FAKE_DB"
+database_name = "roomshare-daily-task-bot"
+database_id = "00000000-0000-4000-8000-000000000056"
+migrations_dir = "../persistence/migrations"

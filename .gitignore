@@ -1,0 +1,13 @@
+/target/
+/pkg/
+/node_modules/
+/.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+*.sqlite*
+/backups/
+/commands.discord.json
+/guild-state.json
+__pycache__/

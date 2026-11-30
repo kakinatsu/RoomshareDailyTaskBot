@@ -1,0 +1,11 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/compile_fail/billing_rule_number_without_validation.rs:3:13
+  |
+3 |     let _ = BillingRuleNo(0);
+  |             ^^^^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> src/billing.rs
+  |
+  | pub struct BillingRuleNo(NonZeroU64);
+  |                          ^^^^^^^^^^ private field

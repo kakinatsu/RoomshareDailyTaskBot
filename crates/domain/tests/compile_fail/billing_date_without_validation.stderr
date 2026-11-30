@@ -1,0 +1,11 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/compile_fail/billing_date_without_validation.rs:3:13
+  |
+3 |     let _ = FirstRunDate("2026-02-31");
+  |             ^^^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> src/billing.rs
+  |
+  | pub struct FirstRunDate(NaiveDate);
+  |                         ^^^^^^^^^ private field
