@@ -769,3 +769,96 @@ test('古い登録結果の編集が請求なしの編集より遅れても_次�
  });
  assert.equal(f.posts.length,4);
 });
+
+for(const scenario of [
+ {name:'固定型',create:f=>createRule(f,{title:'家賃',interval:'1',first_run:'2027-11-25'}),last:'2026-11',title:'終了：家賃',period:'2026年11月分'},
+ {name:'変動型',create:f=>createVariable(f,{title:'水道代',interval:'2',first_run:'2027-11-25'}),last:'2026-11',title:'終了：水道代',period:'2026年11〜12月分'},
+])test(`${scenario.name}を終了すると_作成投稿への返信で#会計へ1通だけ通知し_再送やCronで増やさない`,async t=>{
+ const f=await fixture(t);await scenario.create(f);
+ const createdPost=(await table(f,'billing_rule_posts'))[0];
+ assert.equal(createdPost.status,'sent');assert.ok(createdPost.message_id);
+ const {screen}=await f.fill(await act(f,'v1:b:end:1'),{last_month:scenario.last});
+ const result=await press(f,screen,'この対象月までで終了');
+ assert.equal(messageText(result),'✅ 定期支払いを終了しました');
+ assert.equal(f.posts.length,2);
+ const endingPost=f.posts[1];
+ assert.equal(endingPost.embeds[0].color,0x94A3B8);
+ assert.equal(endingPost.embeds[0].title,scenario.title);
+ assert.match(endingPost.embeds[0].description,new RegExp(`^${scenario.period}までで終了しました。\\n\\n-# <@${actor}> ・ \\d{4}/\\d{2}/\\d{2}（[月火水木金土日]） \\d{2}:\\d{2} JST$`));
+ assert.equal(button(endingPost,'詳細'),'v1:b:detail:1');
+ assert.deepEqual(endingPost.message_reference,{message_id:createdPost.message_id,channel_id:accounting,guild_id:guild,fail_if_not_exists:true});
+ assert.deepEqual(endingPost.allowed_mentions,{parse:[],replied_user:false});
+ assert.deepEqual((await table(f,'billing_rule_ending_posts')).map(r=>[r.rule,r.status,Boolean(r.message_id)]),[[1,'sent',true]]);
+ // 同じ終了確認の再送や次のCronでは二重投稿しない。
+ assert.equal(messageText(await press(f,screen,'この対象月までで終了')),'✅ 定期支払いを終了しました');
+ await tick(f,'2026-11-26T09:00:00Z');
+ assert.equal(f.posts.length,2);
+ assert.deepEqual((await f.db.prepare('PRAGMA foreign_key_check').all()).results,[]);
+});
+
+test('作成投稿が削除済みなら_終了通知は返信なしの通常投稿へフォールバックする',async t=>{
+ const f=await fixture(t);await createRule(f,{first_run:'2027-11-25'});
+ const createdPost=(await table(f,'billing_rule_posts'))[0];
+ f.messages.delete(createdPost.message_id);
+ const {screen}=await f.fill(await act(f,'v1:b:end:1'),{last_month:'2026-11'});
+ await press(f,screen,'この対象月までで終了');
+ assert.equal(f.posts.length,2);
+ assert.equal(f.posts[1].message_reference,undefined);
+ assert.deepEqual(f.posts[1].allowed_mentions,{parse:[]});
+ assert.equal(f.posts[1].embeds[0].title,'終了：家賃');
+ assert.equal((await table(f,'billing_rule_ending_posts'))[0].status,'sent');
+});
+
+for(const status of [403,500])test(`終了時に#会計投稿が${status}で失敗しても_終了自体は保存し_次のCronで1回だけ再送する`,async t=>{
+ const f=await fixture(t);await createRule(f,{first_run:'2027-11-25'});
+ const {screen}=await f.fill(await act(f,'v1:b:end:1'),{last_month:'2026-11'});
+ f.fault.postStatus=status;
+ const result=await press(f,screen,'この対象月までで終了');
+ assert.equal(messageText(result),'✅ 定期支払いを終了しました');
+ assert.equal((await table(f,'billing_rule_endings')).length,1);
+ assert.deepEqual((await table(f,'billing_rule_ending_posts')).map(r=>[r.status,r.message_id]),[['failed',null]]);
+ const before=f.posts.length;f.fault.postStatus=200;
+ await tick(f,'2026-11-26T09:00:00Z');
+ assert.equal(f.posts.length,before+1);
+ assert.equal(f.posts.at(-1).embeds[0].title,'終了：家賃');
+ assert.equal((await table(f,'billing_rule_ending_posts'))[0].status,'sent');
+ await tick(f,'2026-11-27T09:00:00Z');
+ assert.equal(f.posts.length,before+1);
+});
+
+test('終了通知の元投稿確認GETが一時失敗しても_pendingのまま保ち_次のCronで返信できる',async t=>{
+ const f=await fixture(t);await createRule(f,{first_run:'2027-11-25'});
+ const createdPost=(await table(f,'billing_rule_posts'))[0];
+ const {screen}=await f.fill(await act(f,'v1:b:end:1'),{last_month:'2026-11'});
+ f.fault.getStatus=500;
+ const result=await press(f,screen,'この対象月までで終了');
+ assert.equal(messageText(result),'✅ 定期支払いを終了しました');
+ assert.equal(f.posts.length,1);
+ assert.equal((await table(f,'billing_rule_ending_posts'))[0].status,'pending');
+ delete f.fault.getStatus;
+ await tick(f,'2026-11-26T09:00:00Z');
+ assert.equal(f.posts.length,2);
+ assert.equal(f.posts[1].message_reference.message_id,createdPost.message_id);
+ assert.equal((await table(f,'billing_rule_ending_posts'))[0].status,'sent');
+});
+
+test('終了通知が成否不明のsendingなら_次のCronで自動再送しない',async t=>{
+ const f=await fixture(t);await createRule(f,{first_run:'2027-11-25'});
+ const {screen}=await f.fill(await act(f,'v1:b:end:1'),{last_month:'2026-11'});
+ await press(f,screen,'この対象月までで終了');
+ await f.db.prepare("UPDATE billing_rule_ending_posts SET status='sending',message_id=NULL").run();
+ const count=f.posts.length;await queries(f);
+ await tick(f,'2026-11-26T09:00:00Z');
+ assert.equal(f.posts.length,count);
+ assert.deepEqual((await table(f,'billing_rule_ending_posts')).map(r=>[r.status,r.message_id]),[['sending',null]]);
+ assert.deepEqual((await queries(f)).filter(q=>q?.startsWith('UPDATE billing_rule_ending_posts')),[]);
+});
+
+test('移行前から終了済みの設定には_Cronで過去の終了通知を遡って送らない',async t=>{
+ const f=await fixture(t);await createRule(f,{first_run:'2027-11-25'});
+ await f.db.prepare('INSERT INTO billing_rule_endings(guild,rule,last_month,actor,at,request) VALUES(?,1,?,?,?,?)').bind(guild,'2026-11',actor,Date.parse('2026-11-20T09:00:00Z'),'pre-migration-ending').run();
+ const count=f.posts.length;
+ await tick(f,'2026-11-26T09:00:00Z');
+ assert.equal(f.posts.length,count);
+ assert.deepEqual(await table(f,'billing_rule_ending_posts'),[]);
+});

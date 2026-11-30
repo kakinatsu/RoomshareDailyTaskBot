@@ -90,6 +90,9 @@ impl BillingFrontend for Frontend<'_> {
     async fn deliver_rules(&self) -> UiResult<()> {
         deliver_rules(self.store, self.env).await
     }
+    async fn deliver_endings(&self) -> UiResult<()> {
+        deliver_endings(self.store, self.env).await
+    }
     async fn deliver_requests(&self) -> UiResult<()> {
         deliver_requests(self.store, self.env).await
     }
@@ -427,6 +430,78 @@ pub(crate) async fn deliver_rules(store: &D1Accounting, env: &Env) -> UiResult<(
                     body["id"]
                         .as_str()
                         .filter(|id| MessageId::parse(id).is_some()),
+                )
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult<()> {
+    let pending = store.pending_billing_ending_posts().await?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let channel = http::var(env, "ACCOUNTING_CHANNEL_ID");
+    if ChannelId::parse(&channel).is_none() {
+        return Err(Problem::Ui(ja!("delivery.invalid_channel")));
+    }
+    let token = env
+        .secret("DISCORD_BOT_TOKEN")
+        .map_err(|_| Problem::Ui(ja!("delivery.invalid_bot_settings")))?
+        .to_string();
+    let rules = store.rules().await?;
+    for post in pending {
+        let rule = rules
+            .iter()
+            .find(|r| r.no == post.rule)
+            .ok_or_else(unavailable)?;
+        // 描画に失敗した場合は未配送のまま残す。
+        let mut body = view::ended(rule, &post)?;
+        if let Some(parent) = post.parent_message_id.as_ref() {
+            let result = discord::json_request(
+                Method::Get,
+                &format!("channels/{channel}/messages/{parent}"),
+                &token,
+                None,
+            )
+            .await;
+            match result {
+                Ok((404, _)) => {}
+                Ok((200, _)) => {
+                    body["message_reference"] = json!({
+                        "message_id": parent.to_string(),
+                        "channel_id": channel,
+                        "guild_id": store.guild().to_string(),
+                        "fail_if_not_exists": true
+                    });
+                    body["allowed_mentions"]["replied_user"] = json!(false);
+                }
+                _ => continue,
+            }
+        }
+        if !store.claim_billing_ending_post(post.rule).await? {
+            continue;
+        }
+        let result = discord::json_request(
+            Method::Post,
+            &format!("channels/{channel}/messages"),
+            &token,
+            Some(&body),
+        )
+        .await;
+        if let Ok((status, response)) = result {
+            let sent = (200..300).contains(&status);
+            store
+                .billing_ending_post_delivered(
+                    post.rule,
+                    sent,
+                    sent.then(|| {
+                        response["id"]
+                            .as_str()
+                            .filter(|id| MessageId::parse(id).is_some())
+                    })
+                    .flatten(),
                 )
                 .await?;
         }

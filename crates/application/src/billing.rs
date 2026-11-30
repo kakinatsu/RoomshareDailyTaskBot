@@ -379,3 +379,12 @@ pub struct BillingRequest {
     pub delivery: Delivery,
     pub message_id: Option<crate::ids::MessageId>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BillingEndingPost {
+    pub rule: BillingRuleNo,
+    pub last_month: BillingMonth,
+    pub actor: DiscordUserId,
+    pub at: Timestamp,
+    pub parent_message_id: Option<crate::ids::MessageId>,
+}

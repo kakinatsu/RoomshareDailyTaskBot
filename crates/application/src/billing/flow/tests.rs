@@ -93,6 +93,8 @@ struct State {
     race_skip_registered: Option<(BillingRuleNo, BillingMonth, RecordKey)>,
     lose_draft_reply: bool,
     fail_draft_unknown: bool,
+    lose_end_reply: bool,
+    fail_end_unknown: bool,
     lose_skip_reply: bool,
     fail_skip_unknown: bool,
 }
@@ -338,6 +340,10 @@ impl BillingFlowStore for FakeStore {
     }
     async fn end_rule(&self, request: &EndBillingRequest) -> AppResult<EndRuleOutcome> {
         let mut s = self.state.borrow_mut();
+        if s.fail_end_unknown {
+            s.fail_end_unknown = false;
+            return Err(AppError::Storage(StorageError::WriteUnknown));
+        }
         if s.race_end_duplicate {
             s.race_end_duplicate = false;
             if let Some(rule) = s.rules.iter_mut().find(|r| r.no == request.rule()) {
@@ -356,6 +362,10 @@ impl BillingFlowStore for FakeStore {
         rule.ending = Some(request.last_month());
         s.ended_requests
             .insert(request.request().clone(), request.rule());
+        if s.lose_end_reply {
+            s.lose_end_reply = false;
+            return Err(AppError::Storage(StorageError::WriteUnknown));
+        }
         Ok(EndRuleOutcome::Ended)
     }
     async fn put_skip_confirmation(&self, request: &PrepareSkipRequest) -> AppResult<()> {
@@ -482,6 +492,7 @@ impl BillingRuntime for FakeRuntime {
 #[derive(Default)]
 struct FakeFrontend {
     delivered_rules: Cell<usize>,
+    delivered_endings: Cell<usize>,
     delivered_requests: Cell<usize>,
     checked_posting: Cell<usize>,
 }
@@ -501,6 +512,10 @@ impl BillingFrontend for FakeFrontend {
     }
     async fn deliver_rules(&self) -> AppResult<()> {
         self.delivered_rules.set(self.delivered_rules.get() + 1);
+        Ok(())
+    }
+    async fn deliver_endings(&self) -> AppResult<()> {
+        self.delivered_endings.set(self.delivered_endings.get() + 1);
         Ok(())
     }
     async fn deliver_requests(&self) -> AppResult<()> {
@@ -949,12 +964,52 @@ fn 終了確認は境界より後の既存立替の対象月を集めて示し�
         block_on(b.confirm_end(&confirm.id)).unwrap(),
         BillingScreen::Ended
     );
-    // 期限後の再送も同じ終了結果に戻る。
+    assert_eq!(frontend.checked_posting.get(), 0);
+    assert_eq!(frontend.delivered_endings.get(), 1);
+    // 期限後の再送も同じ終了結果に戻り、未配送なら配送を試みる。
     runtime.set(jst(2026, 11, 21, 12));
     assert_eq!(
         block_on(b.confirm_end(&confirm.id)).unwrap(),
         BillingScreen::Ended
     );
+    assert_eq!(frontend.delivered_endings.get(), 2);
+}
+
+#[test]
+fn 終了の保存後に応答が失われても同一確認の再照会で1回目に成功し終了通知配送へ進む() {
+    let store = FakeStore::new();
+    let members = store.state.borrow().members.clone();
+    store.add_rule(variable_rule(1, &members));
+    let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
+    let frontend = FakeFrontend::default();
+    let b = flow(&store, &runtime, &frontend, channel(10));
+
+    let BillingScreen::Ready(end_session) = block_on(b.start_end(rule_no(1))).unwrap() else {
+        panic!("expected End Ready");
+    };
+    let BillingScreen::EndConfirmation {
+        session: confirm, ..
+    } = block_on(b.submit_end_month(&end_session.id, "2026-11")).unwrap()
+    else {
+        panic!("expected EndConfirmation");
+    };
+
+    // 保存されていない結果不明はそのまま WriteUnknown を返し、配送を呼ばない。
+    store.state.borrow_mut().fail_end_unknown = true;
+    assert_eq!(
+        block_on(b.confirm_end(&confirm.id)).unwrap_err(),
+        AppError::Storage(StorageError::WriteUnknown)
+    );
+    assert_eq!(frontend.delivered_endings.get(), 0);
+
+    // 保存は成功したが応答だけ失われた場合は、1回目の処理内で再照会して成功し配送へ進む。
+    store.state.borrow_mut().lose_end_reply = true;
+    assert_eq!(
+        block_on(b.confirm_end(&confirm.id)).unwrap(),
+        BillingScreen::Ended
+    );
+    assert_eq!(frontend.checked_posting.get(), 0);
+    assert_eq!(frontend.delivered_endings.get(), 1);
 }
 
 #[test]
