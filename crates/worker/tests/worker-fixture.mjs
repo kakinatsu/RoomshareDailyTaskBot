@@ -80,8 +80,9 @@ async function fixture(t,bindings={}, {seedMembers=true,discord}={}) {
     const r=await settled(event); assert.equal(r.response.type,4); assert.equal(r.response.data.content,'⏳ 準備中...\n**立替登録**');
     return r.screen;
   }
-  async function fill(screen,values={},label='入力フォームを開く',extra={}) {
-    const opened=await click(button(screen,label),extra); assert.equal(opened.type,9);
+  async function fill(screen,values={},label,extra={}) {
+    const id=label?button(screen,label):['入力フォームを開く','予定を入力','分担を入力','比率を入力','個別金額を入力','終了月を入力'].map(l=>button(screen,l)).find(Boolean);
+    const opened=await click(id,extra); assert.equal(opened.type,9);
     const fields=opened.data.components.map(f=>{
       const c=f.component;
       return {type:18,component:{type:c.type,custom_id:c.custom_id,...(c.type===4?{value:values[c.custom_id]??c.value??(c.custom_id==='title'?'牛乳':c.custom_id==='amount'?'1000':'')}:{values:values[c.custom_id]??c.options.filter(o=>o.default).map(o=>o.value)})}};

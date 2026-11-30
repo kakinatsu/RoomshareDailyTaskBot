@@ -51,7 +51,7 @@ test('定期一覧は0件10件11件の総ページ数を示しSelectから設定
     }
     if(count===11){const second=await press(f,v,'次のページ');assert.equal(second.embeds[0].title,'定期支払い（2/2ページ）');assert.equal(options(second).length,1);assert.equal(button(second,'次のページ'),undefined);}
   }
-  const created=f.posts[0];assert.equal(created.embeds[0].title,'定期支払い：家賃1');assert.equal(created.embeds[0].color,0x3B82F6);assert.equal(created.content,'');assert.deepEqual(created.allowed_mentions,{parse:[]});assert.doesNotMatch(messageText(created),/R-\d/);
+  const created=f.posts[0];assert.equal(created.embeds[0].title,'定期支払い：家賃1　1,000円');assert.equal(created.embeds[0].color,0x3B82F6);assert.equal(created.content,'');assert.deepEqual(created.allowed_mentions,{parse:[]});assert.doesNotMatch(messageText(created),/R-\d/);
 });
 
 test('設定詳細と請求回一覧のSelectは請求回と関連明細へ遷移し業務データと公開投稿を変えない',async t=>{

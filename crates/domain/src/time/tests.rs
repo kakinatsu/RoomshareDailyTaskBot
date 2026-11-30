@@ -88,3 +88,37 @@ fn the_largest_minutes_and_hours_fit_in_millis() {
         u32::MAX as u64 * 3_600_000
     );
 }
+
+#[test]
+fn jst_datetime_converts_utc_boundary_and_weekday_in_jst() {
+    // 2026-11-25 09:00:00 UTC = 2026-11-25 18:00:00 JST (Wed)
+    let wed = Timestamp::from_signed_unix_millis(1_795_597_200_000);
+    assert_eq!(
+        wed.jst_datetime(),
+        Some(JstDateTime {
+            date: JstDate {
+                year: 2026,
+                month: 11,
+                day: 25,
+                weekday: Weekday::Wed,
+            },
+            hour: 18,
+            minute: 0,
+        })
+    );
+    // 2026-11-25 15:00:00 UTC = 2026-11-26 00:00:00 JST (Thu)
+    let thu_midnight = Timestamp::from_signed_unix_millis(1_795_618_800_000);
+    assert_eq!(
+        thu_midnight.jst_datetime(),
+        Some(JstDateTime {
+            date: JstDate {
+                year: 2026,
+                month: 11,
+                day: 26,
+                weekday: Weekday::Thu,
+            },
+            hour: 0,
+            minute: 0,
+        })
+    );
+}

@@ -136,6 +136,14 @@ impl FirstRunDate {
             .ok_or(BillingError::Range)?;
         Ok((self.0.year(), self.0.month()) < (now.year(), now.month()))
     }
+    pub fn jst_date(self) -> crate::time::JstDate {
+        crate::time::JstDate {
+            year: self.0.year(),
+            month: self.0.month(),
+            day: self.0.day(),
+            weekday: crate::time::Weekday::from_chrono(self.0.weekday()),
+        }
+    }
     fn at(self, months: u32) -> Result<Timestamp, BillingError> {
         let date = self
             .0

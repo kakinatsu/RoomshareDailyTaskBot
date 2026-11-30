@@ -273,16 +273,23 @@ fn 終了済み詳細は灰色で終了ボタンを出さない() {
 }
 #[test]
 fn 比率と個別金額には保存済みの表示名を使い同名だけidを添える() {
-    for (split, second, expected) in [
-        (SplitMethod::Ratio, "たろう", "比率 なつ:1、たろう:2"),
+    for (split, second, detail_expected, request_expected) in [
+        (
+            SplitMethod::Ratio,
+            "たろう",
+            "> **なつ**　比率 1\n> **たろう**　比率 2",
+            "比率 なつ:1、たろう:2",
+        ),
         (
             SplitMethod::Ratio,
             "なつ",
+            "> **なつ（M-1）**　比率 1\n> **なつ（M-2）**　比率 2",
             "比率 なつ（M-1）:1、なつ（M-2）:2",
         ),
         (
             SplitMethod::Amounts,
             "たろう",
+            "> **なつ**　400円\n> **たろう**　600円",
             "個別金額 なつ:400円、たろう:600円",
         ),
     ] {
@@ -304,10 +311,10 @@ fn 比率と個別金額には保存済みの表示名を使い同名だけidを
         };
         let v = ui::detail(&r, None, &[], &[], Delivery::Sent, 0).unwrap();
         check(&v);
-        assert!(body(&v).contains(expected), "{}", body(&v));
+        assert!(body(&v).contains(detail_expected), "{}", body(&v));
         let request = ui::request(&r, r.occurrence(month(0)).unwrap(), &people).unwrap();
         check(&request);
-        assert!(body(&request).contains(expected));
+        assert!(body(&request).contains(request_expected));
     }
 }
 #[test]
@@ -685,5 +692,141 @@ fn 保存された件名に改行があっても一覧の一件は一行に収�
     assert_eq!(
         v["components"][0]["components"][0]["options"][0]["label"],
         "電気 基本料 調整"
+    );
+}
+
+#[test]
+fn 定期入力の準備画面は段階ごとに見出しと案内とボタン名とモーダル題名を出し分ける() {
+    let fixed_schedule = session(BillingStage::Schedule);
+    let v1 = ui::ready(&fixed_schedule);
+    check(&v1);
+    assert_eq!(
+        v1["content"],
+        "**定期支払い（固定型） — 1/2 予定の入力**\n件名・金額・周期と初回予定を入力してください。"
+    );
+    assert_eq!(v1["components"][0]["components"][0]["label"], "予定を入力");
+    assert_eq!(
+        ui::modal(&fixed_schedule).unwrap()["title"],
+        "定期支払い：予定の入力"
+    );
+
+    let fixed_people = session(BillingStage::People);
+    let v2 = ui::ready(&fixed_people);
+    check(&v2);
+    assert_eq!(
+        v2["content"],
+        "**定期支払い（固定型） — 2/2 分担の入力**\n予定を受け付けました。次に支払った人と分担を入力してください。\n電気代　1,000円 ／ 1か月ごと・初回 2026年11月分（2026/11/25（水））"
+    );
+    assert_eq!(v2["components"][0]["components"][0]["label"], "分担を入力");
+    assert_eq!(
+        ui::modal(&fixed_people).unwrap()["title"],
+        "定期支払い：分担の入力"
+    );
+
+    let mut variable_people = session(BillingStage::People);
+    variable_people.input = input(BillingKind::Variable);
+    let v2_var = ui::ready(&variable_people);
+    check(&v2_var);
+    assert_eq!(
+        v2_var["content"],
+        "**定期支払い（変動型） — 2/2 分担の入力**\n予定を受け付けました。次に支払った人と分担を入力してください。\n電気代（変動） ／ 1か月ごと・初回 2026年11月分（2026/11/25（水））"
+    );
+
+    let ratio = session(BillingStage::Ratio);
+    let v3 = ui::ready(&ratio);
+    check(&v3);
+    assert_eq!(v3["components"][0]["components"][0]["label"], "比率を入力");
+    assert_eq!(ui::modal(&ratio).unwrap()["title"], "比率を入力");
+
+    let amounts = session(BillingStage::Amounts);
+    let v4 = ui::ready(&amounts);
+    check(&v4);
+    assert_eq!(
+        v4["components"][0]["components"][0]["label"],
+        "個別金額を入力"
+    );
+    assert_eq!(ui::modal(&amounts).unwrap()["title"], "個別金額を入力");
+
+    let end = session(BillingStage::End(BillingRuleNo::new(1).unwrap()));
+    let v5 = ui::ready(&end);
+    check(&v5);
+    assert_eq!(
+        v5["content"],
+        "**定期支払いの終了 — 終了月の入力**\n最後に扱う対象開始月を入力してください。\n電気代"
+    );
+    assert_eq!(
+        v5["components"][0]["components"][0]["label"],
+        "終了月を入力"
+    );
+    assert_eq!(v5["components"][1]["components"][0]["label"], "詳細に戻る");
+    assert_eq!(
+        v5["components"][1]["components"][0]["custom_id"],
+        "v1:b:detail:1"
+    );
+    assert_eq!(ui::modal(&end).unwrap()["title"], "定期支払いの終了");
+}
+
+#[test]
+fn 作成確認と公開カードは固定型と変動型で骨格を揃え日本語固定日付で示す() {
+    let mut people = members();
+    people.push(Member::new(
+        MemberId::parse("M-2").unwrap(),
+        roomshare_domain::member::DisplayName::parse("かも").unwrap(),
+        None,
+        roomshare_domain::member::Participation::Active,
+    ));
+
+    let mut fixed_session = session(BillingStage::Confirm);
+    fixed_session.members = people.clone();
+    fixed_session.input.expense.title = "家賃".into();
+    fixed_session.input.expense.amount = "12".into();
+    fixed_session.input.expense.participants = vec!["M-1".into(), "M-2".into()];
+
+    let fixed_confirm = ui::confirmation(&fixed_session, fixed_session.expires).unwrap();
+    check(&fixed_confirm);
+    assert_eq!(
+        fixed_confirm["embeds"][0]["description"],
+        "### 家賃　12円\n支払：なつ\n\n> **なつ**　6円（**＋6円**）\n> **かも**　6円（**−6円**）\n\n**今後の予定**（固定型・1か月ごと・JST 18:00）\n・2026年11月分 → 2026/11/25（水）\n・2026年12月分 → 2026/12/25（金）\n・2027年1月分 → 2027/01/25（月）\n\n-# 別の定期設定とは別系列です。同じ費用・対象月の重なりを確認してください。"
+    );
+
+    let mut variable_session = fixed_session.clone();
+    variable_session.input.kind = BillingKind::Variable;
+    variable_session.input.expense.title = "電気代".into();
+    variable_session.input.expense.amount.clear();
+
+    let variable_confirm = ui::confirmation(&variable_session, variable_session.expires).unwrap();
+    check(&variable_confirm);
+    assert_eq!(
+        variable_confirm["embeds"][0]["description"],
+        "### 電気代（変動）\n支払：なつ\n\n> **なつ**　均等\n> **かも**　均等\n\n**今後の予定**（変動型・1か月ごと・JST 18:00）\n・2026年11月分 → 2026/11/25（水）\n・2026年12月分 → 2026/12/25（金）\n・2027年1月分 → 2027/01/25（月）\n\n-# 別の定期設定とは別系列です。同じ費用・対象月の重なりを確認してください。"
+    );
+
+    let fixed_rule = BillingRule {
+        no: BillingRuleNo::new(1).unwrap(),
+        terms: fixed_session.input.validate(&people).unwrap(),
+        ending: None,
+    };
+    let fixed_card = ui::created(&fixed_rule).unwrap();
+    check(&fixed_card);
+    assert_eq!(fixed_card["embeds"][0]["title"], "定期支払い：家賃　12円");
+    assert_eq!(
+        fixed_card["embeds"][0]["description"],
+        "支払：なつ\n\n> **なつ**　6円（**＋6円**）\n> **かも**　6円（**−6円**）\n\n固定型・1か月ごと\n初回：2026年11月分（2026/11/25（水） 18:00 JST）"
+    );
+
+    let variable_rule = BillingRule {
+        no: BillingRuleNo::new(2).unwrap(),
+        terms: variable_session.input.validate(&people).unwrap(),
+        ending: None,
+    };
+    let variable_card = ui::created(&variable_rule).unwrap();
+    check(&variable_card);
+    assert_eq!(
+        variable_card["embeds"][0]["title"],
+        "定期支払い：電気代（変動）"
+    );
+    assert_eq!(
+        variable_card["embeds"][0]["description"],
+        "支払：なつ\n\n> **なつ**　均等\n> **かも**　均等\n\n変動型・1か月ごと\n初回：2026年11月分（2026/11/25（水） 18:00 JST）"
     );
 }

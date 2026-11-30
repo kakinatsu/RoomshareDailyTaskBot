@@ -599,16 +599,14 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
         if rule.ending.is_some() {
             return Err(unavailable().into());
         }
+        let mut input = BillingInput {
+            kind: rule.terms.kind(),
+            first_month: rule.terms.schedule().first_month.to_string(),
+            ..BillingInput::default()
+        };
+        input.expense.title = rule.terms.form().title;
         let session = self
-            .prepare(
-                None,
-                BillingInput {
-                    first_month: rule.terms.schedule().first_month.to_string(),
-                    ..BillingInput::default()
-                },
-                BillingStage::End(no),
-                now,
-            )
+            .prepare(None, input, BillingStage::End(no), now)
             .await?;
         Ok(BillingScreen::Ready(session))
     }

@@ -42,12 +42,49 @@ fn period(first: BillingMonth, last: BillingMonth) -> String {
         )
     }
 }
-fn plan(p: ScheduledOccurrence) -> String {
+fn weekday_label(day: roomshare_domain::time::Weekday) -> &'static str {
+    match day {
+        roomshare_domain::time::Weekday::Mon => ja!("date.weekday.mon"),
+        roomshare_domain::time::Weekday::Tue => ja!("date.weekday.tue"),
+        roomshare_domain::time::Weekday::Wed => ja!("date.weekday.wed"),
+        roomshare_domain::time::Weekday::Thu => ja!("date.weekday.thu"),
+        roomshare_domain::time::Weekday::Fri => ja!("date.weekday.fri"),
+        roomshare_domain::time::Weekday::Sat => ja!("date.weekday.sat"),
+        roomshare_domain::time::Weekday::Sun => ja!("date.weekday.sun"),
+    }
+}
+fn format_jst_date(date: roomshare_domain::time::JstDate) -> String {
     ja!(
-        "billing.plan",
-        at = record::seconds(p.at),
-        period = period(p.month, p.last_month)
+        "date.jst_date",
+        day = format!("{:02}", date.day),
+        month = format!("{:02}", date.month),
+        weekday = weekday_label(date.weekday),
+        year = format!("{:04}", date.year)
     )
+}
+fn format_jst_datetime(at: roomshare_domain::time::Timestamp) -> UiResult<String> {
+    let dt = at
+        .jst_datetime()
+        .ok_or(Problem::Ui(ja!("billing.invalid_schedule")))?;
+    Ok(ja!(
+        "date.jst_datetime",
+        date = format_jst_date(dt.date),
+        hour = format!("{:02}", dt.hour),
+        minute = format!("{:02}", dt.minute)
+    ))
+}
+fn format_run_date(at: roomshare_domain::time::Timestamp) -> UiResult<String> {
+    let dt = at
+        .jst_datetime()
+        .ok_or(Problem::Ui(ja!("billing.invalid_schedule")))?;
+    Ok(format_jst_date(dt.date))
+}
+fn plan(p: ScheduledOccurrence) -> UiResult<String> {
+    Ok(ja!(
+        "billing.plan",
+        datetime = format_jst_datetime(p.at)?,
+        period = period(p.month, p.last_month)
+    ))
 }
 pub fn choose_kind() -> Value {
     message_rows(
@@ -61,15 +98,111 @@ pub fn choose_kind() -> Value {
         ],
     )
 }
+fn ready_schedule_summary(input: &BillingInput) -> String {
+    let title = input.expense.title.replace(['\r', '\n'], " ");
+    if title.is_empty() {
+        return String::new();
+    }
+    if let Ok(schedule) = input.schedule() {
+        if let Ok(first) = schedule.occurrence(schedule.first_month) {
+            let first_period = period(first.month, first.last_month);
+            let date = format_jst_date(schedule.first_run.jst_date());
+            return match input.kind {
+                BillingKind::Fixed => ja!(
+                    "billing.ready.summary_fixed",
+                    amount = record::grouped_number(&input.expense.amount),
+                    date = date,
+                    interval = schedule.interval.get(),
+                    period = first_period,
+                    title = title
+                ),
+                BillingKind::Variable => ja!(
+                    "billing.ready.summary_variable",
+                    date = date,
+                    interval = schedule.interval.get(),
+                    period = first_period,
+                    title = title
+                ),
+            };
+        }
+    }
+    ready_title_summary(input)
+}
+fn ready_title_summary(input: &BillingInput) -> String {
+    let title = input.expense.title.replace(['\r', '\n'], " ");
+    if title.is_empty() {
+        return String::new();
+    }
+    match input.kind {
+        BillingKind::Fixed if !input.expense.amount.is_empty() => ja!(
+            "billing.ready.title_fixed",
+            amount = record::grouped_number(&input.expense.amount),
+            title = title
+        ),
+        BillingKind::Variable => ja!("billing.ready.title_variable", title = title),
+        BillingKind::Fixed => ja!("billing.ready.title_plain", title = title),
+    }
+}
 pub fn ready(s: &BillingSession) -> Value {
+    let kind = kind_label(s.input.kind);
+    let (content, open_label, back_button) = match s.stage {
+        BillingStage::Schedule | BillingStage::Confirm | BillingStage::EndConfirm(..) => (
+            match s.input.kind {
+                BillingKind::Fixed => ja!("billing.ready.schedule_fixed").into(),
+                BillingKind::Variable => ja!("billing.ready.schedule_variable").into(),
+            },
+            ja!("billing.open_schedule"),
+            button(ja!("menu.back_to_account"), "v1:n:account"),
+        ),
+        BillingStage::People => (
+            ja!(
+                "billing.ready.people",
+                kind = kind,
+                summary = ready_schedule_summary(&s.input)
+            ),
+            ja!("billing.open_people"),
+            button(ja!("menu.back_to_account"), "v1:n:account"),
+        ),
+        BillingStage::Ratio => (
+            ja!(
+                "billing.ready.ratio",
+                kind = kind,
+                summary = ready_title_summary(&s.input)
+            ),
+            ja!("expense.ratio_input"),
+            button(ja!("menu.back_to_account"), "v1:n:account"),
+        ),
+        BillingStage::Amounts => (
+            ja!(
+                "billing.ready.amounts",
+                kind = kind,
+                summary = ready_title_summary(&s.input)
+            ),
+            ja!("expense.amounts_input"),
+            button(ja!("menu.back_to_account"), "v1:n:account"),
+        ),
+        BillingStage::End(no) => {
+            let title = s.input.expense.title.replace(['\r', '\n'], " ");
+            let summary = if title.is_empty() {
+                String::new()
+            } else {
+                ja!("billing.ready.title_plain", title = title)
+            };
+            (
+                ja!("billing.ready.end", summary = summary),
+                ja!("billing.open_end"),
+                button(
+                    ja!("change.back_detail"),
+                    &format!("v1:b:detail:{}", no.get()),
+                ),
+            )
+        }
+    };
     message_rows(
-        ja!("billing.ready"),
+        &content,
         vec![
-            vec![primary_button(
-                ja!("form.open"),
-                &format!("v1:b:o:{}", s.id),
-            )],
-            vec![button(ja!("menu.back_to_account"), "v1:n:account")],
+            vec![primary_button(open_label, &format!("v1:b:o:{}", s.id))],
+            vec![back_button],
         ],
     )
 }
@@ -165,7 +298,9 @@ pub fn modal(s: &BillingSession) -> UiResult<Value> {
                     .collect::<Vec<_>>());
             }
             modal["custom_id"] = json!(format!("v1:b:m:{}", s.id));
-            modal["title"] = json!(ja!("billing.form_title"));
+            if s.stage == BillingStage::People {
+                modal["title"] = json!(ja!("billing.modal.people"));
+            }
             return Ok(modal);
         }
         BillingStage::Confirm | BillingStage::EndConfirm(..) => {
@@ -175,7 +310,16 @@ pub fn modal(s: &BillingSession) -> UiResult<Value> {
     if s.input.kind == BillingKind::Variable && s.stage == BillingStage::Schedule {
         fields.remove(1);
     }
-    let v = json!({"custom_id":format!("v1:b:m:{}",s.id),"title":ja!("billing.form_title"),"components":fields});
+    let modal_title = match s.stage {
+        BillingStage::End(_) => ja!("billing.modal.end"),
+        BillingStage::Schedule
+        | BillingStage::People
+        | BillingStage::Ratio
+        | BillingStage::Amounts
+        | BillingStage::Confirm
+        | BillingStage::EndConfirm(..) => ja!("billing.modal.schedule"),
+    };
+    let v = json!({"custom_id":format!("v1:b:m:{}",s.id),"title":modal_title,"components":fields});
     record::validate_modal(&v)?;
     Ok(v)
 }
@@ -214,20 +358,26 @@ pub fn confirmation_page(
     let plans = terms
         .plans(3)
         .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?;
-    let mut lines = vec![
-        terms_summary(&terms)?,
-        schedule_summary(&terms),
-        ja!("billing.overlap").into(),
-    ];
+    let mut sections = vec![terms_summary(&terms)?];
+    let mut plan_lines = vec![ja!(
+        "billing.plan_header",
+        interval = schedule.interval.get(),
+        kind = kind_label(terms.kind())
+    )];
     for p in plans {
-        lines.push(plan(p));
+        plan_lines.push(ja!(
+            "billing.plan_item",
+            date = format_run_date(p.at)?,
+            period = period(p.month, p.last_month)
+        ));
     }
+    sections.push(plan_lines.join("\n"));
     if schedule
         .first_run
         .is_previous_month(now)
         .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?
     {
-        lines.push(ja!(
+        sections.push(ja!(
             "billing.past_warning",
             action = match s.input.kind {
                 BillingKind::Fixed => ja!("billing.automatic_action"),
@@ -235,9 +385,10 @@ pub fn confirmation_page(
             }
         ));
     }
+    sections.push(ja!("billing.overlap").into());
     let v = record::paged_embed_message(
         ja!("billing.confirm_title"),
-        &lines.join("\n"),
+        &sections.join("\n\n"),
         COLOR_CONFIRM,
         vec![
             vec![success_button(
@@ -270,15 +421,18 @@ fn option(label: &str, value: &str, description: &str) -> Value {
         &description.replace('<', "＜").replace('>', "＞"),
     )
 }
-fn schedule_summary(terms: &BillingTerms) -> String {
+fn schedule_summary(terms: &BillingTerms) -> UiResult<String> {
     let schedule = terms.schedule();
-    ja!(
+    let first = schedule
+        .occurrence(schedule.first_month)
+        .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?;
+    Ok(ja!(
         "billing.schedule",
-        date = schedule.first_run,
+        datetime = format_jst_datetime(first.at)?,
         interval = schedule.interval.get(),
         kind = kind_label(terms.kind()),
-        month = schedule.first_month
-    )
+        period = period(first.month, first.last_month)
+    ))
 }
 fn checked(v: Value) -> UiResult<Value> {
     record::validate_message(&v)?;
@@ -343,12 +497,14 @@ pub fn list(rules: &[(BillingRule, Option<ScheduledOccurrence>)], page: usize) -
             ),
             BillingKind::Variable => ja!("billing.variable_amount").into(),
         };
+        let next_text = match next {
+            Some(p) => plan(*p)?,
+            None => ja!("billing.no_next").into(),
+        };
         lines.push(ja!(
             "billing.list_item",
             amount = amount,
-            next = next
-                .map(plan)
-                .unwrap_or_else(|| ja!("billing.no_next").into()),
+            next = next_text,
             title = title
         ));
         let description = match rule.terms.kind() {
@@ -419,11 +575,27 @@ pub fn detail(
     } else {
         rule.terms.form().title
     };
-    let mut lines = vec![terms_summary(&rule.terms)?, schedule_summary(&rule.terms)];
-    lines.push(
-        next.map(plan)
-            .unwrap_or_else(|| ja!("billing.no_next").into()),
-    );
+    let mut sections = vec![match rule.terms.kind() {
+        BillingKind::Fixed => format!(
+            "{}\n{}",
+            ja!(
+                "billing.fixed_amount_line",
+                amount = record::grouped_number(&rule.terms.form().amount)
+            ),
+            terms_details(&rule.terms)?
+        ),
+        BillingKind::Variable => terms_details(&rule.terms)?,
+    }];
+    let next_text = match next {
+        Some(p) => plan(p)?,
+        None => ja!("billing.no_next").into(),
+    };
+    sections.push(format!(
+        "{}\n{}",
+        schedule_summary(&rule.terms)?,
+        ja!("billing.next_line", next = next_text)
+    ));
+    let mut history_lines = vec![];
     let mut options = vec![];
     let mut selected = std::collections::BTreeSet::new();
     for (month, state) in waiting
@@ -438,7 +610,7 @@ pub fn detail(
         let period = occurrence_period(o)?;
         let value = format!("v1:b:occurrence:{}:{month}", rule.no.get());
         if selected.insert(value.clone()) {
-            lines.push(ja!(
+            history_lines.push(ja!(
                 "billing.occurrence_item",
                 period = period,
                 state = state_text(*state)
@@ -463,7 +635,7 @@ pub fn detail(
         };
         let value = format!("v1:e:detail:{}", receipt.record().as_str());
         if selected.insert(value.clone()) {
-            lines.push(ja!(
+            history_lines.push(ja!(
                 "billing.recent",
                 amount = amount,
                 period = period,
@@ -475,6 +647,9 @@ pub fn detail(
                 state_text(*state),
             ));
         }
+    }
+    if !history_lines.is_empty() {
+        sections.push(history_lines.join("\n"));
     }
     let selection = if options.is_empty() {
         vec![]
@@ -493,8 +668,9 @@ pub fn detail(
     } else {
         vec![]
     };
+    let mut status_lines = vec![];
     let destructive = if let Some(last) = rule.ending {
-        lines.push(ja!("billing.ending", month = last));
+        status_lines.push(ja!("billing.ending", month = last));
         vec![]
     } else {
         vec![danger_button(
@@ -502,11 +678,12 @@ pub fn detail(
             &format!("v1:b:end:{}", rule.no.get()),
         )]
     };
-    lines.push(record::delivery_text(delivery).into());
+    status_lines.push(record::delivery_text(delivery).into());
+    sections.push(status_lines.join("\n"));
     with_rule_id(
         record::paged_embed_message(
             &title,
-            &lines.join("\n"),
+            &sections.join("\n\n"),
             if rule.ending.is_some() {
                 COLOR_MUTED
             } else {
@@ -574,44 +751,69 @@ pub fn end_confirmation(
 fn kind_label(kind: BillingKind) -> &'static str {
     match kind {
         BillingKind::Fixed => ja!("billing.fixed_kind"),
-        BillingKind::Variable => ja!("billing.variable"),
+        BillingKind::Variable => ja!("billing.variable_kind"),
     }
+}
+fn variable_person_name(people: &[roomshare_application::record::Person], id: &str) -> String {
+    people
+        .iter()
+        .find(|p| p.id().as_str() == id)
+        .map(|p| {
+            crate::member_display::name(
+                p.id(),
+                p.name().as_str(),
+                people.iter().map(|p| (p.id(), p.name().as_str())),
+            )
+        })
+        .unwrap_or_else(|| id.to_owned())
+}
+fn terms_details(terms: &BillingTerms) -> UiResult<String> {
+    Ok(match terms {
+        BillingTerms::Fixed(t) => record::summary_details(&t.preview())?,
+        BillingTerms::Variable(t) => {
+            let form = t.form();
+            let people = t.people();
+            let lines = form
+                .participants
+                .iter()
+                .map(|id| {
+                    let allocation = match form.split {
+                        Some(SplitMethod::Equal) | None => ja!("expense.split.equal").into(),
+                        Some(SplitMethod::Ratio) => ja!(
+                            "billing.variable_ratio",
+                            weight = form.ratios.get(id).cloned().unwrap_or_default()
+                        ),
+                        Some(SplitMethod::Amounts) => ja!(
+                            "billing.variable_amount_share",
+                            amount = record::grouped_number(
+                                &form.amounts.get(id).cloned().unwrap_or_default()
+                            )
+                        ),
+                    };
+                    ja!(
+                        "billing.variable_person",
+                        allocation = allocation,
+                        name = variable_person_name(people, id)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            ja!(
+                "billing.variable_details",
+                payer = variable_person_name(people, &form.payer),
+                people = lines
+            )
+        }
+    })
 }
 pub fn terms_summary(terms: &BillingTerms) -> UiResult<String> {
     Ok(match terms {
         BillingTerms::Fixed(t) => record::summary(&t.preview())?,
-        BillingTerms::Variable(t) => {
-            let form = t.form();
-            let people = t.people();
-            ja!(
-                "billing.variable_summary",
-                payer = people
-                    .iter()
-                    .find(|p| p.id().as_str() == form.payer)
-                    .map(|p| crate::member_display::name(
-                        p.id(),
-                        p.name().as_str(),
-                        people.iter().map(|p| (p.id(), p.name().as_str()))
-                    ))
-                    .unwrap_or_else(|| form.payer.clone()),
-                people = form
-                    .participants
-                    .iter()
-                    .map(|id| people
-                        .iter()
-                        .find(|p| p.id().as_str() == id)
-                        .map(|p| crate::member_display::name(
-                            p.id(),
-                            p.name().as_str(),
-                            people.iter().map(|p| (p.id(), p.name().as_str()))
-                        ))
-                        .unwrap_or_else(|| id.clone()))
-                    .collect::<Vec<_>>()
-                    .join("、"),
-                split = split_text(form, people),
-                title = form.title
-            )
-        }
+        BillingTerms::Variable(t) => format!(
+            "{}\n{}",
+            ja!("billing.variable_heading", title = t.form().title),
+            terms_details(terms)?
+        ),
     })
 }
 fn split_text(
@@ -767,12 +969,21 @@ pub fn request(
 }
 /// 定期設定作成の公開投稿。照合用IDは詳細画面だけに置く。
 pub fn created(rule: &BillingRule) -> UiResult<Value> {
+    let form = rule.terms.form();
+    let title = match rule.terms.kind() {
+        BillingKind::Fixed => ja!(
+            "billing.created_fixed",
+            amount = record::grouped_number(&form.amount),
+            title = form.title
+        ),
+        BillingKind::Variable => ja!("billing.created_variable", title = form.title),
+    };
     checked(embed_message(
-        &ja!("billing.created", title = rule.terms.form().title),
+        &title,
         &format!(
-            "{}\n{}",
-            terms_summary(&rule.terms)?,
-            schedule_summary(&rule.terms)
+            "{}\n\n{}",
+            terms_details(&rule.terms)?,
+            schedule_summary(&rule.terms)?
         ),
         COLOR_ACCOUNTING,
         vec![vec![button(
@@ -818,7 +1029,7 @@ pub fn skip_confirmation(
             ja!("billing.skip_title"),
             &ja!(
                 "billing.skip_confirmation",
-                at = record::seconds(at),
+                datetime = format_jst_datetime(at)?,
                 period = occurrence_period(o)?,
                 title = rule.terms.form().title
             ),
@@ -933,7 +1144,7 @@ pub fn occurrence_detail(
         .schedule()
         .occurrence(o.month)
         .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?;
-    let mut lines = vec![plan(scheduled), state_text(state).into()];
+    let mut lines = vec![plan(scheduled)?, state_text(state).into()];
     let mut primary = vec![];
     if state == OccurrenceState::Pending && rule.ending.is_none_or(|last| o.month <= last) {
         primary.push(primary_button(
