@@ -31,7 +31,7 @@ test('最初に動く日が先月以前なら_確認に警告を出し_作成は
  const f=await fixture(t);const {confirmation}=await createRule(f,{first_run:'2025-10-25'});
  assert.match(messageText(confirmation),/前月以前/);
  assert.equal((await table(f,'billing_rules')).length,1);
- assert.equal(messageText(f.posts[0]),'定期支払い：家賃\n### 家賃　1,200円\n支払：利用者1\n\n> **利用者1**　600円（**＋600円**）\n> **利用者2**　600円（**−600円**）\n固定型／1か月ごと／最初の対象月 2026-11／初回予定 2025-10-25 JST 18:00');
+ assert.equal(messageText(f.posts[0]),'定期支払い：家賃　1,200円\n支払：利用者1\n\n> **利用者1**　600円（**＋600円**）\n> **利用者2**　600円（**−600円**）\n\n固定型・1か月ごと\n初回：2026年11月分（2025/10/25（土） 18:00 JST）');
 });
 test('予定日時の前には_定時処理が動いても記録しない',async t=>{
  const f=await fixture(t);await createRule(f);
@@ -217,7 +217,7 @@ for(const [name,invalid] of [['周期0',{interval:'0'}],['存在しない日付'
   assert.match(button(screen,'結果を再確認'),/^v1:b:o:/);
   assert.deepEqual(await table(f,'billing_submissions'),[]);
   const corrected=await f.fill(screen,{title:'家賃',amount:'1200',interval:'1',first_month:'2026-11',first_run:'2026-11-25'},'結果を再確認');
-  assert.match(button(corrected.screen,'入力フォームを開く'),/^v1:b:o:/);
+  assert.match(button(corrected.screen,'分担を入力'),/^v1:b:o:/);
   assert.equal((await table(f,'billing_submissions')).length,1);
  });
 }
@@ -234,7 +234,7 @@ test('個別金額の合計が違う提出後も_再入力して作成確認に�
 
 test('モーダル提出の経路をボタンとして送っても_下書きを保存しない',async t=>{
  const f=await fixture(t);const ready=await act(f,'v1:b:fixed');
- const opened=await f.click(button(ready,'入力フォームを開く'));
+ const opened=await f.click(button(ready,'予定を入力'));
  const components=opened.data.components.map(c=>({type:18,component:{...c.component,value:({title:'家賃',amount:'1200',interval:'1',first_month:'2026-11',first_run:'2026-11-25'})[c.component.custom_id]}}));
  await f.settled(envelope(3,{component_type:2,custom_id:opened.data.custom_id,components},{message:owned}));
  assert.deepEqual(await table(f,'billing_submissions'),[]);
@@ -360,9 +360,9 @@ test('同じ破棄確認が保存直前に重なっても_両方とも破棄済�
 
 test('毎月の予定は対象月を一度だけ示し_終了後に残る立替が0件なら空括弧を出さない',async t=>{
  const f=await fixture(t);const {confirmation}=await createRule(f);
- assert.match(messageText(confirmation),/対象 2026年11月分：/);assert.doesNotMatch(messageText(confirmation),/2026-11〜2026-11/);
- assert.match(messageText((await act(f,'v1:b:list:0'))),/対象 2026年11月分：/);
- assert.match(messageText((await act(f,'v1:b:detail:1'))),/対象 2026年11月分：/);
+ assert.match(messageText(confirmation),/・2026年11月分 → 2026\/11\/25（水）/);assert.doesNotMatch(messageText(confirmation),/2026-11〜2026-11/);
+ assert.match(messageText((await act(f,'v1:b:list:0'))),/2026年11月分（2026\/11\/25（水） 18:00 JST）/);
+ assert.match(messageText((await act(f,'v1:b:detail:1'))),/次回：2026年11月分（2026\/11\/25（水） 18:00 JST）/);
  const {screen}=await f.fill(await act(f,'v1:b:end:1'),{last_month:'2026-11'});
  assert.match(messageText(screen),/0件\n/);assert.doesNotMatch(messageText(screen),/0件（）/);
 });
@@ -449,7 +449,7 @@ async function waitingOccurrenceFromMenu(f,requests) {
  const list=await press(f,detail,'請求回を見る');
  assert.equal(messageText(list),'電気代の請求回（1/1ページ）\n2026年11月分：登録待ち\n-# ID: R-1');
  const occurrence=await pick(f,list,'v1:b:occurrence:1:2026-11');
- assert.equal(messageText(occurrence),'電気代（2026年11月分）\n対象 2026年11月分：<t:1795597200:F>（JST 18:00）\n登録待ち\n-# ID: R-1');
+ assert.equal(messageText(occurrence),'電気代（2026年11月分）\n2026年11月分（2026/11/25（水） 18:00 JST）\n登録待ち\n-# ID: R-1');
  assert.equal(button(occurrence,'金額を登録'),'v1:b:register:1:2026-11');
  assert.equal(button(occurrence,'今回は請求なし'),'v1:b:skipdetail:1:2026-11');
  assert.deepEqual(await table(f,'ledger_records'),[]);
@@ -474,7 +474,7 @@ for(const {name,requests} of [
   assert.deepEqual((await table(f,'expense_shares')).map(r=>[r.member,r.share_n,r.share_d]),[[1,'600','1'],[2,'600','1']]);
   assert.deepEqual(await table(f,'billing_skips'),[]);
   const current=await act(f,'v1:b:occurrence:1:2026-11');
-  assert.equal(messageText(current),'電気代（2026年11月分）\n対象 2026年11月分：<t:1795597200:F>（JST 18:00）\n登録\n-# ID: R-1');
+  assert.equal(messageText(current),'電気代（2026年11月分）\n2026年11月分（2026/11/25（水） 18:00 JST）\n登録\n-# ID: R-1');
   assert.equal(button(current,'金額を登録'),undefined);
   assert.deepEqual((await table(f,'billing_requests')).map(r=>[r.status,r.message_id]),requests.map(status=>[status,null]));
  });
@@ -624,7 +624,7 @@ test('下書きの保存後に応答が失われても_1回目の提出で次の
  const f=await fixture(t,{TEST_BILLING_DRAFT_FAILURE:'reply'});
  const schedule=await f.fill(await act(f,'v1:b:variable'),{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25'});
  assert.equal(schedule.screen.embeds.length,0);
- assert.ok(button(schedule.screen,'入力フォームを開く'));
+ assert.ok(button(schedule.screen,'分担を入力'));
  assert.equal((await table(f,'billing_submissions')).length,1);
  const confirmation=await f.fill(schedule.screen,{participants:['M-1','M-2']});
  assert.ok(button(confirmation.screen,'作成する'));
@@ -717,21 +717,36 @@ test('変動型の一覧と詳細は_方式を変動型として示し_設定額
  const f=await fixture(t);await createVariable(f);
  const list=await act(f,'v1:b:list:0'),detail=await act(f,'v1:b:detail:1');
  assert.deepEqual([messageText(list),messageText(detail)],[
-  '定期支払い（1/1ページ）\n電気代・変動・対象 2026年11月分：<t:1795597200:F>（JST 18:00）',
-  '電気代\n件名：電気代\n方式：変動型（毎回金額を入れる）\n支払った人：利用者1\n負担する人：利用者1、利用者2\n分け方：均等\n変動型（毎回金額を入れる）／1か月ごと／最初の対象月 2026-11／初回予定 2026-11-25 JST 18:00\n対象 2026年11月分：<t:1795597200:F>（JST 18:00）\n#会計に投稿しました。\n-# ID: R-1',
+  '定期支払い（1/1ページ）\n電気代・変動・2026年11月分（2026/11/25（水） 18:00 JST）',
+  '電気代\n支払：利用者1\n\n> **利用者1**　均等\n> **利用者2**　均等\n\n変動型・1か月ごと\n初回：2026年11月分（2026/11/25（水） 18:00 JST）\n次回：2026年11月分（2026/11/25（水） 18:00 JST）\n\n#会計に投稿しました。\n-# ID: R-1',
  ]);
 });
 
 test('変動型の初回予定が過去月なら_自動登録ではなく依頼をまとめて作ると警告する',async t=>{
  const f=await fixture(t),confirmation=await createVariable(f,{first_run:'2025-10-25'});
- assert.deepEqual(messageText(confirmation).split('\n').filter(line=>line.startsWith('初回の予定が前月以前')),['初回の予定が前月以前です。到来済みの未処理回を、次回以降の定時処理でまとめて登録依頼を生成する可能性があります。']);
+ assert.deepEqual(messageText(confirmation).split('\n').filter(line=>line.startsWith('⚠️ 初回の予定が前月以前')),['⚠️ 初回の予定が前月以前です。到来済みの未処理回を、次回以降の定時処理でまとめて登録依頼を生成する可能性があります。']);
 });
 
 test('同名の会計メンバーがいても_変動型の設定内容と依頼には固定の会計IDを添える',async t=>{
  const f=await fixture(t);await rename(f,'M-2','利用者1');const confirmation=await createVariable(f);
  await tick(f,'2026-11-25T09:00:00Z');
- assert.deepEqual(messageText(confirmation).split('\n').filter(line=>line.startsWith('支払った人：')||line.startsWith('負担する人：')),['支払った人：利用者1（M-1）','負担する人：利用者1（M-1）、利用者1（M-2）']);
+ assert.deepEqual(messageText(confirmation).split('\n').filter(line=>line.startsWith('支払：')||line.startsWith('> **')),['支払：利用者1（M-1）','> **利用者1（M-1）**　均等','> **利用者1（M-2）**　均等']);
  assert.equal(messageText(f.posts[1]),'<@'+actor+'>\n金額の登録をお願いします：電気代\n対象：2026年11月分\n支払った人：利用者1（M-1）\n負担する人：利用者1（M-1）、利用者1（M-2）\n分け方：均等');
+});
+
+test('定期支払いのモーダル提出は本人向けメッセージから開いた場合に元のメッセージを更新し段階別の案内へ切り替える',async t=>{
+ const f=await fixture(t);
+ const step1=await act(f,'v1:b:fixed');
+ assert.match(step1.content,/1\/2 予定の入力/);
+ assert.ok(button(step1,'予定を入力'));
+ const step2=await f.fill(step1,{title:'家賃',amount:'1200',interval:'1',first_month:'2026-11',first_run:'2026-11-25'},'予定を入力');
+ assert.equal(step2.response.type,6);
+ assert.match(step2.screen.content,/2\/2 分担の入力/);
+ assert.match(step2.screen.content,/予定を受け付けました。次に支払った人と分担を入力してください。/);
+ assert.ok(button(step2.screen,'分担を入力'));
+ const confirm=await f.fill(step2.screen,{participants:['M-1','M-2']},'分担を入力');
+ assert.equal(confirm.response.type,6);
+ assert.equal(confirm.screen.embeds[0].title,'定期支払いの作成確認');
 });
 
 test('古い登録結果の編集が請求なしの編集より遅れても_次の定時処理で請求なしの投稿へ戻す',async t=>{

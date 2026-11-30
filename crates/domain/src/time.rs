@@ -2,6 +2,51 @@
 //! 業務層ではこの型だけを使い、両者との変換は境界で行う。
 //! 日付や時間帯（JST）の解釈は、それを決める業務の側で行う。
 
+use chrono::{Datelike, FixedOffset, TimeZone, Timelike};
+
+/// 曜日（JST 基準の日付表示に使う）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+impl Weekday {
+    pub(crate) fn from_chrono(day: chrono::Weekday) -> Self {
+        match day {
+            chrono::Weekday::Mon => Self::Mon,
+            chrono::Weekday::Tue => Self::Tue,
+            chrono::Weekday::Wed => Self::Wed,
+            chrono::Weekday::Thu => Self::Thu,
+            chrono::Weekday::Fri => Self::Fri,
+            chrono::Weekday::Sat => Self::Sat,
+            chrono::Weekday::Sun => Self::Sun,
+        }
+    }
+}
+
+/// JST の年月日と曜日。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JstDate {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub weekday: Weekday,
+}
+
+/// JST の年月日時分と曜日。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JstDateTime {
+    pub date: JstDate,
+    pub hour: u32,
+    pub minute: u32,
+}
+
 /// ある瞬間。UNIX 時刻（1970-01-01T00:00:00Z）からのミリ秒。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Timestamp(i64);
@@ -52,6 +97,22 @@ impl Timestamp {
     /// 終わりが表せないほど先なら、期限はないものとして `true`。
     pub fn is_within(self, start: Self, length: Duration) -> bool {
         start <= self && start.checked_add(length).is_none_or(|end| self < end)
+    }
+
+    /// JST（UTC+9）の年月日・時分・曜日へ変換する。
+    pub fn jst_datetime(self) -> Option<JstDateTime> {
+        let jst = FixedOffset::east_opt(32_400)?;
+        let dt = jst.timestamp_millis_opt(self.0).single()?;
+        Some(JstDateTime {
+            date: JstDate {
+                year: dt.year(),
+                month: dt.month(),
+                day: dt.day(),
+                weekday: Weekday::from_chrono(dt.weekday()),
+            },
+            hour: dt.hour(),
+            minute: dt.minute(),
+        })
     }
 }
 

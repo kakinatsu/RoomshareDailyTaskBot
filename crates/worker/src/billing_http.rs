@@ -217,10 +217,7 @@ pub async fn respond(
             });
         http::patch(&app, &token, &screen, now() + 10000).await;
     });
-    Response::from_json(&http::callback(
-        if owned && kind == 3 { 6 } else { 5 },
-        json!({}),
-    ))
+    Response::from_json(&http::callback(if owned { 6 } else { 5 }, json!({})))
 }
 
 async fn work(
