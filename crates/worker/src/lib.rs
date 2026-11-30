@@ -65,6 +65,7 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         let now = application::instant(application::now())?;
         roomshare_application::billing::run_due(&store, now).await?;
         billing_http::deliver_rules(&store, &env).await?;
+        billing_http::deliver_endings(&store, &env).await?;
         billing_http::deliver_requests(&store, &env).await?;
         for record in store.pending_recurring_records().await? {
             http::deliver_record(&store, &record, &env).await?;

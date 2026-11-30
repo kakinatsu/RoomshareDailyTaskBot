@@ -398,6 +398,8 @@
   "billing.confirm_end": "この対象月までで終了",
   "billing.created_fixed": "定期支払い：{title}　{amount}円",
   "billing.created_variable": "定期支払い：{title}（変動）",
+  "billing.ended_post_title": "終了：{title}",
+  "billing.ended_post_body": "{period}までで終了しました。\n\n-# {actor} ・ {at}",
   "billing.ended_result": "✅ 定期支払いを終了しました",
   "billing.draft_choice": "入力途中の下書きがあります",
   "billing.resume": "下書きから再開",

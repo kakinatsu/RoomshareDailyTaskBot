@@ -433,6 +433,8 @@ pub trait BillingFrontend {
     async fn check_posting(&self) -> Result<(), Self::Error>;
     /// 未配送の設定作成投稿を送る。
     async fn deliver_rules(&self) -> Result<(), Self::Error>;
+    /// 未配送の設定終了投稿を送る。
+    async fn deliver_endings(&self) -> Result<(), Self::Error>;
     /// 未整理の変動型登録依頼を送信・更新する。
     async fn deliver_requests(&self) -> Result<(), Self::Error>;
 }
@@ -854,6 +856,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             return Err(unavailable().into());
         };
         if self.store.ended_rule(&session.id).await? == Some(no) {
+            self.frontend.deliver_endings().await?;
             return Ok(BillingScreen::Ended);
         }
         if session.expires <= now {
@@ -868,6 +871,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             .ok_or_else(invalid_data)?;
         if rule.end(month).is_err() {
             return if self.store.ended_rule(&session.id).await? == Some(no) {
+                self.frontend.deliver_endings().await?;
                 Ok(BillingScreen::Ended)
             } else {
                 Err(unavailable().into())
@@ -880,9 +884,13 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             now,
         };
         match self.store.end_rule(&request).await {
-            Ok(EndRuleOutcome::Ended) => Ok(BillingScreen::Ended),
+            Ok(EndRuleOutcome::Ended) => {
+                self.frontend.deliver_endings().await?;
+                Ok(BillingScreen::Ended)
+            }
             Ok(EndRuleOutcome::Conflict) => {
                 if self.store.ended_rule(&session.id).await? == Some(no) {
+                    self.frontend.deliver_endings().await?;
                     Ok(BillingScreen::Ended)
                 } else {
                     Err(unavailable().into())
@@ -892,6 +900,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
                 if err == AppError::Storage(StorageError::WriteUnknown)
                     && self.store.ended_rule(&session.id).await.ok().flatten() == Some(no)
                 {
+                    self.frontend.deliver_endings().await?;
                     return Ok(BillingScreen::Ended);
                 }
                 Err(err.into())

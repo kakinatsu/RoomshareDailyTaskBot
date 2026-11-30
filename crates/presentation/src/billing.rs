@@ -992,6 +992,30 @@ pub fn created(rule: &BillingRule) -> UiResult<Value> {
         )]],
     ))
 }
+/// 定期設定終了の公開投稿。照合用IDは詳細画面だけに置く。
+pub fn ended(rule: &BillingRule, post: &BillingEndingPost) -> UiResult<Value> {
+    if post.rule != rule.no {
+        return Err(Problem::Ui(ja!("confirmation.mismatch")));
+    }
+    let occurrence = rule
+        .occurrence(post.last_month)
+        .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?;
+    let period = occurrence_period(occurrence)?;
+    checked(embed_message(
+        &ja!("billing.ended_post_title", title = rule.terms.form().title),
+        &ja!(
+            "billing.ended_post_body",
+            actor = record::actor(roomshare_domain::Actor::Member(post.actor)),
+            at = format_jst_datetime(post.at)?,
+            period = period
+        ),
+        COLOR_MUTED,
+        vec![vec![button(
+            ja!("expense.detail"),
+            &format!("v1:b:detail:{}", rule.no.get()),
+        )]],
+    ))
+}
 /// L05の解決後は通知先と操作部品を消す。
 pub fn resolved_request(
     rule: &BillingRule,

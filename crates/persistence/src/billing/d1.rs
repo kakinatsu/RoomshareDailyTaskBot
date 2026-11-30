@@ -11,10 +11,12 @@ use roomshare_application::billing::flow::{
     EndRuleOutcome, PrepareSkipRequest, SaveBillingDraftRequest, SaveDraftOutcome,
     SkipConfirmation, SkipSource,
 };
-use roomshare_application::billing::{BillingDraft, BillingKind, BillingSkip, BillingStore};
+use roomshare_application::billing::{
+    BillingDraft, BillingEndingPost, BillingKind, BillingSkip, BillingStore,
+};
 use roomshare_application::draft::{DraftGuard, RequestKey};
 use roomshare_application::error::{AppError, DraftError, StorageError};
-use roomshare_application::ids::ChannelId;
+use roomshare_application::ids::{ChannelId, MessageId};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::flow::RecordStore;
 use roomshare_application::record::{Delivery, FormSession};
@@ -78,6 +80,65 @@ impl D1Accounting {
         message: Option<&str>,
     ) -> AppResult<()> {
         self.sql("UPDATE billing_rule_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",&[self.g(),number(no.get())?,(if sent{"sent"}else{"failed"}).into(),message.map(Into::into).unwrap_or(JsValue::NULL)])?.run().await.map_err(|_|unknown())?;
+        Ok(())
+    }
+    pub async fn pending_billing_ending_posts(&self) -> AppResult<Vec<BillingEndingPost>> {
+        #[derive(Deserialize)]
+        struct Row {
+            rule: u64,
+            last_month: String,
+            actor: String,
+            at: u64,
+            parent_message_id: Option<String>,
+        }
+        self.billing_rows::<Row>(
+            "SELECT p.rule,e.last_month,e.actor,e.at,rp.message_id AS parent_message_id FROM billing_rule_ending_posts p JOIN billing_rule_endings e ON e.guild=p.guild AND e.rule=p.rule LEFT JOIN billing_rule_posts rp ON rp.guild=p.guild AND rp.rule=p.rule AND rp.status='sent' WHERE p.guild=?1 AND p.status IN ('pending','failed') ORDER BY p.rule",
+        )
+        .await?
+        .into_iter()
+        .map(|r| {
+            Ok(BillingEndingPost {
+                rule: read(BillingRuleNo::new(r.rule))?,
+                last_month: BillingMonth::parse(&r.last_month).map_err(|_| invalid())?,
+                actor: read(DiscordUserId::parse(&r.actor))?,
+                at: crate::record::time(r.at)?,
+                parent_message_id: r
+                    .parent_message_id
+                    .map(|id| read(MessageId::parse(&id)))
+                    .transpose()?,
+            })
+        })
+        .collect()
+    }
+    pub async fn claim_billing_ending_post(&self, no: BillingRuleNo) -> AppResult<bool> {
+        Ok(self
+            .sql(
+                "UPDATE billing_rule_ending_posts SET status='sending' WHERE guild=?1 AND rule=?2 AND status IN ('pending','failed') RETURNING rule",
+                &[self.g(), number(no.get())?],
+            )?
+            .first::<u64>(Some("rule"))
+            .await
+            .map_err(|_| unknown())?
+            .is_some())
+    }
+    pub async fn billing_ending_post_delivered(
+        &self,
+        no: BillingRuleNo,
+        sent: bool,
+        message: Option<&str>,
+    ) -> AppResult<()> {
+        self.sql(
+            "UPDATE billing_rule_ending_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",
+            &[
+                self.g(),
+                number(no.get())?,
+                (if sent { "sent" } else { "failed" }).into(),
+                message.map(Into::into).unwrap_or(JsValue::NULL),
+            ],
+        )?
+        .run()
+        .await
+        .map_err(|_| unknown())?;
         Ok(())
     }
     async fn billing_rows<T: DeserializeOwned>(&self, query: &str) -> AppResult<Vec<T>> {
@@ -520,6 +581,10 @@ impl BillingFlowStore for D1Accounting {
                     number(millis(request.now())?)?,
                     request.request().as_str().into(),
                 ],
+            )?,
+            self.sql(
+                "INSERT INTO billing_rule_ending_posts(guild,rule,status) VALUES(?1,?2,'pending')",
+                &[self.g(), number(request.rule().get())?],
             )?,
         ];
         if let Err(e) = self.db.batch(batch).await {

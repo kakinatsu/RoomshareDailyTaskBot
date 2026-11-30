@@ -830,3 +830,70 @@ fn 作成確認と公開カードは固定型と変動型で骨格を揃え日�
         "支払：なつ\n\n> **なつ**　均等\n> **かも**　均等\n\n変動型・1か月ごと\n初回：2026年11月分（2026/11/25（水） 18:00 JST）"
     );
 }
+
+#[test]
+fn 定期支払いの終了公開投稿は固定型と変動型で期間と操作者と日本時間の日時を灰色カードで示す() {
+    let mut fixed_input = input(BillingKind::Fixed);
+    fixed_input.expense.title = "家賃".into();
+    let fixed_rule = BillingRule {
+        no: BillingRuleNo::new(1).unwrap(),
+        terms: fixed_input.validate(&members()).unwrap(),
+        ending: Some(month(1)),
+    };
+    let fixed_post = BillingEndingPost {
+        rule: BillingRuleNo::new(1).unwrap(),
+        last_month: month(1),
+        actor: DiscordUserId::parse("100000000000000003").unwrap(),
+        at: Timestamp::from_unix_millis(1796038200000).unwrap(),
+        parent_message_id: None,
+    };
+    let fixed_card = ui::ended(&fixed_rule, &fixed_post).unwrap();
+    check(&fixed_card);
+    assert_eq!(fixed_card["embeds"][0]["color"], 0x94A3B8);
+    assert_eq!(fixed_card["embeds"][0]["title"], "終了：家賃");
+    assert_eq!(
+        fixed_card["embeds"][0]["description"],
+        "2026年12月分までで終了しました。\n\n-# <@100000000000000003> ・ 2026/11/30（月） 20:30 JST"
+    );
+    assert_eq!(fixed_card["allowed_mentions"], json!({"parse": []}));
+    assert_eq!(
+        fixed_card["components"][0]["components"][0]["label"],
+        "詳細"
+    );
+    assert_eq!(
+        fixed_card["components"][0]["components"][0]["custom_id"],
+        "v1:b:detail:1"
+    );
+
+    let mut variable_input = input(BillingKind::Variable);
+    variable_input.expense.title = "水道代".into();
+    variable_input.expense.amount.clear();
+    variable_input.interval = "2".into();
+    let variable_rule = BillingRule {
+        no: BillingRuleNo::new(2).unwrap(),
+        terms: variable_input.validate(&members()).unwrap(),
+        ending: Some(month(0)),
+    };
+    let variable_post = BillingEndingPost {
+        rule: BillingRuleNo::new(2).unwrap(),
+        last_month: month(0),
+        actor: DiscordUserId::parse("100000000000000003").unwrap(),
+        at: Timestamp::from_unix_millis(1796038200000).unwrap(),
+        parent_message_id: None,
+    };
+    let variable_card = ui::ended(&variable_rule, &variable_post).unwrap();
+    check(&variable_card);
+    assert_eq!(variable_card["embeds"][0]["color"], 0x94A3B8);
+    assert_eq!(variable_card["embeds"][0]["title"], "終了：水道代");
+    assert_eq!(
+        variable_card["embeds"][0]["description"],
+        "2026年11〜12月分までで終了しました。\n\n-# <@100000000000000003> ・ 2026/11/30（月） 20:30 JST"
+    );
+    assert_eq!(
+        variable_card["components"][0]["components"][0]["custom_id"],
+        "v1:b:detail:2"
+    );
+
+    // 別の設定番号の終了通知とは組み合わせて描画しない。
+    assert!(ui::ended(&fixed_rule, &variable_post).is_err());
+}
