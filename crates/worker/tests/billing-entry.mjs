@@ -27,6 +27,10 @@ function database(env){
     if(env.TEST_BILLING_DUPLICATE && duplicate && !faulted){
      faulted=true;await target.batch(batch);
     }
+    const submission=entries.find(e=>e?.sql.startsWith('INSERT INTO billing_submissions'));
+    if(env.TEST_BILLING_DRAFT_FAILURE==='reply' && submission && !faulted){
+     faulted=true;await target.batch(batch);throw Error('Test-only billing draft reply lost');
+    }
     const create=entries.find(e=>e?.sql.startsWith('INSERT INTO billing_rules'));
     if(env.TEST_BILLING_ROSTER_RACE && create && !faulted){
      faulted=true;

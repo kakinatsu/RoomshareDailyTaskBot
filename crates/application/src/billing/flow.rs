@@ -694,14 +694,22 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             request: session.id.clone(),
             now,
         };
-        match self.store.discard_draft(&request).await? {
-            DiscardOutcome::Discarded => Ok(BillingScreen::Discarded),
-            DiscardOutcome::Conflict => {
+        match self.store.discard_draft(&request).await {
+            Ok(DiscardOutcome::Discarded) => Ok(BillingScreen::Discarded),
+            Ok(DiscardOutcome::Conflict) => {
                 if self.store.discarded_guard(&session.id).await? == Some(guard) {
                     Ok(BillingScreen::Discarded)
                 } else {
                     Err(unavailable().into())
                 }
+            }
+            Err(err) => {
+                if err == AppError::Storage(StorageError::WriteUnknown)
+                    && self.store.discarded_guard(&session.id).await.ok().flatten() == Some(guard)
+                {
+                    return Ok(BillingScreen::Discarded);
+                }
+                Err(err.into())
             }
         }
     }
@@ -873,14 +881,22 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             last_month: month,
             now,
         };
-        match self.store.end_rule(&request).await? {
-            EndRuleOutcome::Ended => Ok(BillingScreen::Ended),
-            EndRuleOutcome::Conflict => {
+        match self.store.end_rule(&request).await {
+            Ok(EndRuleOutcome::Ended) => Ok(BillingScreen::Ended),
+            Ok(EndRuleOutcome::Conflict) => {
                 if self.store.ended_rule(&session.id).await? == Some(no) {
                     Ok(BillingScreen::Ended)
                 } else {
                     Err(unavailable().into())
                 }
+            }
+            Err(err) => {
+                if err == AppError::Storage(StorageError::WriteUnknown)
+                    && self.store.ended_rule(&session.id).await.ok().flatten() == Some(no)
+                {
+                    return Ok(BillingScreen::Ended);
+                }
+                Err(err.into())
             }
         }
     }
@@ -1032,14 +1048,14 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             title: rule.terms.form().title,
             now,
         };
-        match self.store.confirm_skip(&request).await? {
-            ConfirmSkipOutcome::Skipped => {
+        match self.store.confirm_skip(&request).await {
+            Ok(ConfirmSkipOutcome::Skipped) => {
                 self.frontend.deliver_requests().await?;
                 Ok(BillingScreen::SkipResult {
                     rule: occurrence.rule,
                 })
             }
-            ConfirmSkipOutcome::Conflict => {
+            Ok(ConfirmSkipOutcome::Conflict) => {
                 if self.store.skip_confirmation_for(occurrence).await?.as_ref() == Some(id) {
                     self.frontend.deliver_requests().await?;
                     return Ok(BillingScreen::SkipResult {
@@ -1053,6 +1069,24 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
                     return Ok(BillingScreen::Blocked(block));
                 }
                 Err(unavailable().into())
+            }
+            Err(err) => {
+                if err == AppError::Storage(StorageError::WriteUnknown)
+                    && self
+                        .store
+                        .skip_confirmation_for(occurrence)
+                        .await
+                        .ok()
+                        .flatten()
+                        .as_ref()
+                        == Some(id)
+                {
+                    self.frontend.deliver_requests().await?;
+                    return Ok(BillingScreen::SkipResult {
+                        rule: occurrence.rule,
+                    });
+                }
+                Err(err.into())
             }
         }
     }
@@ -1228,19 +1262,31 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             input: input.clone(),
             edited_at: now,
         };
-        match self.store.save_draft(&request).await? {
-            SaveDraftOutcome::Saved => Ok(BillingDraft {
+        match self.store.save_draft(&request).await {
+            Ok(SaveDraftOutcome::Saved) => Ok(BillingDraft {
                 guard,
                 edited_at: now,
                 input: input.clone(),
             }),
-            SaveDraftOutcome::Conflict => {
+            Ok(SaveDraftOutcome::Conflict) => {
                 if let Some(prior) = self.store.submitted_draft(&session.id).await? {
                     if prior.input == *input {
                         return Ok(prior);
                     }
                 }
                 Err(unavailable().into())
+            }
+            Err(err) => {
+                if err == AppError::Storage(StorageError::WriteUnknown) {
+                    if let Ok(Some(prior)) = self.store.submitted_draft(&session.id).await {
+                        return if prior.input == *input {
+                            Ok(prior)
+                        } else {
+                            Err(unavailable().into())
+                        };
+                    }
+                }
+                Err(err.into())
             }
         }
     }
@@ -1280,9 +1326,17 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
                 members: session.members.clone(),
                 now,
             };
-            match self.store.create_rule(&request).await? {
-                CreateRuleOutcome::Created(no) => return Ok(no),
-                CreateRuleOutcome::Retry => continue,
+            match self.store.create_rule(&request).await {
+                Ok(CreateRuleOutcome::Created(no)) => return Ok(no),
+                Ok(CreateRuleOutcome::Retry) => continue,
+                Err(err) => {
+                    if err == AppError::Storage(StorageError::WriteUnknown) {
+                        if let Ok(Some(no)) = self.store.created_rule(&session.id).await {
+                            return Ok(no);
+                        }
+                    }
+                    return Err(err.into());
+                }
             }
         }
         Err(AppError::Storage(StorageError::Conflict).into())

@@ -91,6 +91,10 @@ struct State {
     race_discard_duplicate: bool,
     race_end_duplicate: bool,
     race_skip_registered: Option<(BillingRuleNo, BillingMonth, RecordKey)>,
+    lose_draft_reply: bool,
+    fail_draft_unknown: bool,
+    lose_skip_reply: bool,
+    fail_skip_unknown: bool,
 }
 
 struct FakeStore {
@@ -251,6 +255,10 @@ impl BillingFlowStore for FakeStore {
     }
     async fn save_draft(&self, request: &SaveBillingDraftRequest) -> AppResult<SaveDraftOutcome> {
         let mut s = self.state.borrow_mut();
+        if s.fail_draft_unknown {
+            s.fail_draft_unknown = false;
+            return Err(AppError::Storage(StorageError::WriteUnknown));
+        }
         if s.slot_version != request.expected_slot_version()
             || s.roster_version != request.expected_roster_version()
         {
@@ -265,6 +273,10 @@ impl BillingFlowStore for FakeStore {
         s.billing_draft = Some(draft.clone());
         s.other_edited_at = None;
         s.submissions.insert(request.session().clone(), draft);
+        if s.lose_draft_reply {
+            s.lose_draft_reply = false;
+            return Err(AppError::Storage(StorageError::WriteUnknown));
+        }
         Ok(SaveDraftOutcome::Saved)
     }
     async fn discarded_guard(&self, request: &SessionId) -> AppResult<Option<DraftGuard>> {
@@ -386,6 +398,10 @@ impl BillingFlowStore for FakeStore {
     }
     async fn confirm_skip(&self, request: &ConfirmSkipRequest) -> AppResult<ConfirmSkipOutcome> {
         let mut s = self.state.borrow_mut();
+        if s.fail_skip_unknown {
+            s.fail_skip_unknown = false;
+            return Err(AppError::Storage(StorageError::WriteUnknown));
+        }
         if let Some((no, m, key)) = s.race_skip_registered.take() {
             let input = RecordForm::Expense(ExpenseForm {
                 title: "電気代".into(),
@@ -427,6 +443,10 @@ impl BillingFlowStore for FakeStore {
         });
         s.skip_confirmations_by_occ
             .insert((o.rule, o.month), request.confirmation().clone());
+        if s.lose_skip_reply {
+            s.lose_skip_reply = false;
+            return Err(AppError::Storage(StorageError::WriteUnknown));
+        }
         Ok(ConfirmSkipOutcome::Skipped)
     }
 }
@@ -1064,4 +1084,73 @@ fn 別チャンネルのセッションではフォームを開けず操作で�
         block_on(b2.open_session(&s1.id)).unwrap_err(),
         AppError::Draft(DraftError::Unavailable)
     );
+}
+
+#[test]
+fn 請求なしの保存後に応答が失われても同一確認の再照会で1回目に成功し見つからなければ結果不明を保つ()
+{
+    let store = FakeStore::new();
+    let members = store.state.borrow().members.clone();
+    store.add_rule(variable_rule(1, &members));
+    store.add_occurrence(rule_no(1), month("2026-11"));
+    let runtime = FakeRuntime::new(jst(2026, 11, 25, 19));
+    let frontend = FakeFrontend::default();
+    let b = flow(&store, &runtime, &frontend, channel(10));
+
+    let BillingScreen::SkipConfirmation { confirmation, .. } =
+        block_on(b.start_skip(rule_no(1), month("2026-11"), SkipSource::Request)).unwrap()
+    else {
+        panic!("expected SkipConfirmation");
+    };
+
+    // 保存されていない結果不明はそのまま WriteUnknown を返す。
+    store.state.borrow_mut().fail_skip_unknown = true;
+    assert_eq!(
+        block_on(b.confirm_skip(&confirmation)).unwrap_err(),
+        AppError::Storage(StorageError::WriteUnknown)
+    );
+    assert_eq!(frontend.delivered_requests.get(), 0);
+
+    // 保存は成功したが応答だけ失われた場合は、1回目の処理内で再照会して成功し依頼整理まで進む。
+    store.state.borrow_mut().lose_skip_reply = true;
+    assert_eq!(
+        block_on(b.confirm_skip(&confirmation)).unwrap(),
+        BillingScreen::SkipResult { rule: rule_no(1) }
+    );
+    assert_eq!(frontend.delivered_requests.get(), 1);
+}
+
+#[test]
+fn 下書きの保存後に応答が失われても同一送信の再照会で1回目に成功し見つからなければ結果不明を保つ() {
+    let store = FakeStore::new();
+    let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
+    let frontend = FakeFrontend::default();
+    let b = flow(&store, &runtime, &frontend, channel(10));
+
+    let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
+        panic!("expected Ready");
+    };
+    let schedule = ScheduleInput {
+        title: "家賃".into(),
+        amount: "1000".into(),
+        interval: "1".into(),
+        first_month: "2026-11".into(),
+        first_run: "2026-11-25".into(),
+    };
+
+    // 保存されていない結果不明はそのまま WriteUnknown を返す。
+    store.state.borrow_mut().fail_draft_unknown = true;
+    assert_eq!(
+        block_on(b.submit_schedule(&s1.id, schedule.clone())).unwrap_err(),
+        AppError::Storage(StorageError::WriteUnknown)
+    );
+    assert!(store.state.borrow().billing_draft.is_none());
+
+    // 保存は成功したが応答だけ失われた場合は、1回目の処理内で再照会して次の段階へ進む。
+    store.state.borrow_mut().lose_draft_reply = true;
+    let BillingScreen::Ready(next) = block_on(b.submit_schedule(&s1.id, schedule)).unwrap() else {
+        panic!("expected People Ready");
+    };
+    assert_eq!(next.stage, BillingStage::People);
+    assert!(store.state.borrow().billing_draft.is_some());
 }
