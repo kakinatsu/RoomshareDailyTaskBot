@@ -1209,3 +1209,84 @@ fn 下書きの保存後に応答が失われても同一送信の再照会で1�
     assert_eq!(next.stage, BillingStage::People);
     assert!(store.state.borrow().billing_draft.is_some());
 }
+
+#[test]
+fn 変動型の分担提出では個別金額を拒み下書きを進めず固定型は個別金額へ進める() {
+    let store = FakeStore::new();
+    let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
+    let frontend = FakeFrontend::default();
+    let b = flow(&store, &runtime, &frontend, channel(10));
+
+    let BillingScreen::Ready(v_sched) = block_on(b.start_kind(BillingKind::Variable)).unwrap()
+    else {
+        panic!("expected Schedule Ready");
+    };
+    let BillingScreen::Ready(v_people) = block_on(b.submit_schedule(
+        &v_sched.id,
+        ScheduleInput {
+            title: "電気代".into(),
+            amount: String::new(),
+            interval: "1".into(),
+            first_month: "2026-11".into(),
+            first_run: "2026-11-25".into(),
+        },
+    ))
+    .unwrap() else {
+        panic!("expected People Ready");
+    };
+    let before = store.state.borrow().billing_draft.clone();
+    let err = block_on(b.submit_people(
+        &v_people.id,
+        ExpenseForm {
+            title: "電気代".into(),
+            payer: "M-1".into(),
+            participants: vec!["M-1".into(), "M-2".into()],
+            split: Some(SplitMethod::Amounts),
+            amounts: [("M-1".into(), "500".into()), ("M-2".into(), "700".into())].into(),
+            ..ExpenseForm::default()
+        },
+    ))
+    .unwrap_err();
+    assert_eq!(
+        err,
+        AppError::Expense(roomshare_domain::expense::ExpenseInputError::Terms(
+            roomshare_domain::expense::TermsError::Split,
+        ))
+    );
+    assert_eq!(store.state.borrow().billing_draft, before);
+
+    // 固定型は引き続き個別金額の入力段階へ進める。
+    let store2 = FakeStore::new();
+    let b2 = flow(&store2, &runtime, &frontend, channel(10));
+    let BillingScreen::Ready(f_sched) = block_on(b2.start_kind(BillingKind::Fixed)).unwrap() else {
+        panic!("expected Schedule Ready");
+    };
+    let BillingScreen::Ready(f_people) = block_on(b2.submit_schedule(
+        &f_sched.id,
+        ScheduleInput {
+            title: "家賃".into(),
+            amount: "1200".into(),
+            interval: "1".into(),
+            first_month: "2026-11".into(),
+            first_run: "2026-11-25".into(),
+        },
+    ))
+    .unwrap() else {
+        panic!("expected People Ready");
+    };
+    let BillingScreen::Ready(f_amounts) = block_on(b2.submit_people(
+        &f_people.id,
+        ExpenseForm {
+            title: "家賃".into(),
+            amount: "1200".into(),
+            payer: "M-1".into(),
+            participants: vec!["M-1".into(), "M-2".into()],
+            split: Some(SplitMethod::Amounts),
+            ..ExpenseForm::default()
+        },
+    ))
+    .unwrap() else {
+        panic!("expected Amounts Ready");
+    };
+    assert_eq!(f_amounts.stage, BillingStage::Amounts);
+}

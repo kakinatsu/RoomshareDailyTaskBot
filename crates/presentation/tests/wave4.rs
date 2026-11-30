@@ -273,24 +273,16 @@ fn 終了済み詳細は灰色で終了ボタンを出さない() {
 }
 #[test]
 fn 比率と個別金額には保存済みの表示名を使い同名だけidを添える() {
-    for (split, second, detail_expected, request_expected) in [
+    for (second, detail_expected, request_expected) in [
         (
-            SplitMethod::Ratio,
             "たろう",
             "> **なつ**　比率 1\n> **たろう**　比率 2",
             "比率 なつ:1、たろう:2",
         ),
         (
-            SplitMethod::Ratio,
             "なつ",
             "> **なつ（M-1）**　比率 1\n> **なつ（M-2）**　比率 2",
             "比率 なつ（M-1）:1、なつ（M-2）:2",
-        ),
-        (
-            SplitMethod::Amounts,
-            "たろう",
-            "> **なつ**　400円\n> **たろう**　600円",
-            "個別金額 なつ:400円、たろう:600円",
         ),
     ] {
         let mut people = members();
@@ -301,10 +293,9 @@ fn 比率と個別金額には保存済みの表示名を使い同名だけidを
             roomshare_domain::member::Participation::Active,
         ));
         let mut i = input(BillingKind::Variable);
-        i.expense.split = Some(split);
+        i.expense.split = Some(SplitMethod::Ratio);
         i.expense.participants.push("M-2".into());
         i.expense.ratios = [("M-1".into(), "1".into()), ("M-2".into(), "2".into())].into();
-        i.expense.amounts = [("M-1".into(), "400".into()), ("M-2".into(), "600".into())].into();
         let r = BillingRule {
             terms: i.validate(&people).unwrap(),
             ..rule(1)
@@ -316,6 +307,79 @@ fn 比率と個別金額には保存済みの表示名を使い同名だけidを
         check(&request);
         assert!(body(&request).contains(request_expected));
     }
+
+    // 固定型の個別金額は引き続き設定・表示できる。
+    let mut people = members();
+    people.push(Member::new(
+        MemberId::parse("M-2").unwrap(),
+        roomshare_domain::member::DisplayName::parse("たろう").unwrap(),
+        None,
+        roomshare_domain::member::Participation::Active,
+    ));
+    let mut fixed = input(BillingKind::Fixed);
+    fixed.expense.split = Some(SplitMethod::Amounts);
+    fixed.expense.participants.push("M-2".into());
+    fixed.expense.amounts = [("M-1".into(), "400".into()), ("M-2".into(), "600".into())].into();
+    let fixed_rule = BillingRule {
+        terms: fixed.validate(&people).unwrap(),
+        ..rule(1)
+    };
+    let detail = ui::detail(&fixed_rule, None, &[], &[], Delivery::Sent, 0).unwrap();
+    check(&detail);
+    assert!(body(&detail).contains("> **なつ**　400円（**＋600円**）"));
+    assert!(body(&detail).contains("> **たろう**　600円（**−600円**）"));
+
+    // 変動型の個別金額は検証で拒む。
+    let mut variable = input(BillingKind::Variable);
+    variable.expense.split = Some(SplitMethod::Amounts);
+    variable.expense.participants.push("M-2".into());
+    variable.expense.amounts = [("M-1".into(), "400".into()), ("M-2".into(), "600".into())].into();
+    assert!(variable.validate(&people).is_err());
+}
+
+#[test]
+fn 変動型の分担モーダルは均等と比率だけを選択肢に出し個別金額の送信を拒む() {
+    let mut variable = session(BillingStage::People);
+    variable.input = input(BillingKind::Variable);
+    let modal = ui::modal(&variable).unwrap();
+    let split = modal["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["component"]["custom_id"] == "split")
+        .unwrap();
+    let values = split["component"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["value"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(values, vec!["equal", "ratio"]);
+
+    let tampered = json!({
+        "components": [
+            {"type": 18, "component": {"type": 3, "custom_id": "payer", "values": ["M-1"]}},
+            {"type": 18, "component": {"type": 22, "custom_id": "participants", "values": ["M-1"]}},
+            {"type": 18, "component": {"type": 3, "custom_id": "split", "values": ["amounts"]}}
+        ]
+    });
+    assert!(ui::parse_people(&variable, &tampered).is_err());
+
+    let fixed = session(BillingStage::People);
+    let fixed_modal = ui::modal(&fixed).unwrap();
+    let fixed_split = fixed_modal["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["component"]["custom_id"] == "split")
+        .unwrap();
+    let fixed_values = fixed_split["component"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["value"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(fixed_values, vec!["equal", "ratio", "amounts"]);
 }
 #[test]
 fn 請求回一覧は五件区切りの総ページ数と対象月選択と末尾idを示す() {
