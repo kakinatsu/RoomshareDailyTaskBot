@@ -28,7 +28,7 @@ async function fixture(t,bindings={}, {seedMembers=true,discord}={}) {
     modulesRoot:path('.'),modules:[{type:'ESModule',path:path('tests/instrumented-entry.mjs')},{type:'ESModule',path:path('entry.mjs')},{type:'ESModule',path:path('random.mjs')},{type:'ESModule',path:path('build/worker.js')},{type:'CompiledWasm',path:path('build/worker_bg.wasm')},
       ...readdirSync(path('build/snippets'),{recursive:true}).filter(f=>f.endsWith('.js')).map(f=>({type:'ESModule',path:join(path('build/snippets'),f)}))],
     compatibilityDate:'2026-11-04',host:'127.0.0.1',d1Databases:['FAKE_DB'],
-    bindings:{DISCORD_PUBLIC_KEY:key,DISCORD_APPLICATION_ID:app,DISCORD_GUILD_ID:guild,ACCOUNTING_CHANNEL_ID:accounting,DISCORD_BOT_TOKEN:'test-only',FAKE_PREPARE_DELAY_MS:'0',FORM_SESSION_TTL_MS:'600000',FAKE_CONFIRM_OUTCOME:'success',TEST_SKIP_ACCOUNTING_GUARD:process.env.ISSUE119_SKIP_GUARD??'',...bindings},
+    bindings:{DISCORD_PUBLIC_KEY:key,DISCORD_APPLICATION_ID:app,DISCORD_GUILD_ID:guild,ACCOUNTING_CHANNEL_ID:accounting,DISCORD_BOT_TOKEN:'test-only',FAKE_PREPARE_DELAY_MS:'0',FORM_SESSION_TTL_MS:'600000',TEST_SKIP_ACCOUNTING_GUARD:process.env.ISSUE119_SKIP_GUARD??'',...bindings},
     outboundService:async request=>{
       const url=new URL(request.url);
       assert.equal(url.origin,'https://discord.com');
