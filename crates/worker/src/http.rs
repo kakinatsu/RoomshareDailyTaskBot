@@ -111,23 +111,10 @@ fn history_selection(data: &Value) -> Option<String> {
             {
                 return None;
             }
-            let valid = rule
-                .parse::<u64>()
-                .ok()
-                .and_then(roomshare_domain::billing::BillingRuleNo::new)
-                .is_some_and(|n| n.get().to_string() == *rule)
-                && roomshare_domain::billing::BillingMonth::parse(month)
-                    .is_ok_and(|m| m.to_string() == *month);
-            return valid.then(|| format!("v1:b:occurrence:{rule}:{month}"));
+            return valid_occurrence(rule, month)
+                .then(|| format!("v1:b:occurrence:{rule}:{month}"));
         }
-        ["v1", "b", "occurrence", rule, month] => {
-            rule.parse::<u64>()
-                .ok()
-                .and_then(roomshare_domain::billing::BillingRuleNo::new)
-                .is_some_and(|n| n.get().to_string() == *rule)
-                && roomshare_domain::billing::BillingMonth::parse(month)
-                    .is_ok_and(|m| m.to_string() == *month)
-        }
+        ["v1", "b", "occurrence", rule, month] => valid_occurrence(rule, month),
         _ => false,
     };
     valid.then(|| route.to_string())
@@ -271,14 +258,19 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     let token = v["token"].as_str().unwrap_or("").to_string();
     if v["application_id"] != app
         || guild != var(&env, "DISCORD_GUILD_ID")
-        || ![app.as_str(), &guild, &actor, &channel]
-            .into_iter()
-            .all(snowflake)
+        || !snowflake(&app)
         || !segment(&token)
         || !snowflake(v["id"].as_str().unwrap_or(""))
     {
         return Response::error("Invalid envelope", 400);
     }
+    let (Some(guild_id), Some(actor_id), Some(channel_id)) = (
+        GuildId::parse(&guild),
+        DiscordUserId::parse(&actor),
+        ChannelId::parse(&channel),
+    ) else {
+        return Response::error("Invalid envelope", 400);
+    };
     let kind = v["type"].as_u64().unwrap_or(0);
     if ![2, 3, 5].contains(&kind) {
         return Response::error("Unsupported interaction", 400);
@@ -343,23 +335,16 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             return Response::from_json(&callback(update_kind, screen));
         }
     }
-    // 入口で Discord の ID の形を確かめてあるので、ここでは読めないことはない。
-    let (Some(guild_id), Some(actor_id)) = (GuildId::parse(&guild), DiscordUserId::parse(&actor))
-    else {
-        return Response::error("Invalid envelope", 400);
-    };
     let application = D1Accounting::new(env.d1("FAKE_DB")?, guild_id, actor_id);
     if id.starts_with("v1:b:") {
         return crate::billing_http::respond(application, v, env, ctx, is_owned).await;
     }
     if id.starts_with("v1:r:") && !id.ends_with(":cancel") {
-        if let Some(channel) = ChannelId::parse(&channel) {
-            match crate::billing_http::intercept_draft(&application, &env, channel).await {
-                Ok(Some(screen)) => return Response::from_json(&callback(update_kind, screen)),
-                Ok(None) => {}
-                Err(error) => {
-                    return Response::from_json(&callback(update_kind, ui::problem(error.text())))
-                }
+        match crate::billing_http::intercept_draft(&application, &env, channel_id).await {
+            Ok(Some(screen)) => return Response::from_json(&callback(update_kind, screen)),
+            Ok(None) => {}
+            Err(error) => {
+                return Response::from_json(&callback(update_kind, ui::problem(error.text())))
             }
         }
     }
@@ -375,14 +360,21 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         )
         .await;
     }
-    let Some(context) = RecordContext::new(application, &env, &guild, &actor, &channel)? else {
-        return Response::error("Invalid envelope", 400);
-    };
+    let context = RecordContext::new(
+        application,
+        &env,
+        Scope {
+            guild: guild_id,
+            actor: actor_id,
+            channel: channel_id,
+        },
+    );
     if kind == 3 && id.starts_with("v1:e:") {
         let route = id[5..].to_string();
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));
         ctx.wait_until(async move {
-            let records = context.records();
+            let frontend = context.frontend();
+            let records = context.records(&frontend);
             let application = &context.store;
             let work = async {
                 if route == "balances" {
@@ -475,7 +467,8 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         .and_then(SessionId::parse)
     {
         let response = {
-            let records = context.records();
+            let frontend = context.frontend();
+            let records = context.records(&frontend);
             let read = async {
                 match records.open(&session_id).await? {
                     Opening::Form(s) => Ok::<_, Problem>(OpenPayload::Modal(ui::modal(&s)?)),
@@ -523,7 +516,8 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));
         let submitted = data.clone();
         ctx.wait_until(async move {
-            let screen = match submit(&context.records(), &sid, &submitted).await {
+            let frontend = context.frontend();
+            let screen = match submit(&context.records(&frontend), &sid, &submitted).await {
                 Ok(s) => s,
                 Err(e) => ui::problem(e.text()),
             };
@@ -569,7 +563,8 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             callback(6, json!({}))
         };
         ctx.wait_until(async move {
-            let records = context.records();
+            let frontend = context.frontend();
+            let records = context.records(&frontend);
             let work = async {
                 ui::screen(if replace {
                     records
@@ -611,7 +606,13 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         let cid = id[13..].to_string();
         let initial = callback(6, json!({}));
         ctx.wait_until(async move {
-            let screen = match context.records().confirm(&cid).await.map(ui::screen) {
+            let frontend = context.frontend();
+            let screen = match context
+                .records(&frontend)
+                .confirm(&cid)
+                .await
+                .map(ui::screen)
+            {
                 Ok(Ok(s)) => s,
                 Ok(Err(e)) | Err(e) => ui::message(
                     e.text(),
@@ -648,22 +649,22 @@ impl Runtime for RecordRuntime {
     }
 }
 
-struct RecordFrontend {
-    store: D1Accounting,
-    env: Env,
+struct RecordFrontend<'a> {
+    store: &'a D1Accounting,
+    env: &'a Env,
 }
 
-impl Frontend for RecordFrontend {
+impl Frontend for RecordFrontend<'_> {
     type Error = Problem;
 
     fn check_form(&self, s: &FormSession) -> UiResult<()> {
         ui::modal(s).map(|_| ())
     }
     async fn check_publishing(&self) -> UiResult<()> {
-        Ok(discord::check_posting(&self.env).await?)
+        Ok(discord::check_posting(self.env).await?)
     }
     async fn publish(&self, record: &RecordKey) -> UiResult<()> {
-        deliver_record(&self.store, record.as_str(), &self.env).await
+        deliver_record(self.store, record.as_str(), self.env).await
     }
     fn preset_reason(&self, preset: ReasonPreset) -> String {
         ui::preset_reason(preset)
@@ -674,43 +675,30 @@ impl Frontend for RecordFrontend {
 struct RecordContext {
     store: D1Accounting,
     runtime: RecordRuntime,
-    frontend: RecordFrontend,
     scope: Scope,
 }
 
 impl RecordContext {
-    /// 依頼の場所と人。形が誤っていれば `None`（封筒の検査で、すでに確かめてある）。
-    fn new(
-        store: D1Accounting,
-        env: &Env,
-        guild: &str,
-        actor: &str,
-        channel: &str,
-    ) -> Result<Option<Self>> {
-        let (Some(guild_id), Some(actor_id), Some(channel_id)) = (
-            GuildId::parse(guild),
-            DiscordUserId::parse(actor),
-            ChannelId::parse(channel),
-        ) else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            frontend: RecordFrontend {
-                store: D1Accounting::new(env.d1("FAKE_DB")?, guild_id, actor_id),
-                env: env.clone(),
-            },
+    fn new(store: D1Accounting, env: &Env, scope: Scope) -> Self {
+        Self {
             store,
             runtime: RecordRuntime { env: env.clone() },
-            scope: Scope {
-                guild: guild_id,
-                actor: actor_id,
-                channel: channel_id,
-            },
-        }))
+            scope,
+        }
     }
 
-    fn records(&self) -> Records<'_, D1Accounting, RecordRuntime, RecordFrontend> {
-        Records::new(&self.store, &self.runtime, &self.frontend, self.scope)
+    fn frontend(&self) -> RecordFrontend<'_> {
+        RecordFrontend {
+            store: &self.store,
+            env: &self.runtime.env,
+        }
+    }
+
+    fn records<'a>(
+        &'a self,
+        frontend: &'a RecordFrontend<'a>,
+    ) -> Records<'a, D1Accounting, RecordRuntime, RecordFrontend<'a>> {
+        Records::new(&self.store, &self.runtime, frontend, self.scope)
     }
 }
 
@@ -724,7 +712,8 @@ fn schedule_prepare(
 ) {
     ctx.wait_until(async move {
         let code = ui::entry_code(&entry);
-        let records = context.records();
+        let frontend = context.frontend();
+        let records = context.records(&frontend);
         let work = async { ui::screen(records.prepare(&entry).await?) };
         let timer = Delay::from(Duration::from_millis(
             (started + 8500).saturating_sub(now()),
@@ -741,7 +730,7 @@ fn schedule_prepare(
 
 /// フォームの送信。準備を確かめてから値を読み、手順に渡す。
 async fn submit(
-    records: &Records<'_, D1Accounting, RecordRuntime, RecordFrontend>,
+    records: &Records<'_, D1Accounting, RecordRuntime, RecordFrontend<'_>>,
     sid: &SessionId,
     data: &Value,
 ) -> UiResult<Value> {
@@ -762,15 +751,7 @@ pub(crate) async fn submit_billing(
     input: RecordForm,
 ) -> UiResult<Value> {
     let runtime = RecordRuntime { env: env.clone() };
-    let frontend = RecordFrontend {
-        store: D1Accounting::new(
-            env.d1("FAKE_DB")
-                .map_err(|_| Problem::App(invalid_data()))?,
-            store.guild(),
-            store.actor(),
-        ),
-        env: env.clone(),
-    };
+    let frontend = RecordFrontend { store, env };
     let records = Records::new(
         store,
         &runtime,
