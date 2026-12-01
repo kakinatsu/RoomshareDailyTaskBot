@@ -38,8 +38,8 @@ Cloudflare Workers 上の単一の Rust Worker（WASM）と、保存先の Cloud
 |---|---|
 | [`crates/domain/`](crates/domain/) | ドメイン層。メンバー、タスク、台帳、立替、残高調整、精算、定期支払い、金額の計算。 |
 | [`crates/application/`](crates/application/) | アプリケーション層。下書きから確認・確定までの手順と、アプリ層の誤り。保存先は trait で受けます。 |
-| [`crates/persistence/`](crates/persistence/) | 保存層。D1 での実装と、マイグレーション（[`migrations/`](crates/persistence/migrations/)）。 |
-| [`crates/presentation/`](crates/presentation/) | 表示層。Discord の画面とフォームの読み取り、日本語の文言（[`locales/ja.json`](crates/presentation/locales/ja.json)）。 |
+| [`crates/persistence/`](crates/persistence/) | 永続化層。D1 での実装と、マイグレーション（[`migrations/`](crates/persistence/migrations/)）。 |
+| [`crates/presentation/`](crates/presentation/) | プレゼンテーション層。Discord の画面とフォームの読み取り、日本語の文言（[`locales/ja.json`](crates/presentation/locales/ja.json)）。 |
 | [`crates/worker/`](crates/worker/) | Workers の入口。署名の検査、Discord の API の呼び出し、各層の組み立て。結合試験（`tests/*.test.mjs`）もここにあります。 |
 | [`scripts/`](scripts/) | 文書の検査と、業務層の依存の検査。 |
 
