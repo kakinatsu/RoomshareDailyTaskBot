@@ -392,7 +392,7 @@ async fn work(
     view::screen(&screen)
 }
 
-pub(crate) async fn deliver_rules(store: &D1Accounting, env: &Env) -> UiResult<()> {
+fn delivery_settings(env: &Env) -> UiResult<(String, String)> {
     let channel = http::var(env, "ACCOUNTING_CHANNEL_ID");
     if ChannelId::parse(&channel).is_none() {
         return Err(Problem::Ui(ja!("delivery.invalid_channel")));
@@ -401,6 +401,11 @@ pub(crate) async fn deliver_rules(store: &D1Accounting, env: &Env) -> UiResult<(
         .secret("DISCORD_BOT_TOKEN")
         .map_err(|_| Problem::Ui(ja!("delivery.invalid_bot_settings")))?
         .to_string();
+    Ok((channel, token))
+}
+
+pub(crate) async fn deliver_rules(store: &D1Accounting, env: &Env) -> UiResult<()> {
+    let (channel, token) = delivery_settings(env)?;
     let pending = store.pending_billing_posts().await?;
     if pending.is_empty() {
         return Ok(());
@@ -442,14 +447,7 @@ pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult
     if pending.is_empty() {
         return Ok(());
     }
-    let channel = http::var(env, "ACCOUNTING_CHANNEL_ID");
-    if ChannelId::parse(&channel).is_none() {
-        return Err(Problem::Ui(ja!("delivery.invalid_channel")));
-    }
-    let token = env
-        .secret("DISCORD_BOT_TOKEN")
-        .map_err(|_| Problem::Ui(ja!("delivery.invalid_bot_settings")))?
-        .to_string();
+    let (channel, token) = delivery_settings(env)?;
     let rules = store.rules().await?;
     for post in pending {
         let rule = rules
@@ -514,15 +512,11 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
     if pending.is_empty() {
         return Ok(());
     }
-    let channel = http::var(env, "ACCOUNTING_CHANNEL_ID");
-    if ChannelId::parse(&channel).is_none() {
-        return Err(Problem::Ui(ja!("delivery.invalid_channel")));
-    }
-    let token = env
-        .secret("DISCORD_BOT_TOKEN")
-        .map_err(|_| Problem::Ui(ja!("delivery.invalid_bot_settings")))?
-        .to_string();
+    let (channel, token) = delivery_settings(env)?;
     let rules = store.rules().await?;
+    let mut roster = None;
+    let mut skips = None;
+    let mut events = None;
     for row in pending {
         let rule = rules
             .iter()
@@ -536,14 +530,18 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
         let (state, key) = store.billing_state(o.rule, o.month).await?;
         let mut skipped = false;
         let mut body = if state == OccurrenceState::Pending {
-            view::request(rule, o, &store.billing_roster().await?.1)?
+            let roster = match &roster {
+                Some(roster) => roster,
+                None => roster.insert(store.billing_roster().await?.1),
+            };
+            view::request(rule, o, roster)?
         } else {
             let skip = if state == OccurrenceState::NoCharge {
-                store
-                    .billing_skips()
-                    .await?
-                    .into_iter()
-                    .find(|s| s.occurrence == o)
+                let skips = match &skips {
+                    Some(skips) => skips,
+                    None => skips.insert(store.billing_skips().await?),
+                };
+                skips.iter().find(|s| s.occurrence == o)
             } else {
                 None
             };
@@ -557,7 +555,10 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
                     )
                 }
                 (None, Some(key)) => {
-                    let events = store.events().await?;
+                    let events = match &events {
+                        Some(events) => events,
+                        None => events.insert(store.events().await?),
+                    };
                     let event = events
                         .iter()
                         .find(|e| {
