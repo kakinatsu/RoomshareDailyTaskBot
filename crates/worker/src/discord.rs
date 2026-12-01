@@ -2,26 +2,39 @@ use crate::error::*;
 use serde_json::Value;
 use worker::*;
 
+// 送り先は discord.com に固定する。`path` には、形を確かめた ID とトークンだけを入れる。
+fn request(path: &str, token: Option<&str>, init: &mut RequestInit) -> Result<Request> {
+    if let Some(token) = token {
+        init.headers.set("Authorization", &format!("Bot {token}"))?;
+    }
+    Request::new_with_init(
+        &format!("https://discord.com/api/v10/{path}"),
+        init.with_redirect(RequestRedirect::Manual),
+    )
+}
+
+fn json_request_init(method: Method, body: Option<&Value>) -> Result<RequestInit> {
+    let mut init = RequestInit::new();
+    init.headers.set("Content-Type", "application/json")?;
+    init.with_method(method)
+        .with_body(body.map(|b| b.to_string().into()));
+    Ok(init)
+}
+
+async fn send_request(request: Request) -> Result<Response> {
+    let signal = AbortSignal::from(web_sys::AbortSignal::timeout_with_u32(1500));
+    Fetch::Request(request).send_with_signal(&signal).await
+}
+
 // 応答の本文（投稿の ID、名簿、メッセージなど）を使う呼び出し側のために、本文も返す。
-pub async fn json_request(
+pub(crate) async fn json_request(
     method: Method,
     path: &str,
     token: &str,
     body: Option<&Value>,
 ) -> Result<(u16, Value)> {
-    let headers = Headers::new();
-    headers.set("Content-Type", "application/json")?;
-    headers.set("Authorization", &format!("Bot {token}"))?;
-    let request = Request::new_with_init(
-        &format!("https://discord.com/api/v10/{path}"),
-        RequestInit::new()
-            .with_method(method)
-            .with_redirect(RequestRedirect::Manual)
-            .with_headers(headers)
-            .with_body(body.map(|b| b.to_string().into())),
-    )?;
-    let signal = AbortSignal::from(web_sys::AbortSignal::timeout_with_u32(1500));
-    let mut response = Fetch::Request(request).send_with_signal(&signal).await?;
+    let request = request(path, Some(token), &mut json_request_init(method, body)?)?;
+    let mut response = send_request(request).await?;
     let status = response.status_code();
     let body = if status == 204 {
         Value::Null
@@ -31,7 +44,30 @@ pub async fn json_request(
     Ok((status, body))
 }
 
-pub async fn check_posting(env: &Env) -> crate::application::AppResult<()> {
+pub(crate) struct PermissionData {
+    pub(crate) channel: Value,
+    pub(crate) member: Value,
+    pub(crate) roles: Value,
+}
+
+// パース失敗時の扱いが異なるため、読み取りとエラー変換は呼び出し側に残す。
+pub(crate) async fn permission_data<E>(
+    guild: &str,
+    bot: &str,
+    channel: &str,
+    mut read: impl AsyncFnMut(&str) -> std::result::Result<Value, E>,
+) -> std::result::Result<PermissionData, E> {
+    let channel = read(&format!("channels/{channel}")).await?;
+    let member = read(&format!("guilds/{guild}/members/{bot}")).await?;
+    let roles = read(&format!("guilds/{guild}/roles")).await?;
+    Ok(PermissionData {
+        channel,
+        member,
+        roles,
+    })
+}
+
+pub(crate) async fn check_posting(env: &Env) -> crate::application::AppResult<()> {
     let get_var = |key| {
         env.var(key)
             .map(|v| v.to_string())
@@ -51,20 +87,9 @@ pub async fn check_posting(env: &Env) -> crate::application::AppResult<()> {
         .map_err(|_| AppError::Bot(BotError::InvalidSettings))?
         .to_string();
     let read = async |path: &str| -> crate::application::AppResult<Value> {
-        let headers = Headers::new();
-        headers
-            .set("Authorization", &format!("Bot {token}"))
+        let request = request(path, Some(&token), &mut RequestInit::new())
             .map_err(|_| AppError::Bot(BotError::InvalidSettings))?;
-        let request = Request::new_with_init(
-            &format!("https://discord.com/api/v10/{path}"),
-            RequestInit::new()
-                .with_headers(headers)
-                .with_redirect(RequestRedirect::Manual),
-        )
-        .map_err(|_| AppError::Bot(BotError::InvalidSettings))?;
-        let signal = AbortSignal::from(web_sys::AbortSignal::timeout_with_u32(1500));
-        let mut response = Fetch::Request(request)
-            .send_with_signal(&signal)
+        let mut response = send_request(request)
             .await
             .map_err(|_| AppError::Bot(BotError::PermissionsRetry))?;
         if response.status_code() != 200 {
@@ -75,38 +100,19 @@ pub async fn check_posting(env: &Env) -> crate::application::AppResult<()> {
             .await
             .map_err(|_| AppError::Bot(BotError::PermissionsUnavailable))
     };
-    let destination = read(&format!("channels/{channel}")).await?;
-    let member = read(&format!("guilds/{guild}/members/{bot}")).await?;
-    let roles = read(&format!("guilds/{guild}/roles")).await?;
-    if !crate::permissions::can_post(&guild, &bot, &member, &roles, &destination) {
+    let data = permission_data(&guild, &bot, &channel, read).await?;
+    if !crate::permissions::can_post(&guild, &bot, &data.member, &data.roles, &data.channel) {
         return Err(AppError::Bot(BotError::PermissionsRequired));
     }
     Ok(())
 }
 
-// 送り先は discord.com に固定する。`path` には、形を確かめた ID とトークンだけを入れる。
-pub async fn send(
+pub(crate) async fn send(
     method: Method,
     path: &str,
     token: Option<&str>,
     body: Option<&Value>,
 ) -> Result<u16> {
-    let headers = Headers::new();
-    headers.set("Content-Type", "application/json")?;
-    if let Some(token) = token {
-        headers.set("Authorization", &format!("Bot {token}"))?;
-    }
-    let request = Request::new_with_init(
-        &format!("https://discord.com/api/v10/{path}"),
-        RequestInit::new()
-            .with_method(method)
-            .with_redirect(RequestRedirect::Manual)
-            .with_headers(headers)
-            .with_body(body.map(|b| b.to_string().into())),
-    )?;
-    let signal = AbortSignal::from(web_sys::AbortSignal::timeout_with_u32(1500));
-    Ok(Fetch::Request(request)
-        .send_with_signal(&signal)
-        .await?
-        .status_code())
+    let request = request(path, token, &mut json_request_init(method, body)?)?;
+    Ok(send_request(request).await?.status_code())
 }

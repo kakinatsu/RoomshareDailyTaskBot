@@ -83,10 +83,14 @@ impl Repair<'_> {
                 Ok((status, _)) => Err(Step::Permissions.failure(Some(status))),
                 Err(_) => Err(Step::Permissions.failure(None)),
             };
-        let channel = read(&format!("channels/{}", self.channel)).await?;
-        let member = read(&format!("guilds/{guild}/members/{}", self.app)).await?;
-        let roles = read(&format!("guilds/{guild}/roles")).await?;
-        if !crate::permissions::can_read_history(guild, self.app, &member, &roles, &channel) {
+        let data = discord::permission_data(guild, self.app, self.channel, read).await?;
+        if !crate::permissions::can_read_history(
+            guild,
+            self.app,
+            &data.member,
+            &data.roles,
+            &data.channel,
+        ) {
             return Err(Step::Permissions.failure(Some(403)));
         }
         Ok(())
@@ -225,7 +229,7 @@ impl Repair<'_> {
     }
 }
 
-pub async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response> {
+pub(crate) async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response> {
     let targets = match RepairTarget::selection(&v["data"]["options"]) {
         Ok(targets) => targets,
         Err(text) => return Response::from_json(&callback(4, message(text, vec![]))),
