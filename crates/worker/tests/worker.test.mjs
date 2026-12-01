@@ -223,13 +223,14 @@ test('slow open responds once with retry and never a late Modal; prepare progres
     if(result.type===4) assert.ok(button(result.data,'もう一度開く'));
     assert.equal(f.posts.length,0);
   }
-  const f=await fixture(t,{FAKE_PREPARE_DELAY_MS:'5000'});
+  const f=await fixture(t,{TEST_PREPARE_DELAY_MS:'5000'});
   const e=envelope(3,{component_type:2,custom_id:'v1:r:new'},{message:owned}); const start=Date.now();
+  const target=`/api/v10/webhooks/${app}/${e.token}/messages/@original`;
   const initial=await f.call(e); assert.equal(initial.type,4); assert.ok(Date.now()-start<2000); assert.equal(await f.state(),null);
   const left=await f.click('v1:n:home'); assert.equal(left.type,7); assert.match(messageText(left.data),/共通メニュー/);
-  const target=`/api/v10/webhooks/${app}/${e.token}/messages/@original`;
+  assert.equal(f.edits.has(target),false);
   for(let n=0;n<300 && !f.edits.has(target);n++) await delay(20);
-  assert.match(messageText(f.edits.get(target)),/\*\*立替登録\*\*/); assert.equal(await f.state(),null);
+  assert.match(messageText(f.edits.get(target)),/\*\*立替登録\*\*/); assert.ok(Date.now()-start>=5000); assert.equal(await f.state(),null);
 });
 test('permission denial prevents preparing or committing a new receipt',async t=>{
   const f=await fixture(t,{DENY_POST:'1'}); const result=await f.prepare(); assert.match(messageText(result),/権限/); assert.equal(await f.state(),null);

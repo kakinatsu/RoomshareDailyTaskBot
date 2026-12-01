@@ -280,6 +280,18 @@ export default {
             }});return wrap(statement);
           }
 
+          // Record preparation saves its session in ctx.wait_until. Delay this D1 write,
+          // leaving the initial accounting_drafts read and Discord publishing checks alone.
+          if(sql.startsWith('INSERT INTO accounting_form_sessions') && env.TEST_PREPARE_DELAY_MS) {
+            const wrap=s=>new Proxy(s,{get(t,k){
+              if(k==='bind')return (...args)=>wrap(t.bind(...args));
+              if(k==='run')return async (...args)=>{
+                await new Promise(r=>setTimeout(r,Number(env.TEST_PREPARE_DELAY_MS)));
+                return t.run(...args);
+              };
+              const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;
+            }});return wrap(statement);
+          }
 
           if(sql.startsWith('INSERT INTO accounting_form_sessions') && env.TEST_SESSION_SAVE_FAIL) {
             return new Proxy(statement,{
