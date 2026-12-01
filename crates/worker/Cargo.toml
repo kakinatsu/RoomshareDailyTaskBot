@@ -13,12 +13,9 @@ roomshare-domain = { path = "../domain" }
 roomshare-application = { path = "../application" }
 roomshare-persistence = { path = "../persistence" }
 roomshare-presentation = { path = "../presentation" }
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 num-bigint = "0.4"
-num-rational = "0.4"
 num-traits = "0.2"
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ed25519-dalek = { version = "=2.2.0", default-features = false }
@@ -39,3 +36,5 @@ serde_json = "1"
 
 [dev-dependencies]
 roomshare-persistence = { path = "../persistence", features = ["test-support"] }
+num-rational = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
