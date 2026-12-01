@@ -16,7 +16,7 @@ use roomshare_presentation::settlement as view;
 use serde_json::{json, Value};
 use worker::*;
 
-pub async fn respond(
+pub(crate) async fn respond(
     application: D1Accounting,
     route: &str,
     env: Env,

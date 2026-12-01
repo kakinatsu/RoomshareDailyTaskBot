@@ -236,6 +236,26 @@ test('permission denial prevents preparing or committing a new receipt',async t=
   const f=await fixture(t,{DENY_POST:'1'}); const result=await f.prepare(); assert.match(messageText(result),/権限/); assert.equal(await f.state(),null);
 });
 
+const postingPermissionPaths=[`/api/v10/channels/${accounting}`,`/api/v10/guilds/${guild}/members/${app}`,`/api/v10/guilds/${guild}/roles`];
+for(const path of postingPermissionPaths)for(const {name,respond,text} of [
+  {name:'HTTP 403',respond:(_request,Response)=>new Response('{}',{status:403}),text:'Botの投稿権限を確認できませんでした。再確認してください。'},
+  {name:'HTTP 500',respond:(_request,Response)=>new Response('{}',{status:500}),text:'Botの投稿権限を確認できませんでした。再確認してください。'},
+  {name:'通信失敗',respond:()=>{throw Error('Test-only Discord failure');},text:'Botの投稿権限を確認できませんでした。再確認してください。'},
+  {name:'不正JSON',respond:(_request,Response)=>new Response('{'),text:'Botの投稿権限を確認できませんでした。'},
+])test(`投稿前の ${path} が${name}なら既存の案内で停止し下書きを保存しない`,async t=>{
+  const f=await fixture(t,{}, {discord:(request,Response)=>new URL(request.url).pathname===path?respond(request,Response):undefined});
+  const result=await f.settled(envelope(3,{component_type:2,custom_id:'v1:r:new'},{message:owned}));
+  assert.deepEqual(result.screen,{
+    content:'',embeds:[{color:15680580,description:`⏳ 準備中...\n**立替登録**\n${text}`,title:'⚠️ エラー'}],
+    components:[{type:1,components:[{type:2,style:2,label:'再確認',custom_id:'v1:r:new'},{type:2,style:2,label:'準備をやめる',custom_id:'v1:n:home'}]}],
+    allowed_mentions:{parse:[]},
+  });
+  assert.deepEqual(f.requests.filter(r=>r.method==='GET'),postingPermissionPaths.slice(0,postingPermissionPaths.indexOf(path)+1).map(path=>({method:'GET',path})));
+  assert.equal(await f.active(),null);
+  assert.deepEqual(await f.events(),[]);
+  assert.deepEqual(f.posts,[]);
+});
+
 test('フォーム準備後に投稿権限を外すと_会計は未確定で下書きが残り_権限復旧後に同じ確認から登録できる', async t => {
   const f = await fixture(t);
   const ready = await f.prepare();

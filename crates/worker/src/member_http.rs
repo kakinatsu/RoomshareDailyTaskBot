@@ -10,7 +10,7 @@ use roomshare_presentation::member as view;
 use serde_json::{json, Value};
 use worker::*;
 
-pub use roomshare_presentation::member::COMMANDS;
+pub(crate) use roomshare_presentation::member::COMMANDS;
 
 struct Directory<'a> {
     env: &'a Env,
@@ -82,7 +82,7 @@ async fn work(
     view::text(members.run(&command).await)
 }
 
-pub async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response> {
+pub(crate) async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response> {
     let app = http::var(&env, "DISCORD_APPLICATION_ID");
     let token = v["token"].as_str().unwrap_or("").to_string();
     // 入口で Discord の ID の形を確かめてあるので、ここでは読めないことはない。

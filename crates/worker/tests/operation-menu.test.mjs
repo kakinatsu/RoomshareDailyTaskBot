@@ -9,11 +9,13 @@ const menuMessage=id=>({...bot(id),components:[{type:1,components:[{type:2,custo
 const pin=(message,pinned_at='2026-11-28T00:00:00.000Z')=>({message,pinned_at});
 const repair=(options=[])=>envelope(2,{name:'config-repair',options});
 const screen=content=>({content,embeds:[],components:[],allowed_mentions:{parse:[]}});
-async function setup(t,{pins=[],pages,failures={},bindings={},rolePermissions='68608',overwrites=[]}={}) {
+async function setup(t,{pins=[],pages,failures={},bindings={},rolePermissions='68608',overwrites=[],discord}={}) {
   const calls=[],messages=new Map([...pins,...(pages??[]).flatMap(p=>p.items??[])].map(p=>[p.message.id,p.message]));
   let serial=500000000000000000n,page=0;
   const f=await fixture(t,{OPERATION_CHANNEL_ID:operation,...bindings},{discord:async(request,Response)=>{
     const url=new URL(request.url);
+    const intercepted=await discord?.(request,Response);
+    if(intercepted)return intercepted;
     const permissionStatus=failures[`${request.method} ${url.pathname}`];
     if(!url.pathname.startsWith(base)&&permissionStatus)return new Response('{}',{status:permissionStatus});
     if(url.pathname===`/api/v10/channels/${operation}`)return new Response(JSON.stringify({type:0,guild_id:guild,permission_overwrites:overwrites}));
@@ -133,6 +135,17 @@ test('操作チャンネルの履歴参照権限を確かめてからピン一�
 for(const path of [`/api/v10/channels/${operation}`,`/api/v10/guilds/${guild}/members/${app}`,`/api/v10/guilds/${guild}/roles`])for(const [status,reason] of [[403,'Botの権限が足りません。'],[500,'もう一度 /config-repair を試してください。']])test(`権限確認の ${path} がHTTP ${status}ならピン一覧を読まない`,async t=>{
   const f=await setup(t,{failures:{[`GET ${path}`]:status}});
   assert.deepEqual((await f.settled(repair())).screen,screen(`履歴参照権限の確認で失敗しました。${reason}`));
+  assert.deepEqual(actions(f),[]);
+});
+
+const permissionPaths=[`/api/v10/channels/${operation}`,`/api/v10/guilds/${guild}/members/${app}`,`/api/v10/guilds/${guild}/roles`];
+for(const path of permissionPaths)for(const {name,respond,reason,expectedPaths} of [
+  {name:'不正JSON',respond:(_request,Response)=>new Response('{'),reason:'Botの権限が足りません。',expectedPaths:permissionPaths},
+  {name:'通信失敗',respond:()=>{throw Error('Test-only Discord failure');},reason:'もう一度 /config-repair を試してください。',expectedPaths:permissionPaths.slice(0,permissionPaths.indexOf(path)+1)},
+])test(`権限確認の ${path} が${name}なら既存の案内と取得順序を保ち投稿を変更しない`,async t=>{
+  const f=await setup(t,{discord:(request,Response)=>new URL(request.url).pathname===path?respond(request,Response):undefined});
+  assert.deepEqual((await f.settled(repair())).screen,screen(`履歴参照権限の確認で失敗しました。${reason}`));
+  assert.deepEqual(f.requests.filter(r=>r.method==='GET'),expectedPaths.map(path=>({method:'GET',path})));
   assert.deepEqual(actions(f),[]);
 });
 

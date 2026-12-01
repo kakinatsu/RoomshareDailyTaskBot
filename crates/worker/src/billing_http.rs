@@ -115,7 +115,7 @@ fn billings<'a>(
     }
 }
 
-pub async fn intercept_draft(
+pub(crate) async fn intercept_draft(
     store: &D1Accounting,
     env: &Env,
     channel: ChannelId,
@@ -129,7 +129,7 @@ pub async fn intercept_draft(
         .transpose()
 }
 
-pub async fn respond(
+pub(crate) async fn respond(
     store: D1Accounting,
     v: Value,
     env: Env,

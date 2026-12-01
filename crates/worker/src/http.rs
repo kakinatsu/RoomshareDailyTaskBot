@@ -228,7 +228,7 @@ fn owned(v: &Value, app: &str, actor: &str) -> Result<bool, ()> {
         && owner == Some(actor))
 }
 
-pub async fn respond(mut request: Request, env: Env, ctx: Context) -> Result<Response> {
+pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Result<Response> {
     let started = now();
     let stamp = request
         .headers()

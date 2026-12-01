@@ -67,7 +67,7 @@ impl PostDelivery for Delivery<'_> {
 
 type Handler<'a> = Tasks<'a, D1TaskStore, WorkerRuntime<'a>, Delivery<'a>>;
 
-pub async fn respond(
+pub(crate) async fn respond(
     v: Value,
     env: Env,
     ctx: Context,
