@@ -112,8 +112,6 @@ pub trait Frontend {
     async fn publish(&self, record: &RecordKey) -> Result<(), Self::Error>;
     /// 取消の理由の選択肢を選んだときの、理由の本文。「その他」は空（利用者が書く）。
     fn preset_reason(&self, preset: ReasonPreset) -> String;
-    /// 準備を始める前に待つ（試験で、準備が遅いときの画面を見るため）。
-    async fn before_prepare(&self);
 }
 
 /// 準備をどこから始めるか。
@@ -231,7 +229,6 @@ impl<'a, S: RecordStore, R: Runtime, F: Frontend> Records<'a, S, R, F> {
     }
 
     pub async fn prepare(&self, entry: &Entry) -> Flow<Screen<F>, F> {
-        self.frontend.before_prepare().await;
         let current = if matches!(entry, Entry::Change(_, ChangeIntent::Cancel)) {
             None
         } else {

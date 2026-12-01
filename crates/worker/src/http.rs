@@ -668,12 +668,6 @@ impl Frontend for RecordFrontend {
     fn preset_reason(&self, preset: ReasonPreset) -> String {
         ui::preset_reason(preset)
     }
-    async fn before_prepare(&self) {
-        Delay::from(Duration::from_millis(
-            millis(&self.env, "FAKE_PREPARE_DELAY_MS", 0).min(10000),
-        ))
-        .await;
-    }
 }
 
 /// 1 回の依頼で使う、立替・残高調整の手順の部品。

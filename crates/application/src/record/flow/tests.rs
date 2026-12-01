@@ -308,7 +308,6 @@ impl Frontend for Screen {
             ReasonPreset::Other => String::new(),
         }
     }
-    async fn before_prepare(&self) {}
 }
 
 #[derive(Default)]
