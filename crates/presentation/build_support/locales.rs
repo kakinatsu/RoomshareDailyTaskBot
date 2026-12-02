@@ -39,21 +39,22 @@ fn placeholders(value: &str) -> Result<BTreeSet<&str>, String> {
     let mut names = BTreeSet::new();
     let mut rest = value;
     while let Some(index) = rest.find(['{', '}']) {
-        rest = &rest[index..];
-        if rest.starts_with("{{") || rest.starts_with("}}") {
-            rest = &rest[2..];
+        rest = rest.get(index..).unwrap_or_default();
+        if let Some(after) = rest.strip_prefix("{{").or_else(|| rest.strip_prefix("}}")) {
+            rest = after;
             continue;
         }
-        if !rest.starts_with('{') {
+        let Some(after_open) = rest.strip_prefix('{') else {
             return Err("unmatched closing brace".into());
-        }
-        let end = rest.find('}').ok_or("unclosed placeholder")?;
-        let name = &rest[1..end];
+        };
+        let Some((name, after_close)) = after_open.split_once('}') else {
+            return Err("unclosed placeholder".into());
+        };
         if !identifier(name) {
             return Err(format!("expected a named placeholder, found {{{name}}}"));
         }
         names.insert(name);
-        rest = &rest[end + 1..];
+        rest = after_close;
     }
     Ok(names)
 }

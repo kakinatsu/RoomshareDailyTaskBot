@@ -147,14 +147,14 @@ pub(crate) async fn respond(
     };
     let data = v["data"].clone();
     let kind = v["type"].as_u64().unwrap_or(0);
-    if kind == 3 && route.starts_with("amountopen:") {
+    if let Some(rest) = route.strip_prefix("amountopen:").filter(|_| kind == 3) {
         let frontend = Frontend {
             store: &store,
             env: &env,
         };
         let result = async {
             match billings(&store, &frontend, channel)
-                .open_amount(&session_id(&route[11..])?)
+                .open_amount(&session_id(rest)?)
                 .await?
             {
                 AmountOpening::Modal(form) => {
@@ -168,14 +168,14 @@ pub(crate) async fn respond(
             &result.unwrap_or_else(|e: Problem| http::callback(4, ui::problem(e.text()))),
         );
     }
-    if kind == 3 && route.starts_with("o:") {
+    if let Some(rest) = route.strip_prefix("o:").filter(|_| kind == 3) {
         let frontend = Frontend {
             store: &store,
             env: &env,
         };
         let result = async {
             let s = billings(&store, &frontend, channel)
-                .open_session(&session_id(&route[2..])?)
+                .open_session(&session_id(rest)?)
                 .await?;
             view::modal(&s)
         }

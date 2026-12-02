@@ -35,42 +35,110 @@ class GenericNameTest(unittest.TestCase):
 
 
 class MarkerTest(unittest.TestCase):
-    def test_rejects_forbidden_markers_with_line_numbers(self):
+    def test_rejects_forbidden_markers_including_japanese_adjacent(self):
         sample = "\n".join([
             "fn ok() {}",
             "// " + "TO" + "DO: later",
-            "// " + "FIX" + "ME: broken",
+            "// あとで" + "TO" + "DO",
+            "// " + "FIX" + "ME直して",
             "// " + "HA" + "CK for now",
-            "// temporary Work" + "around here",
+            "// 暫定Work" + "around対応",
         ])
         found = list(guardrails.marker_violations("crates/worker/src/http.rs", sample))
         self.assertEqual(
             found,
             [
                 ("crates/worker/src/http.rs", 2, "TO" + "DO"),
-                ("crates/worker/src/http.rs", 3, "FIX" + "ME"),
-                ("crates/worker/src/http.rs", 4, "HA" + "CK"),
-                ("crates/worker/src/http.rs", 5, "Work" + "around"),
+                ("crates/worker/src/http.rs", 3, "TO" + "DO"),
+                ("crates/worker/src/http.rs", 4, "FIX" + "ME"),
+                ("crates/worker/src/http.rs", 5, "HA" + "CK"),
+                ("crates/worker/src/http.rs", 6, "Work" + "around"),
             ],
         )
 
-    def test_ignores_lowercase_todo_lint_and_substrings(self):
+    def test_ignores_lowercase_todo_lint_and_ascii_substrings(self):
         sample = "\n".join([
             'todo = "deny"',
             "fn mytodo_shadowhack() {}",
+            "const TODO_ITEM: usize = 1;",
         ])
         self.assertEqual(list(guardrails.marker_violations("crates/domain/Cargo.toml", sample)), [])
+
+
+class ProductionAttributeTest(unittest.TestCase):
+    def test_rejects_inner_allow_and_blacklisted_suppressions_in_production_src(self):
+        sample = "\n".join([
+            '#![' + 'allow(clippy::unwrap_used, reason = "あとで")]',
+            '#[expect(clippy::panic, reason = "あとで")]',
+            '#[cfg_attr(not(test), expect(clippy::expect_used, reason = "あとで"))]',
+            "fn f() {}",
+        ])
+        found = list(guardrails.production_attribute_violations("crates/domain/src/x.rs", sample))
+        self.assertEqual(
+            found,
+            [
+                ("crates/domain/src/x.rs", 1, "forbidden inner #![allow(...)] in production code"),
+                ("crates/domain/src/x.rs", 1, "forbidden suppression of 'unwrap_used' in production code"),
+                ("crates/domain/src/x.rs", 2, "forbidden suppression of 'panic' in production code"),
+                ("crates/domain/src/x.rs", 3, "forbidden suppression of 'expect_used' in production code"),
+            ],
+        )
+
+    def test_allows_legitimate_production_expect_and_test_only_cfg_attr(self):
+        sample = "\n".join([
+            '#![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, reason = "試験用"))]',
+            '#![cfg_attr(not(target_arch = "wasm32"), allow(unused_macros, reason = "wasm限定"))]',
+            '#[expect(clippy::arithmetic_side_effects, reason = "u32上限で溢れない")]',
+            "pub fn f() {}",
+            "#[cfg(test)]",
+            "mod tests {",
+            '    #![allow(clippy::unwrap_used, reason = "試験用")]',
+            '    #[expect(clippy::panic, reason = "試験用")]',
+            "    fn t() {}",
+            "}",
+        ])
+        self.assertEqual(
+            list(guardrails.production_attribute_violations("crates/domain/src/lib.rs", sample)),
+            [],
+        )
+
+    def test_skips_test_files_and_build_scripts(self):
+        sample = '#![allow(clippy::unwrap_used, clippy::panic, reason = "試験用")]\n'
+        for path in [
+            "crates/domain/src/billing/tests.rs",
+            "crates/worker/tests/accounting.rs",
+            "crates/worker/build.rs",
+        ]:
+            self.assertEqual(
+                list(guardrails.production_attribute_violations(path, sample)),
+                [],
+            )
+
+    def test_ignores_attributes_inside_comments_and_strings(self):
+        sample = "\n".join([
+            '// #![allow(clippy::unwrap_used)]',
+            'const DOC: &str = "#[expect(clippy::panic, reason = \\"x\\")]";',
+        ])
+        self.assertEqual(
+            list(guardrails.production_attribute_violations("crates/worker/src/http.rs", sample)),
+            [],
+        )
 
     def test_check_repository_scans_temp_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             bad = root / "crates" / "worker" / "src" / "helper.rs"
             bad.parent.mkdir(parents=True)
-            bad.write_text("// " + "X" + "XX remove\n", encoding="utf-8")
+            bad.write_text(
+                "// あとで" + "X" + "XX\n#![allow(clippy::todo, reason = \"x\")]\n",
+                encoding="utf-8",
+            )
             errors = guardrails.check_repository(root)
-            self.assertEqual(len(errors), 2)
+            self.assertEqual(len(errors), 4)
             self.assertTrue(any("helper.rs" in e and "generic" in e for e in errors))
             self.assertTrue(any("helper.rs:1" in e and ("X" + "XX") in e for e in errors))
+            self.assertTrue(any("helper.rs:2" in e and "inner #![allow(...)]" in e for e in errors))
+            self.assertTrue(any("helper.rs:2" in e and "'todo'" in e for e in errors))
 
 
 if __name__ == "__main__":

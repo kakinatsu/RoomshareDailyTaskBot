@@ -1576,7 +1576,7 @@ fn pack_change_post(body: &str, mut rendered: Value) -> UiResult<Value> {
         prefix.push_str(line);
         units += length;
     }
-    let rest = &body[prefix.len()..];
+    let rest = body.strip_prefix(prefix.as_str()).unwrap_or_default();
     let suffix = message(rest, vec![]);
     let title = rendered["embeds"][0]["title"].clone();
     let color = rendered["embeds"][0]["color"].clone();
