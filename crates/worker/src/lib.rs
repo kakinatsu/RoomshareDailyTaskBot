@@ -1,6 +1,6 @@
 #![cfg_attr(
     not(target_arch = "wasm32"),
-    allow(
+    expect(
         unused_macros,
         reason = "ja! は wasm だけで作る入口（http・精算・会計メンバー）で使う"
     )

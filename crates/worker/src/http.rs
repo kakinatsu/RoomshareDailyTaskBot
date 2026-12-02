@@ -164,7 +164,7 @@ fn parse_entry(code: &str) -> Option<Entry> {
         }
         "resume" => Some(Entry::Resume),
         _ if code.starts_with("change:") => {
-            let (id, mode) = code[7..].split_once(':')?;
+            let (id, mode) = code.strip_prefix("change:")?.split_once(':')?;
             let intent = match mode {
                 "correct" => ChangeIntent::Correct,
                 "cancel" => ChangeIntent::Cancel,
@@ -348,17 +348,9 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             }
         }
     }
-    if kind == 3 && id.starts_with("v1:s:") {
-        return crate::settlement_http::respond(
-            application,
-            &id[5..],
-            env,
-            ctx,
-            app,
-            token,
-            is_owned,
-        )
-        .await;
+    if let Some(route) = id.strip_prefix("v1:s:").filter(|_| kind == 3) {
+        return crate::settlement_http::respond(application, route, env, ctx, app, token, is_owned)
+            .await;
     }
     let context = RecordContext::new(
         application,
@@ -369,8 +361,8 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             channel: channel_id,
         },
     );
-    if kind == 3 && id.starts_with("v1:e:") {
-        let route = id[5..].to_string();
+    if let Some(route) = id.strip_prefix("v1:e:").filter(|_| kind == 3) {
+        let route = route.to_string();
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));
         ctx.wait_until(async move {
             let frontend = context.frontend();
@@ -525,12 +517,18 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         });
         return Response::from_json(&initial);
     }
-    if kind == 3 && (id.starts_with("v1:u:discard:") || id.starts_with("v1:u:replace:")) {
+    if let Some((replace, rest)) = (kind == 3)
+        .then(|| {
+            id.strip_prefix("v1:u:replace:")
+                .map(|rest| (true, rest))
+                .or_else(|| id.strip_prefix("v1:u:discard:").map(|rest| (false, rest)))
+        })
+        .flatten()
+    {
         if !is_owned {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.open_menu"))));
         }
-        let replace = id.starts_with("v1:u:replace:");
-        let parts: Vec<_> = id[13..].split(':').collect();
+        let parts: Vec<_> = rest.split(':').collect();
         if ![2, 3].contains(&parts.len()) || (parts.len() == 3 && !snowflake(parts[2])) {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.unsupported"))));
         }
@@ -599,11 +597,14 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         });
         return Response::from_json(&initial);
     }
-    if kind == 3 && id.starts_with("v1:u:confirm:") && id.len() < 100 {
+    if let Some(cid) = id
+        .strip_prefix("v1:u:confirm:")
+        .filter(|_| kind == 3 && id.len() < 100)
+    {
         if !is_owned {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.open_menu"))));
         }
-        let cid = id[13..].to_string();
+        let cid = cid.to_string();
         let initial = callback(6, json!({}));
         ctx.wait_until(async move {
             let frontend = context.frontend();
