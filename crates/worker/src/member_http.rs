@@ -98,7 +98,13 @@ pub(crate) async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response
     let data = v["data"].clone();
     ctx.wait_until(async move {
         let text = work(&env, guild, actor, request, &data).await;
-        http::patch(&app, &token, &ui::message(&text, vec![]), now() + 10000).await;
+        http::patch(
+            &app,
+            &token,
+            &ui::message(&text, vec![]),
+            now().saturating_add(10000),
+        )
+        .await;
     });
     Response::from_json(&http::callback(5, json!({})))
 }

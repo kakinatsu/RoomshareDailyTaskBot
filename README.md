@@ -62,7 +62,7 @@ Cloudflare Workers 上の単一の Rust Worker（WASM）と、保存先の Cloud
 | wasm-bindgen-cli | 0.2.130。Rust の WASM から Worker 用の出力を作ります。 |
 | Python / Git | 文書検査は Python 3.12 と Git を使います。業務層の依存検査にも Python と Cargo が必要です。Python スクリプトは標準ライブラリだけを使い、追加の Python パッケージは不要です。 |
 
-Python は文書検査・業務層の依存検査・その検査器の試験で使います。Bot の実行、`pnpm run build`、`pnpm test`、`cargo test` は Python を呼び出しません。文書 CI は Python 3.12 を指定していますが、Worker CI の依存検査は Ubuntu 上の `python3` を使い、版を固定していません。
+Python は文書検査・業務層の依存検査・その検査器の試験で使います。Bot の実行、`pnpm run build`、`pnpm test`、`cargo test` は Python を呼び出しません。文書 CI と Worker CI は、どちらも Python 3.12 を指定しています。
 
 ### 準備とコードの試験
 
@@ -72,16 +72,10 @@ Python は文書検査・業務層の依存検査・その検査器の試験で�
 rustup toolchain install 1.91.0 --component rustfmt --component clippy --target wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 pnpm install --frozen-lockfile
-python scripts/check_core_purity.py
-cargo fmt --all --check
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy -p roomshare-persistence -p roomshare-worker --target wasm32-unknown-unknown --locked -- -D warnings
-pnpm run build
-pnpm test
+pnpm run verify
 ```
 
-`cargo test --workspace --locked` は各 crate の試験を実行します。`pnpm test` はビルド済みの Worker をローカルの workerd・D1 と模擬 Discord API で試験します。Discord や Cloudflare への登録・投稿は行いません。これらの成功から、実Discordの応答期限・権限や実D1の障害時の動作まで確認したとは判断できません。確認済みの範囲と残る確認は[試験の到達範囲](docs/implementation/試験の到達範囲.md)を参照してください。
+`pnpm run verify` は、CI と同じ検査と試験をすべて実行します。中身と、一部だけ実行するときの `verify:*` は [package.json](package.json) にあります。そのうち `cargo test --workspace --locked` は各 crate の試験を実行します。`pnpm test` はビルド済みの Worker をローカルの workerd・D1 と模擬 Discord API で試験します。Discord や Cloudflare への登録・投稿は行いません。これらの成功から、実Discordの応答期限・権限や実D1の障害時の動作まで確認したとは判断できません。確認済みの範囲と残る確認は[試験の到達範囲](docs/implementation/試験の到達範囲.md)を参照してください。
 
 業務層だけを検査・試験する場合は `pnpm run test:core` を使えます。Python の依存検査に成功した後、`domain`・`application` の Rust 試験を実行します（[package.json](package.json)）。
 

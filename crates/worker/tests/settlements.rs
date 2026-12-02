@@ -3,7 +3,8 @@
     clippy::expect_used,
     clippy::panic,
     clippy::unreachable,
-    reason = "試験では前提の作成と期待する成功の取り出しに使う"
+    clippy::arithmetic_side_effects,
+    reason = "試験では前提の作成（番号の計算を含む）と期待する成功の取り出しに使う"
 )]
 mod common;
 use common::*;
