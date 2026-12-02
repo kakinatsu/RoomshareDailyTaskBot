@@ -71,6 +71,10 @@ class ProductionAttributeTest(unittest.TestCase):
             '#![' + 'allow(clippy::unwrap_used, reason = "あとで")]',
             '#[expect(clippy::panic, reason = "あとで")]',
             '#[cfg_attr(not(test), expect(clippy::expect_used, reason = "あとで"))]',
+            '#![cfg_attr(not(target_arch = "wasm32"), allow(unused_macros, reason = "抜け道"))]',
+            '#![cfg_attr(all(), cfg_attr(not(test), allow(dead_code, reason = "入れ子抜け道")))]',
+            '#[expect(clippy :: unwrap_used, reason = "空白すり抜け")]',
+            '#[expect(clippy::unreachable, clippy::float_arithmetic, clippy::string_slice, reason = "x")]',
             "fn f() {}",
         ])
         found = list(guardrails.production_attribute_violations("crates/domain/src/x.rs", sample))
@@ -81,13 +85,19 @@ class ProductionAttributeTest(unittest.TestCase):
                 ("crates/domain/src/x.rs", 1, "forbidden suppression of 'unwrap_used' in production code"),
                 ("crates/domain/src/x.rs", 2, "forbidden suppression of 'panic' in production code"),
                 ("crates/domain/src/x.rs", 3, "forbidden suppression of 'expect_used' in production code"),
+                ("crates/domain/src/x.rs", 4, "forbidden inner #![allow(...)] in production code"),
+                ("crates/domain/src/x.rs", 5, "forbidden inner #![allow(...)] in production code"),
+                ("crates/domain/src/x.rs", 6, "forbidden suppression of 'unwrap_used' in production code"),
+                ("crates/domain/src/x.rs", 7, "forbidden suppression of 'unreachable' in production code"),
+                ("crates/domain/src/x.rs", 7, "forbidden suppression of 'float_arithmetic' in production code"),
+                ("crates/domain/src/x.rs", 7, "forbidden suppression of 'string_slice' in production code"),
             ],
         )
 
     def test_allows_legitimate_production_expect_and_test_only_cfg_attr(self):
         sample = "\n".join([
             '#![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic, reason = "試験用"))]',
-            '#![cfg_attr(not(target_arch = "wasm32"), allow(unused_macros, reason = "wasm限定"))]',
+            '#![cfg_attr(not(target_arch = "wasm32"), expect(unused_macros, reason = "wasm限定"))]',
             '#[expect(clippy::arithmetic_side_effects, reason = "u32上限で溢れない")]',
             "pub fn f() {}",
             "#[cfg(test)]",

@@ -12,8 +12,10 @@ Checks:
    and `CASE_INSENSITIVE_MARKERS`) must not remain in `crates/` or `scripts/`.
    ASCII identifier boundaries are used so Japanese-adjacent markers are caught.
 3. Production Rust files under `crates/*/src/` (excluding test modules/files)
-   must not use inner `#![allow(...)]` attributes or suppress critical panic/
-   shortcut lints (`unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`).
+   must not use inner `#![allow(...)]` or non-test `#![cfg_attr(..., allow(...))]`
+   attributes, and must not suppress critical panic/float/slice lints
+   (`unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`,
+   `float_arithmetic`, `string_slice`).
 """
 
 from pathlib import Path, PurePosixPath
@@ -35,8 +37,11 @@ FORBIDDEN_PRODUCTION_SUPPRESSIONS = frozenset({
     "unwrap_used",
     "expect_used",
     "panic",
+    "unreachable",
     "todo",
     "unimplemented",
+    "float_arithmetic",
+    "string_slice",
 })
 
 # Split literals so this script itself can be scanned without exemptions.
@@ -237,38 +242,45 @@ def _split_top_level(text):
 
 
 def _parse_call(expr):
-    """If expr is `name(args)`, return (name, args); else (expr, None)."""
+    """If expr is `name(args)`, return (normalized_name, args); else (normalized_expr, None)."""
     expr = expr.strip()
     open_idx = expr.find("(")
     if open_idx == -1 or not expr.endswith(")"):
-        return expr, None
-    return expr[:open_idx].strip(), expr[open_idx + 1 : -1].strip()
+        return re.sub(r"\s+", "", expr), None
+    name = re.sub(r"\s+", "", expr[:open_idx])
+    return name, expr[open_idx + 1 : -1].strip()
 
 
-def _extract_suppressed_lints(attr_body):
-    """Return (top_kind, suppressed_lints) for an attribute body.
+def _extract_attr_effects(expr):
+    """Return (has_non_test_allow, suppressed_lints) for an attribute expression.
 
-    `top_kind` is 'allow', 'expect', 'cfg_attr', or other attribute name.
-    Skips test-only `cfg_attr(test, ...)`.
+    Recursively inspects nested `cfg_attr(...)` while skipping test-only
+    `cfg_attr(test, ...)`.
     """
-    cleaned = _strip_comments_and_strings(attr_body).strip()
-    name, args = _parse_call(cleaned)
+    name, args = _parse_call(expr)
     if name in ("allow", "expect") and args is not None:
-        return name, _lint_names_from_args(args)
+        return (name == "allow"), _lint_names_from_args(args)
     if name == "cfg_attr" and args is not None:
         items = _split_top_level(args)
         if len(items) < 2:
-            return name, []
-        cond = items[0].strip()
+            return False, []
+        cond = re.sub(r"\s+", "", items[0])
         if cond == "test":
-            return "cfg_attr_test", []
+            return False, []
+        has_allow = False
         lints = []
         for sub in items[1:]:
-            sub_name, sub_args = _parse_call(sub)
-            if sub_name in ("allow", "expect") and sub_args is not None:
-                lints.extend(_lint_names_from_args(sub_args))
-        return name, lints
-    return name, []
+            sub_allow, sub_lints = _extract_attr_effects(sub)
+            has_allow = has_allow or sub_allow
+            lints.extend(sub_lints)
+        return has_allow, lints
+    return False, []
+
+
+def _extract_suppressed_lints(attr_body):
+    """Return (has_non_test_allow, suppressed_lints) for an attribute body."""
+    cleaned = _strip_comments_and_strings(attr_body).strip()
+    return _extract_attr_effects(cleaned)
 
 
 def _lint_names_from_args(args):
@@ -276,7 +288,7 @@ def _lint_names_from_args(args):
     for item in _split_top_level(args):
         if "=" in item:
             continue
-        norm = item.strip()
+        norm = re.sub(r"\s+", "", item)
         if norm.startswith("clippy::"):
             norm = norm[len("clippy::") :]
         if norm:
@@ -327,8 +339,8 @@ def production_attribute_violations(path_str, text):
                 i = _skip_cfg_test_item(text, next_i)
                 continue
 
-            kind, lints = _extract_suppressed_lints(body)
-            if is_inner and kind == "allow":
+            has_non_test_allow, lints = _extract_suppressed_lints(body)
+            if is_inner and has_non_test_allow:
                 yield (
                     path_str,
                     lineno,
