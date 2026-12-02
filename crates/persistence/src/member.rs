@@ -11,7 +11,10 @@ use serde::Deserialize;
 pub mod d1;
 
 /// D1 の数値（倍精度）を、小数を切り捨てて整数にする（負の数は 0）。
-#[allow(clippy::as_conversions)]
+#[expect(
+    clippy::as_conversions,
+    reason = "D1 の f64 を小数切り捨て・負数 0 クランプで u64 に変換する"
+)]
 pub(crate) fn truncated(value: f64) -> u64 {
     value as u64
 }

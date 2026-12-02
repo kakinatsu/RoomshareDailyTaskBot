@@ -122,13 +122,19 @@ impl Duration {
     }
 
     /// 分。`u32` に絞るので、ミリ秒にしても `u64` を超えない。
-    #[allow(clippy::arithmetic_side_effects)] // u32::MAX * 60_000 < u64::MAX
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "u32::MAX * 60_000 < u64::MAX"
+    )]
     pub fn from_minutes(minutes: u32) -> Self {
         Self(u64::from(minutes) * 60_000)
     }
 
     /// 時間。`u32` に絞るので、ミリ秒にしても `u64` を超えない。
-    #[allow(clippy::arithmetic_side_effects)] // u32::MAX * 3_600_000 < u64::MAX
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "u32::MAX * 3_600_000 < u64::MAX"
+    )]
     pub fn from_hours(hours: u32) -> Self {
         Self(u64::from(hours) * 3_600_000)
     }

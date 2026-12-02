@@ -1,5 +1,10 @@
-// 試験は、前提が崩れたらその場で止まってよい。
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    reason = "試験は前提が崩れたらその場で止まってよく、build_support/locales.rs の generate のみを使う"
+)]
 #[path = "../build_support/locales.rs"]
 mod locales;
 use std::{

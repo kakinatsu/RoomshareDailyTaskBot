@@ -376,7 +376,10 @@ pub enum StoreError {
 /// 保存先。サーバーと操作した人で絞ったものを渡す（ほかの人の操作とフォームは読まない）。
 ///
 /// Workers は 1 本の実行で動くので、`Send` は求めない。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait TaskStore {
     async fn task(&self, id: &TaskId) -> Result<Option<Task>, StoreError>;
     /// 未完了のタスク。期限の近い順、期限のないものは後ろ、同じなら作った順。最大 `PAGE_SIZE + 1` 件。
@@ -438,7 +441,10 @@ pub trait Runtime {
 }
 
 /// 公開投稿（タスクのチャンネル）を、保存されたタスクに合わせる。失敗しても、整理待ちのまま残るだけ。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait PostDelivery {
     async fn reconcile(&self, task: &TaskId);
 }

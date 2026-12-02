@@ -20,7 +20,9 @@ impl RepairTarget {
         let options = match options {
             Value::Null => return Ok(Self::ALL.to_vec()),
             Value::Array(options) => options,
-            _ => return Err(ja!("repair.invalid_target")),
+            Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Object(_) => {
+                return Err(ja!("repair.invalid_target"));
+            }
         };
         match options.as_slice() {
             [] => Ok(Self::ALL.to_vec()),

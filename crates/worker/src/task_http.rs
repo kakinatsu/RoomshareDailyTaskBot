@@ -145,7 +145,7 @@ pub(crate) async fn respond(
                 ui::problem_screen(&TaskProblem::Expired),
             ),
             Either::Right((Err(e), _)) => callback(4, ui::problem_screen(&e)),
-            _ => callback(4, ui::open_retry(&id)),
+            Either::Left(_) => callback(4, ui::open_retry(&id)),
         };
         return Response::from_json(&response);
     }

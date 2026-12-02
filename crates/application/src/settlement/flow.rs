@@ -38,7 +38,10 @@ pub enum PostStatus {
 }
 
 /// 精算の保存先。すべて、この要求のサーバーと人のもの。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait SettlementStore {
     fn book(&self) -> AppResult<BookId>;
     /// 参加中と停止中の会計メンバー全員。
@@ -74,7 +77,10 @@ pub trait SettlementRuntime {
     fn fresh_plan(&self) -> Result<SessionId, IdUnavailable>;
 }
 
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait SettlementFrontend {
     type Error: From<AppError>;
     type Post;

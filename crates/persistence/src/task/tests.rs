@@ -46,7 +46,7 @@ fn toggle_row() -> CommandRow {
 }
 
 #[test]
-#[allow(non_snake_case)] // Issue の受け入れ条件にある試験名に合わせる。
+#[expect(non_snake_case, reason = "Issue の受け入れ条件にある試験名に合わせる")]
 fn 操作の鍵は出どころ_ID_元に戻すかの3列で書き_同じ鍵に読み戻せる() {
     for (key, source, source_id, undo) in [
         (form_key(), "form", SESSION, 0),

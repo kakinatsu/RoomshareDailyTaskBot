@@ -1,5 +1,10 @@
-// 試験では、前提の作成と期待する成功の取り出しに使う。
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "試験では前提の作成と期待する成功の取り出しに使う"
+)]
 //! アプリ層のエラー（AppError）ごとに、locales/ja.json のどのキーの文言になるか。
 use roomshare_domain::adjustment::AdjustmentInputError as A;
 use roomshare_domain::expense::{ExpenseInputError as X, TermsError as T};

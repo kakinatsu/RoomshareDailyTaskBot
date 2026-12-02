@@ -294,21 +294,29 @@ pub enum OccurrenceBlock {
     },
 }
 
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "1 回の依頼で一つ作ってすぐ使い終わる画面遷移の値"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AmountOpening {
     Modal(FormSession),
     Blocked(OccurrenceBlock),
 }
 
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AmountSubmission {
     Ready(RecordForm),
     Blocked(OccurrenceBlock),
 }
 
-#[allow(clippy::large_enum_variant)]
+#[cfg_attr(
+    target_pointer_width = "64",
+    expect(
+        clippy::large_enum_variant,
+        reason = "1 回の依頼で一つ作ってすぐ使い終わる画面遷移の値"
+    )
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BillingScreen {
     List {
@@ -377,7 +385,10 @@ pub enum BillingScreen {
 }
 
 /// 定期支払い操作の保存先。すべて、この要求のサーバーと操作者のもの。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait BillingFlowStore {
     async fn roster(&self) -> AppResult<BillingRoster>;
     async fn rules(&self) -> AppResult<Vec<BillingRule>>;
@@ -421,7 +432,10 @@ pub trait BillingRuntime {
     fn fresh_session(&self, kind: BillingSessionKind) -> Result<SessionId, IdUnavailable>;
 }
 
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait BillingFrontend {
     type Error: From<AppError>;
 

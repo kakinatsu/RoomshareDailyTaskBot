@@ -1,5 +1,10 @@
-// 試験では、前提の作成と期待する成功の取り出しに使う。
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "試験では前提の作成と期待する成功の取り出しに使う"
+)]
 //! 通常タスクの規則・画面・保存形式を、層をまたいで確かめる。
 //! Discord の上限は Worker の検査（`presentation::validate_message`）で確かめる。
 use chrono::{TimeZone, Utc};
@@ -289,10 +294,13 @@ fn undo_all_four_operations_requires_version_owner_and_strict_ten_minutes() {
                 (Some(first.clone()), change(1, TaskChange::Edit(i)))
             }
             TaskEventKind::Complete => (Some(first.clone()), change(1, TaskChange::Complete)),
-            _ => (
+            TaskEventKind::Reopen => (
                 Some(with(&first, first.content().clone(), TaskState::Done)),
                 change(1, TaskChange::Reopen),
             ),
+            TaskEventKind::Cancel | TaskEventKind::Undo | TaskEventKind::UndoCreate => {
+                unreachable!()
+            }
         };
         let (got, after) = decide(before.as_ref(), &cmd, None, now).unwrap().unwrap();
         assert_eq!(got, kind);

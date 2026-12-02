@@ -11,6 +11,8 @@ on:
       - 'rust-toolchain.toml'
       - 'scripts/check_core_purity.py'
       - 'scripts/test_check_core_purity.py'
+      - 'scripts/check_guardrails.py'
+      - 'scripts/test_check_guardrails.py'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/worker.yml'
@@ -23,6 +25,8 @@ on:
       - 'rust-toolchain.toml'
       - 'scripts/check_core_purity.py'
       - 'scripts/test_check_core_purity.py'
+      - 'scripts/check_guardrails.py'
+      - 'scripts/test_check_guardrails.py'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/worker.yml'
@@ -55,8 +59,9 @@ jobs:
       # 業務の規則（domain）と手順（application）が、serde・Worker・D1 に依存していないこと
       - run: python3 -m unittest discover -s scripts -p 'test_check_core_purity.py'
       - run: python3 scripts/check_core_purity.py
-      # TODO は Issue にする（docs/decisions/0003_コメントの書き方.md）
-      - run: "if git grep -nwE 'TODO|FIXME|XXX|HACK' -- crates scripts; then exit 1; fi"
+      # 汎用ファイル名（util/helper/common）と TODO/FIXME/XXX/HACK/workaround の残置を防ぐ
+      - run: python3 -m unittest discover -s scripts -p 'test_check_guardrails.py'
+      - run: python3 scripts/check_guardrails.py
       - run: cargo fmt --all --check
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings

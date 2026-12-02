@@ -1,5 +1,9 @@
-// 文言が規則に合わなければ、ビルドを止める（パニックでよい）。
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "文言が規則に合わなければビルドを止める"
+)]
 //! 文言の `ja!` を作る（locales/ja.json から）。
 //! Worker の入口も同じ文言を使うので、使われていない文言の検査は、ここと Worker のどちらかで使われていればよいとする。
 use std::{env, fs, path::Path};

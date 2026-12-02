@@ -59,7 +59,6 @@ fn placeholders(value: &str) -> Result<BTreeSet<&str>, String> {
 }
 
 /// The Rust sources under `directory`, including its subdirectories.
-#[allow(dead_code)] // The build-contract tests use only `generate`.
 pub fn sources(directory: &Path) -> Vec<String> {
     let mut found = vec![];
     let mut entries: Vec<_> = fs::read_dir(directory)

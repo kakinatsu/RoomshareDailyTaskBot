@@ -481,7 +481,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             pin_mut!(read, timer);
             match select(timer, read).await {
                 Either::Right((result, _)) if now() < started + 2000 => Some(result),
-                _ => None,
+                Either::Left(_) | Either::Right(_) => None,
             }
         };
         let response = match response {
@@ -587,7 +587,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                         ui::button(ja!("menu.back_to_home"), "v1:n:home"),
                     ],
                 ),
-                _ => ui::message(
+                Either::Left(_) => ui::message(
                     ja!("preparation.timeout"),
                     vec![
                         ui::button(ja!("result.recheck"), &retry_id),
@@ -722,7 +722,7 @@ fn schedule_prepare(
         let screen = match select(timer, work).await {
             Either::Right((Ok(s), _)) => s,
             Either::Right((Err(e), _)) => ui::progress(&code, e.text()),
-            _ => ui::progress(&code, ja!("preparation.timeout")),
+            Either::Left(_) => ui::progress(&code, ja!("preparation.timeout")),
         };
         patch(&app, &token, &screen, started + 10000).await;
     });

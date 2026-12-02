@@ -1,4 +1,8 @@
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "試験は前提が崩れたらその場で止まってよい"
+)]
 use roomshare_application::draft::{ConfirmationId, RequestKey};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
 use roomshare_application::ledger::LedgerEvent;
