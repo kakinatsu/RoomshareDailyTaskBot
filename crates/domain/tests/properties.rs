@@ -1,9 +1,9 @@
-// 試験では、生成した前提が崩れた時点で停止して反例を残す。
 #![allow(
     clippy::unwrap_used,
     clippy::panic,
     clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
+    clippy::arithmetic_side_effects,
+    reason = "試験では生成した前提が崩れた時点で停止して反例を残す"
 )]
 
 use num_rational::BigRational;

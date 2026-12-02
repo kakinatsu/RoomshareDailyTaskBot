@@ -1,6 +1,8 @@
 //! 定期支払いの手順を、記憶の中の保存先で確かめる。
-// 期待しない画面は、中身を見せて止める。
-#![allow(clippy::wildcard_enum_match_arm)]
+#![allow(
+    clippy::wildcard_enum_match_arm,
+    reason = "試験では期待しない画面を中身付きで落とす"
+)]
 use super::*;
 use crate::draft::ConfirmationId;
 use crate::record::{calculate, ReceiptKind};

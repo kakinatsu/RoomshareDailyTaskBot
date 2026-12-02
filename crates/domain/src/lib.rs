@@ -6,7 +6,6 @@
 //! 失敗は、業務ごとの enum で返す（例：[`member::MemberError`]）。
 //! 利用者に見せる日本語の文言には、表示層が変換する。この crate は文言を持たない。
 
-// 試験は、前提が崩れたらその場で止まってよい。
 #![cfg_attr(
     test,
     allow(
@@ -16,7 +15,8 @@
         clippy::unreachable,
         clippy::indexing_slicing,
         clippy::as_conversions,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "試験は前提が崩れたらその場で止まってよい"
     )
 )]
 

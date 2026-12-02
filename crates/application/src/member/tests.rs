@@ -1,5 +1,8 @@
 //! 会計メンバーの手順の試験。保存先と Discord はメモリの上に置く。
-#![allow(clippy::wildcard_enum_match_arm)]
+#![allow(
+    clippy::wildcard_enum_match_arm,
+    reason = "試験では期待しない分岐をその場で落とす"
+)]
 use super::*;
 use roomshare_domain::member::Participation;
 use std::cell::RefCell;

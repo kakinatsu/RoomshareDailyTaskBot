@@ -35,8 +35,10 @@ pub enum Lookup<'a> {
     Confirm(&'a str),
 }
 
-// 1 回の依頼で一つ作って、すぐに使い終わる値なので、大きさの差は気にしない。
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "1 回の依頼で一つ作ってすぐ使い終わる値"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
     Pending(Confirmation),
@@ -52,7 +54,10 @@ pub trait History {
 }
 
 /// 立替・残高調整の保存先。サーバーと、操作した人で絞ってある。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait RecordStore {
     type History: History;
 
@@ -100,7 +105,10 @@ pub trait Runtime {
     fn form_lifetime(&self) -> Duration;
 }
 
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait Frontend {
     type Error: From<AppError>;
 
@@ -149,8 +157,10 @@ pub struct DraftScreen {
     pub entry: Entry,
 }
 
-// 1 回の依頼で一つ作って、すぐに使い終わる値なので、大きさの差は気にしない。
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "1 回の依頼で一つ作ってすぐ使い終わる値"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordScreen<E> {
     /// 保存済みの下書きがある。続けるか、破棄するかを選ぶ。
@@ -178,8 +188,10 @@ pub enum RecordScreen<E> {
     Discarded,
 }
 
-// 1 回の依頼で一つ作って、すぐに使い終わる値なので、大きさの差は気にしない。
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "1 回の依頼で一つ作ってすぐ使い終わる値"
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opening {
     Form(FormSession),

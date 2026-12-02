@@ -1,5 +1,10 @@
-// 試験では、前提の作成と期待する成功の取り出しに使う。
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    reason = "試験では前提の作成と期待する成功の取り出しに使う"
+)]
 mod common;
 use common::*;
 use num_rational::BigRational;

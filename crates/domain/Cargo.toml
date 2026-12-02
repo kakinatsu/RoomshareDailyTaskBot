@@ -22,6 +22,9 @@ proptest = "1"
 
 # コーディング方針（docs/implementation/コーディング方針.md）の機械による検査。
 # 試験のコードでは外す。単体試験は lib.rs の cfg_attr、tests/ の試験は各ファイルの先頭の allow で外す。
+[lints.rust]
+unsafe_code = "forbid"
+
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
@@ -32,4 +35,7 @@ unimplemented = "deny"
 indexing_slicing = "deny"
 as_conversions = "deny"
 arithmetic_side_effects = "deny"
+float_arithmetic = "deny"
 wildcard_enum_match_arm = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

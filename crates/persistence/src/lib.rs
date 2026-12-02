@@ -3,7 +3,6 @@
 //! 保存形式（D1 の行と JSON）とドメイン層・アプリ層の型との変換はここだけが持ち、アプリ層には型だけを渡す。
 //! D1 の読み書きは各モジュールの `d1` が持ち、wasm32 のときだけ作る。
 
-// 試験は、前提が崩れたらその場で止まってよい。
 #![cfg_attr(
     test,
     allow(
@@ -12,7 +11,8 @@
         clippy::panic,
         clippy::indexing_slicing,
         clippy::as_conversions,
-        clippy::arithmetic_side_effects
+        clippy::arithmetic_side_effects,
+        reason = "試験は前提が崩れたらその場で止まってよい"
     )
 )]
 

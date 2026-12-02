@@ -23,6 +23,9 @@ serde = { version = "1", features = ["derive"] }
 
 # コーディング方針（docs/implementation/コーディング方針.md）の機械による検査。
 # JSON を組み立てる層なので、添字（`v["id"]`）とページ番号などの足し算は許す。
+[lints.rust]
+unsafe_code = "forbid"
+
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
@@ -30,5 +33,8 @@ panic = "deny"
 unreachable = "deny"
 todo = "deny"
 unimplemented = "deny"
+string_slice = "deny"
 as_conversions = "deny"
 wildcard_enum_match_arm = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

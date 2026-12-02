@@ -26,9 +26,21 @@ worker = { version = "=0.8.7", features = ["d1"] }
 web-sys = { version = "=0.3.107", features = ["AbortSignal"] }
 wasm-bindgen = "=0.2.130"
 
+[lints.rust]
+unsafe_code = "forbid"
+
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+string_slice = "deny"
+as_conversions = "deny"
+wildcard_enum_match_arm = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 
 [build-dependencies]
 serde = "1"

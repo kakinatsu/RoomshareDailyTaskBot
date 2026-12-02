@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+#![allow(dead_code, reason = "結合テストごとに必要な共通ヘルパだけを呼び出す")]
 use roomshare_application::ledger::{self, LedgerEvent};
 use roomshare_application::settlement::{self, Plan};
 use roomshare_domain::expense::ExpenseForm;

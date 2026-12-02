@@ -30,7 +30,10 @@ pub enum Write {
 }
 
 /// すべて、この要求のサーバーのもの。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait MemberStore {
     /// 名簿と版。版は名簿より先に読む（名簿を読むまでに入った変更は、書くときの版の食い違いで分かる）。
     async fn roster(&self) -> AppResult<VersionedRoster>;
@@ -52,7 +55,10 @@ pub trait MemberStore {
 pub struct ProfileUnavailable;
 
 /// サーバーの人の、今の Discord の名前。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
 pub trait MemberDirectory {
     /// `Ok(None)` はサーバーにいない。
     async fn profile(

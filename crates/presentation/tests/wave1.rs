@@ -1,4 +1,7 @@
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "試験は前提が崩れたらその場で止まってよい"
+)]
 use roomshare_application::draft::{ConfirmationId, RequestKey};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
 use roomshare_application::record::*;

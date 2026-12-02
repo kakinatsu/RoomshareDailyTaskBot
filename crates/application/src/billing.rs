@@ -308,8 +308,10 @@ pub fn occurrence_state(
     }
 }
 
-// D1 の Future は単一スレッドで実行され、Send を要求しない。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "D1 の Future は単一スレッドで実行され Send を要求しない"
+)]
 pub trait BillingStore {
     async fn rules(&self) -> AppResult<Vec<BillingRule>>;
     async fn occurrence_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>>;

@@ -26,6 +26,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s scripts -p 'test_check_docs.py'
+      - run: python -m unittest discover -s scripts -p 'test_check_guardrails.py'
+      - run: python scripts/check_guardrails.py
       - name: Check documentation on pull requests
         if: github.event_name == 'pull_request'
         env:

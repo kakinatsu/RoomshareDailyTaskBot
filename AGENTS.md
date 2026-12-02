@@ -23,4 +23,4 @@
 
 ## 4. 検証コマンド（変更レイヤーに応じて実行）
 - Rust / Worker：`cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo clippy -p roomshare-persistence -p roomshare-worker --target wasm32-unknown-unknown --locked -- -D warnings && cargo +1.91.0 test --workspace --locked && pnpm build && pnpm test && pnpm check`
-- Docs / Purity：`python scripts/check_core_purity.py && python scripts/check_docs.py all && python -m unittest discover -s scripts`
+- Docs / Purity：`python scripts/check_core_purity.py && python scripts/check_guardrails.py && python scripts/check_docs.py all && python -m unittest discover -s scripts`

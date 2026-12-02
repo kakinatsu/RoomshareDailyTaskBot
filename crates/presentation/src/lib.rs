@@ -2,8 +2,15 @@
 //!
 //! 利用者に見せる文言は `ja!`（locales/ja.json から作る）で書く。
 
-// 試験は、前提が崩れたらその場で止まってよい。
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        reason = "試験は前提が崩れたらその場で止まってよい"
+    )
+)]
 
 include!(concat!(env!("OUT_DIR"), "/ja.rs"));
 

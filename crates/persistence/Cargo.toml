@@ -26,6 +26,9 @@ worker = { version = "=0.8.7", features = ["d1"] }
 
 # コーディング方針（docs/implementation/コーディング方針.md）の機械による検査。
 # 試験のコードでは外す（lib.rs の cfg_attr）。
+[lints.rust]
+unsafe_code = "forbid"
+
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
@@ -37,3 +40,5 @@ indexing_slicing = "deny"
 as_conversions = "deny"
 arithmetic_side_effects = "deny"
 wildcard_enum_match_arm = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

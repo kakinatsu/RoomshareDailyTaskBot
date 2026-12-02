@@ -1,5 +1,10 @@
-// `ja!` を使うのは、wasm だけで作る入口（http・精算・会計メンバー）だけ。
-#![cfg_attr(not(target_arch = "wasm32"), allow(unused_macros))]
+#![cfg_attr(
+    not(target_arch = "wasm32"),
+    expect(
+        unused_macros,
+        reason = "ja! は wasm だけで作る入口（http・精算・会計メンバー）で使う"
+    )
+)]
 include!(concat!(env!("OUT_DIR"), "/ja.rs"));
 pub mod application;
 #[cfg(target_arch = "wasm32")]

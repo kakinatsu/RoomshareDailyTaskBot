@@ -1,5 +1,9 @@
-// ビルド時の文言検査の失敗は、ビルドそのものを止める。
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "ビルド時の文言検査の失敗はビルドそのものを止める"
+)]
 //! 文言の `ja!` を作る。文言（locales/ja.json）と生成の手順は表示層（crates/presentation）にある。
 //! Worker の入口も同じ文言を使うので、ここでも同じものを作る。
 //! 使われていない文言の検査は、表示層と Worker のどちらかで使われていればよいとする。

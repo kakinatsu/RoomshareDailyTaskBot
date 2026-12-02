@@ -1,4 +1,7 @@
-#![allow(clippy::unwrap_used)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "試験は前提が崩れたらその場で止まってよい"
+)]
 
 use num_rational::BigRational;
 use roomshare_domain::ExactAmount;
