@@ -41,7 +41,7 @@ Cloudflare Workers 上の単一の Rust Worker（WASM）と、保存先の Cloud
 | [`crates/persistence/`](crates/persistence/) | 永続化層。D1 での実装と、マイグレーション（[`migrations/`](crates/persistence/migrations/)）。 |
 | [`crates/presentation/`](crates/presentation/) | プレゼンテーション層。Discord の画面とフォームの読み取り、日本語の文言（[`locales/ja.json`](crates/presentation/locales/ja.json)）。 |
 | [`crates/worker/`](crates/worker/) | Workers の入口。署名の検査、Discord の API の呼び出し、各層の組み立て。結合試験（`tests/*.test.mjs`）もここにあります。 |
-| [`scripts/`](scripts/) | 文書の検査と、業務層の依存の検査。 |
+| [`scripts/`](scripts/) | 文書の検査、業務層の依存の検査、汎用ファイル名や lint の抑制などの構造の検査。 |
 
 文書の一覧は[ドキュメント目次](docs/README.md)にあります。仕様の正本は[業務仕様](docs/specs/仕様書.md)です。
 
@@ -90,11 +90,10 @@ python scripts/check_docs.py all --base origin/main
 
 1つ目は作業ツリーの追跡済み文書のリンク・廃止語を検査し、`pnpm run test:docs` と同じです。2つ目はコミット済みの `HEAD` と `origin/main` の共通祖先からの差分について、正本の追記型表現とPR本文の移動表も検査します。PR本文を検査する場合は `DOCS_PR_BODY` に本文を設定します。詳しくは[文書の書き方と検証](docs/文書の書き方と検証.md)と[検査スクリプト](scripts/check_docs.py)を参照してください。
 
-検査器そのものの単体試験は次のとおりです。文書 CI は前者、Worker CI は後者を実行します。
+検査器そのものの単体試験は、次のコマンドですべて実行します。`pnpm run verify:scripts` にも含まれます。Worker CI はすべてを、文書 CI は文書と構造の検査器の試験を実行します。
 
 ```powershell
-python -m unittest discover -s scripts -p 'test_check_docs.py'
-python -m unittest discover -s scripts -p 'test_check_core_purity.py'
+python -m unittest discover -s scripts
 ```
 
 ## ライセンス
