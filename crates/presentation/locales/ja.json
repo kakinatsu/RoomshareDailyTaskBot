@@ -1,4 +1,5 @@
 {
+  "billing.invalid_variable_split": "変動型の定期設定の配分は均等か比率を選んでください。",
   "repair.invalid_target": "target は「メニュー」を選ぶか、省略してください。",
   "repair.invalid_channel": "OPERATION_CHANNEL_ID に #操作 のチャンネルIDを設定してください。",
   "repair.step.permissions": "履歴参照権限の確認",

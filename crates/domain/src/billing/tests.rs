@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn 変動型の配分は均等と比率から作れ個別金額は専用のエラーになる() {
+    use crate::expense::SplitMethod;
+
+    for (input, expected) in [
+        (SplitMethod::Equal, Ok(VariableSplit::Equal)),
+        (SplitMethod::Ratio, Ok(VariableSplit::Ratio)),
+        (SplitMethod::Amounts, Err(VariableSplitError::Amounts)),
+    ] {
+        assert_eq!(VariableSplit::try_from(input), expected);
+    }
+}
+
 fn schedule(month: &str, date: &str, interval: u32) -> BillingSchedule {
     BillingSchedule {
         first_month: BillingMonth::parse(month).unwrap(),

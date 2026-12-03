@@ -384,6 +384,17 @@ fn 変動型の分担モーダルは均等と比率だけを選択肢に出し�
         .collect::<Vec<_>>();
     assert_eq!(fixed_values, vec!["equal", "ratio", "amounts"]);
 }
+
+#[test]
+fn 変動型の個別金額の拒否は均等か比率を選ぶように案内する() {
+    use roomshare_application::error::AppError;
+    use roomshare_presentation::error::Text;
+
+    assert_eq!(
+        AppError::from(VariableSplitError::Amounts).text(),
+        "変動型の定期設定の配分は均等か比率を選んでください。"
+    );
+}
 #[test]
 fn 請求回一覧は五件区切りの総ページ数と対象月選択と末尾idを示す() {
     for (total, page, count, title) in [

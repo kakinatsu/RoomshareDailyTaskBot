@@ -2,6 +2,7 @@
 
 use roomshare_application::error::*;
 use roomshare_domain::adjustment::AdjustmentInputError;
+use roomshare_domain::billing::VariableSplitError;
 use roomshare_domain::expense::{ExpenseInputError, TermsError};
 
 /// 利用者に見せる文言。
@@ -66,6 +67,9 @@ fn expense(e: ExpenseInputError) -> &'static str {
         ExpenseInputError::Title => ja!("expense.invalid_title"),
         ExpenseInputError::CandidatesChanged => ja!("expense.candidates_changed"),
         ExpenseInputError::Terms(e) => terms(e),
+        ExpenseInputError::VariableSplit(VariableSplitError::Amounts) => {
+            ja!("billing.invalid_variable_split")
+        }
     }
 }
 

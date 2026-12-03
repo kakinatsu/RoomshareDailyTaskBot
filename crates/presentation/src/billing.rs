@@ -226,12 +226,7 @@ pub fn shared_session(s: &BillingSession) -> FormSession {
             | BillingStage::End(_)
             | BillingStage::EndConfirm(..) => Stage::Basic,
         },
-        allowed_splits: match s.input.kind {
-            BillingKind::Fixed => {
-                vec![SplitMethod::Equal, SplitMethod::Ratio, SplitMethod::Amounts]
-            }
-            BillingKind::Variable => vec![SplitMethod::Equal, SplitMethod::Ratio],
-        },
+        allowed_splits: s.input.kind.allowed_splits(),
         change: None,
     }
 }

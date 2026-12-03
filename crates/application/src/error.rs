@@ -5,6 +5,7 @@
 
 use crate::draft::{ConfirmError, DiscardError, ReplaceError, SaveError};
 use roomshare_domain::adjustment::AdjustmentInputError;
+use roomshare_domain::billing::VariableSplitError;
 use roomshare_domain::expense::{ExpenseInputError, TermsError};
 use roomshare_domain::settlement::SettlementConfirmError;
 
@@ -187,6 +188,11 @@ impl From<ConfirmationError> for AppError {
 impl From<ExpenseInputError> for AppError {
     fn from(e: ExpenseInputError) -> Self {
         Self::Expense(e)
+    }
+}
+impl From<VariableSplitError> for AppError {
+    fn from(e: VariableSplitError) -> Self {
+        Self::Expense(e.into())
     }
 }
 impl From<TermsError> for AppError {

@@ -6,17 +6,30 @@ use crate::ids::{ChannelId, GuildId, SessionId};
 use crate::ledger::{Journal, LedgerEvent};
 use crate::record::{self, AppResult, Delivery, Member, Preview, Receipt, ReceiptKind, RecordForm};
 use roomshare_domain::billing::*;
-use roomshare_domain::expense::ExpenseForm;
+use roomshare_domain::expense::{ExpenseForm, SplitMethod};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::Actor;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BillingKind {
     #[default]
     Fixed,
     Variable,
+}
+
+impl BillingKind {
+    pub fn allowed_splits(self) -> Vec<SplitMethod> {
+        match self {
+            Self::Fixed => vec![SplitMethod::Equal, SplitMethod::Ratio, SplitMethod::Amounts],
+            Self::Variable => VariableSplit::ALL
+                .into_iter()
+                .map(SplitMethod::from)
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -101,7 +114,12 @@ impl FixedTerms {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VariableTerms {
     schedule: BillingSchedule,
-    form: ExpenseForm,
+    title: String,
+    description: String,
+    payer: String,
+    participants: Vec<String>,
+    split: VariableSplit,
+    ratios: BTreeMap<String, String>,
     people: Vec<crate::record::Person>,
 }
 impl VariableTerms {
@@ -110,7 +128,8 @@ impl VariableTerms {
         form: ExpenseForm,
         members: &[Member],
     ) -> AppResult<Self> {
-        form.validate_recurring(&members.iter().map(|m| m.id().clone()).collect::<Vec<_>>())?;
+        let split =
+            form.validate_recurring(&members.iter().map(|m| m.id().clone()).collect::<Vec<_>>())?;
         let people = members
             .iter()
             .filter(|m| {
@@ -121,12 +140,25 @@ impl VariableTerms {
             .collect();
         Ok(Self {
             schedule,
-            form,
+            title: form.title,
+            description: form.description,
+            payer: form.payer,
+            participants: form.participants,
+            split,
+            ratios: form.ratios,
             people,
         })
     }
-    pub fn form(&self) -> &ExpenseForm {
-        &self.form
+    pub fn form(&self) -> ExpenseForm {
+        ExpenseForm {
+            title: self.title.clone(),
+            description: self.description.clone(),
+            payer: self.payer.clone(),
+            participants: self.participants.clone(),
+            split: Some(self.split.into()),
+            ratios: self.ratios.clone(),
+            ..ExpenseForm::default()
+        }
     }
     pub fn people(&self) -> &[crate::record::Person] {
         &self.people
@@ -153,13 +185,13 @@ impl BillingTerms {
     pub fn input(&self) -> RecordForm {
         match self {
             Self::Fixed(t) => t.preview().input(),
-            Self::Variable(t) => RecordForm::Expense(t.form.clone()),
+            Self::Variable(t) => RecordForm::Expense(t.form()),
         }
     }
     pub fn form(&self) -> ExpenseForm {
         match self {
             Self::Fixed(t) => t.expense.to_form(),
-            Self::Variable(t) => t.form.clone(),
+            Self::Variable(t) => t.form(),
         }
     }
     pub fn plans(&self, count: usize) -> Result<Vec<ScheduledOccurrence>, BillingError> {
@@ -390,3 +422,6 @@ pub struct BillingEndingPost {
     pub at: Timestamp,
     pub parent_message_id: Option<crate::ids::MessageId>,
 }
+
+#[cfg(test)]
+mod tests;
