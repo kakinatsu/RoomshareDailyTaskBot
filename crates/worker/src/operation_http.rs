@@ -264,7 +264,7 @@ pub(crate) async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response
             &app,
             &token,
             &message(&results.join("\n"), vec![]),
-            now() + 10000,
+            now().saturating_add(10000),
         )
         .await;
     });

@@ -430,7 +430,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                 }
             };
             let screen = work.await.unwrap_or_else(|e| ui::problem(e.text()));
-            patch(&app, &token, &screen, now() + 10000).await;
+            patch(&app, &token, &screen, now().saturating_add(10000)).await;
         });
         return Response::from_json(&initial);
     }
@@ -468,11 +468,11 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                 }
             };
             let timer = Delay::from(Duration::from_millis(
-                (started + 2000).saturating_sub(now()),
+                (started.saturating_add(2000)).saturating_sub(now()),
             ));
             pin_mut!(read, timer);
             match select(timer, read).await {
-                Either::Right((result, _)) if now() < started + 2000 => Some(result),
+                Either::Right((result, _)) if now() < started.saturating_add(2000) => Some(result),
                 Either::Left(_) | Either::Right(_) => None,
             }
         };
@@ -491,7 +491,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         };
         console_log!(
             "stage=open elapsed_ms={} session_reads=1 callback={}",
-            now() - started,
+            now().saturating_sub(started),
             response["type"]
         );
         return Response::from_json(&response);
@@ -513,7 +513,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                 Ok(s) => s,
                 Err(e) => ui::problem(e.text()),
             };
-            patch(&app, &token, &screen, now() + 10000).await;
+            patch(&app, &token, &screen, now().saturating_add(10000)).await;
         });
         return Response::from_json(&initial);
     }
@@ -573,7 +573,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                 })
             };
             let timer = Delay::from(Duration::from_millis(
-                (started + 8500).saturating_sub(now()),
+                (started.saturating_add(8500)).saturating_sub(now()),
             ));
             pin_mut!(work, timer);
             let screen = match select(timer, work).await {
@@ -593,7 +593,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                     ],
                 ),
             };
-            patch(&app, &token, &screen, started + 10000).await;
+            patch(&app, &token, &screen, started.saturating_add(10000)).await;
         });
         return Response::from_json(&initial);
     }
@@ -623,7 +623,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                     ],
                 ),
             };
-            patch(&app, &token, &screen, now() + 10000).await;
+            patch(&app, &token, &screen, now().saturating_add(10000)).await;
         });
         return Response::from_json(&initial);
     }
@@ -717,7 +717,7 @@ fn schedule_prepare(
         let records = context.records(&frontend);
         let work = async { ui::screen(records.prepare(&entry).await?) };
         let timer = Delay::from(Duration::from_millis(
-            (started + 8500).saturating_sub(now()),
+            (started.saturating_add(8500)).saturating_sub(now()),
         ));
         pin_mut!(work, timer);
         let screen = match select(timer, work).await {
@@ -725,7 +725,7 @@ fn schedule_prepare(
             Either::Right((Err(e), _)) => ui::progress(&code, e.text()),
             Either::Left(_) => ui::progress(&code, ja!("preparation.timeout")),
         };
-        patch(&app, &token, &screen, started + 10000).await;
+        patch(&app, &token, &screen, started.saturating_add(10000)).await;
     });
 }
 

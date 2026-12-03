@@ -41,7 +41,7 @@ Cloudflare Workers 上の単一の Rust Worker（WASM）と、保存先の Cloud
 | [`crates/persistence/`](crates/persistence/) | 永続化層。D1 での実装と、マイグレーション（[`migrations/`](crates/persistence/migrations/)）。 |
 | [`crates/presentation/`](crates/presentation/) | プレゼンテーション層。Discord の画面とフォームの読み取り、日本語の文言（[`locales/ja.json`](crates/presentation/locales/ja.json)）。 |
 | [`crates/worker/`](crates/worker/) | Workers の入口。署名の検査、Discord の API の呼び出し、各層の組み立て。結合試験（`tests/*.test.mjs`）もここにあります。 |
-| [`scripts/`](scripts/) | 文書の検査と、業務層の依存の検査。 |
+| [`scripts/`](scripts/) | 文書検査、業務層の依存検査、汎用ファイル名や禁止された lint 抑制を検出する構造ガードレール検査。 |
 
 文書の一覧は[ドキュメント目次](docs/README.md)にあります。仕様の正本は[業務仕様](docs/specs/仕様書.md)です。
 
@@ -62,7 +62,7 @@ Cloudflare Workers 上の単一の Rust Worker（WASM）と、保存先の Cloud
 | wasm-bindgen-cli | 0.2.130。Rust の WASM から Worker 用の出力を作ります。 |
 | Python / Git | 文書検査は Python 3.12 と Git を使います。業務層の依存検査にも Python と Cargo が必要です。Python スクリプトは標準ライブラリだけを使い、追加の Python パッケージは不要です。 |
 
-Python は文書検査・業務層の依存検査・その検査器の試験で使います。Bot の実行、`pnpm run build`、`pnpm test`、`cargo test` は Python を呼び出しません。文書 CI は Python 3.12 を指定していますが、Worker CI の依存検査は Ubuntu 上の `python3` を使い、版を固定していません。
+Python は文書検査・業務層の依存検査および各検査スクリプトの単体テストで使用します。Bot 本体の実行や `pnpm run build`・`pnpm test`・`cargo test` では Python を呼び出しません。文書 CI と Worker CI は、いずれも Python 3.12 を指定しています。
 
 ### 準備とコードの試験
 
@@ -72,16 +72,10 @@ Python は文書検査・業務層の依存検査・その検査器の試験で�
 rustup toolchain install 1.91.0 --component rustfmt --component clippy --target wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 pnpm install --frozen-lockfile
-python scripts/check_core_purity.py
-cargo fmt --all --check
-cargo test --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy -p roomshare-persistence -p roomshare-worker --target wasm32-unknown-unknown --locked -- -D warnings
-pnpm run build
-pnpm test
+pnpm run verify
 ```
 
-`cargo test --workspace --locked` は各 crate の試験を実行します。`pnpm test` はビルド済みの Worker をローカルの workerd・D1 と模擬 Discord API で試験します。Discord や Cloudflare への登録・投稿は行いません。これらの成功から、実Discordの応答期限・権限や実D1の障害時の動作まで確認したとは判断できません。確認済みの範囲と残る確認は[試験の到達範囲](docs/implementation/試験の到達範囲.md)を参照してください。
+`pnpm run verify` は、CI と同等のコード検査とテストを一括実行します。文書検査についても、PR 本文や差分を必要とする項目（下の「文書と検査器の検証」を参照）以外はすべて実行されます。各コマンドの定義と、一部だけを実行するための `verify:*` スクリプトは [package.json](package.json) に記載しています。このうち `cargo test --workspace --locked` は各 crate の Rust テストを、`pnpm test` はビルド済み Worker をローカルの workerd・D1 および模擬 Discord API 上で結合テストします。なお、Discord や Cloudflare への実際の登録・投稿は行わないため、これらの成功だけでは実 Discord の応答期限・権限や実 D1 障害時の挙動までは確認できません。確認済みの範囲と残る確認は[試験の到達範囲](docs/implementation/試験の到達範囲.md)を参照してください。
 
 業務層だけを検査・試験する場合は `pnpm run test:core` を使えます。Python の依存検査に成功した後、`domain`・`application` の Rust 試験を実行します（[package.json](package.json)）。
 
@@ -96,11 +90,10 @@ python scripts/check_docs.py all --base origin/main
 
 1つ目は作業ツリーの追跡済み文書のリンク・廃止語を検査し、`pnpm run test:docs` と同じです。2つ目はコミット済みの `HEAD` と `origin/main` の共通祖先からの差分について、正本の追記型表現とPR本文の移動表も検査します。PR本文を検査する場合は `DOCS_PR_BODY` に本文を設定します。詳しくは[文書の書き方と検証](docs/文書の書き方と検証.md)と[検査スクリプト](scripts/check_docs.py)を参照してください。
 
-検査器そのものの単体試験は次のとおりです。文書 CI は前者、Worker CI は後者を実行します。
+検査スクリプト自体の単体テストは、次のコマンドでまとめて実行できます（`pnpm run verify:scripts` にも含まれます）。Worker CI ではすべての検査スクリプトのテストを、文書 CI では文書検査と構造ガードレール検査のテストを実行します。
 
 ```powershell
-python -m unittest discover -s scripts -p 'test_check_docs.py'
-python -m unittest discover -s scripts -p 'test_check_core_purity.py'
+python -m unittest discover -s scripts
 ```
 
 ## ライセンス

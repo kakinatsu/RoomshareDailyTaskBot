@@ -218,7 +218,7 @@ pub(crate) async fn respond(
                     ]],
                 )
             });
-        http::patch(&app, &token, &screen, now() + 10000).await;
+        http::patch(&app, &token, &screen, now().saturating_add(10000)).await;
     });
     Response::from_json(&http::callback(if owned { 6 } else { 5 }, json!({})))
 }

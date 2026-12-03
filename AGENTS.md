@@ -2,6 +2,8 @@
 
 このプロジェクトの第一の目的は、利用者がテスト・内部設計・コードレビューを学び、期待結果と変更の妥当性を自分で判断できるようになること。実装・提案の際は先に具体例で「どの失敗を防ぐか」「どの観測で判断できるか」「何は分からないままか」を示し、選択肢とトレードオフを共有する。
 
+各開発規則を「型・lint・検査スクリプト・レビュー」のどの手段で担保しているかは [規則の守り方](docs/規則の守り方.md) にまとめている。同書 §2 の規則は機械検査だけでは防げないため作業完了を報告する前に自分で確認し、同書 §3 の規則は作業の途中で自ら守ること。
+
 ## 1. 文書と権限の境界
 - 業務ルールの正本は [仕様書](docs/specs/仕様書.md)（別冊：[UI画面設計](docs/specs/UI画面設計.md)・[コマンド設計](docs/specs/コマンド設計.md)・[用語集](docs/specs/用語集.md)）。設計資料は [ドキュメント目次](docs/README.md) から参照する。
 - 文書の担当・書き方・検証は [文書の書き方と検証](docs/文書の書き方と検証.md) に従う。実装担当は正本（`docs/specs/`）を直接変更せず、必要なら PR または Issue で提案する。
@@ -21,6 +23,6 @@
 - Issue や仕様メモで指定されたスコープ外のファイル（Forbidden paths）は編集しない。同じエラーや失敗に 2 回修正を試みても解決しない場合は、状況と原因仮説を報告して停止する。
 - 完了報告では「自動テストで確認した範囲」「模擬環境の前提」「実機・障害時に残る確認」を分けて記録する。テスト件数や CI 成功だけで受け入れ完了と判断しない。
 
-## 4. 検証コマンド（変更レイヤーに応じて実行）
-- Rust / Worker：`cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo clippy -p roomshare-persistence -p roomshare-worker --target wasm32-unknown-unknown --locked -- -D warnings && cargo +1.91.0 test --workspace --locked && pnpm build && pnpm test && pnpm check`
-- Docs / Purity：`python scripts/check_core_purity.py && python scripts/check_guardrails.py && python scripts/check_docs.py all && python -m unittest discover -s scripts`
+## 4. 検証とレビュー
+- ローカル検証は `pnpm run verify` で一括実行する。対象を絞って実行する場合は、`verify:scripts`（依存関係・ガードレール検査と検査スクリプトの単体テスト）、`verify:docs`（文書チェック）、`verify:rust`（フォーマット・clippy・Rust テスト）、`verify:worker`（Worker ビルド・結合テスト・デプロイのドライラン）を使い分ける。なお CI ではこれらに加え、PR 本文と差分を対象とした文書検査（移動表・積み増し表現の検証）も実行される。
+- コードを変更する PR は、実装担当とは別のセッションが [レビュー担当の手順](.agents/verifier.md) に従ってレビューする。

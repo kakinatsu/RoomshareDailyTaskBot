@@ -133,11 +133,13 @@ pub(crate) async fn respond(
         let tasks: Handler = Tasks::new(&store, &runtime, &delivery, scope);
         let work = tasks.form(&sid);
         let timer = Delay::from(Duration::from_millis(
-            (started + 2000).saturating_sub(now()),
+            (started.saturating_add(2000)).saturating_sub(now()),
         ));
         pin_mut!(work, timer);
         let response = match select(timer, work).await {
-            Either::Right((Ok(f), _)) if now() < started + 2000 && timestamp(now()) < f.expires => {
+            Either::Right((Ok(f), _))
+                if now() < started.saturating_add(2000) && timestamp(now()) < f.expires =>
+            {
                 callback(9, ui::modal(&f))
             }
             Either::Right((Ok(_), _)) => callback(
@@ -166,7 +168,7 @@ pub(crate) async fn respond(
         };
         let tasks: Handler = Tasks::new(&store, &runtime, &delivery, scope);
         let screen = work(&tasks, &route, kind == 5, &data, interaction).await;
-        patch(&app, &token, &screen, now() + 10_000).await;
+        patch(&app, &token, &screen, now().saturating_add(10_000)).await;
     });
     Response::from_json(&initial)
 }
