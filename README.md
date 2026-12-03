@@ -41,7 +41,7 @@ Cloudflare Workers 上の単一の Rust Worker（WASM）と、保存先の Cloud
 | [`crates/persistence/`](crates/persistence/) | 永続化層。D1 での実装と、マイグレーション（[`migrations/`](crates/persistence/migrations/)）。 |
 | [`crates/presentation/`](crates/presentation/) | プレゼンテーション層。Discord の画面とフォームの読み取り、日本語の文言（[`locales/ja.json`](crates/presentation/locales/ja.json)）。 |
 | [`crates/worker/`](crates/worker/) | Workers の入口。署名の検査、Discord の API の呼び出し、各層の組み立て。結合試験（`tests/*.test.mjs`）もここにあります。 |
-| [`scripts/`](scripts/) | 文書検査、業務層の依存検査、汎用ファイル名や lint 抑制禁止などの構造ガードレール検査。 |
+| [`scripts/`](scripts/) | 文書検査、業務層の依存検査、汎用ファイル名や禁止された lint 抑制を検出する構造ガードレール検査。 |
 
 文書の一覧は[ドキュメント目次](docs/README.md)にあります。仕様の正本は[業務仕様](docs/specs/仕様書.md)です。
 
