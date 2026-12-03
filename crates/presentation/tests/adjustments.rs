@@ -7,14 +7,16 @@
 )]
 mod common;
 use common::*;
+use roomshare_application::error::invalid_data;
+use roomshare_application::record::*;
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::SplitMethod;
 use roomshare_domain::ledger::RecordFamily;
 use roomshare_domain::revision::EventSeq;
 use roomshare_persistence::record::ExpenseInputBody;
-use roomshare_worker::error_text::Text;
-use roomshare_worker::{application::*, presentation as ui};
+use roomshare_presentation::error::Text;
+use roomshare_presentation::record as ui;
 use serde_json::json;
 
 fn members() -> Vec<Member> {
@@ -147,7 +149,7 @@ fn 残高調整を100円から150円へ訂正して取り消すと_差分は正�
         assert_eq!(ui::receipt_label(&r), "A-1");
         assert_eq!(r.record().as_str(), "stable-adjustment");
     }
-    let view = ui::expense_detail_events(
+    let view = roomshare_presentation::history::expense_detail_events(
         &[
             first.decoded().unwrap(),
             second.decoded().unwrap(),

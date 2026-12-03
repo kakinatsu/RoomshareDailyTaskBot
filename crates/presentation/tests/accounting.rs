@@ -7,11 +7,12 @@
 )]
 mod common;
 use common::*;
+use roomshare_application::record::*;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::SplitMethod;
 use roomshare_domain::revision::EventSeq;
-use roomshare_worker::application::*;
-use roomshare_worker::error_text::Text;
+use roomshare_presentation::amount::mixed;
+use roomshare_presentation::error::Text;
 
 fn members() -> Vec<Member> {
     (1..=3).map(|n| member(n, &format!("人{n}"))).collect()

@@ -7,10 +7,11 @@
 )]
 mod common;
 use common::*;
+use roomshare_application::record::*;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::SplitMethod;
 use roomshare_domain::revision::EventSeq;
-use roomshare_worker::{application::*, presentation as ui};
+use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
 
 fn members() -> Vec<Member> {

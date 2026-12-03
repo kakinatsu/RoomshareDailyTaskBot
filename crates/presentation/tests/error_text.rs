@@ -6,14 +6,13 @@
     reason = "試験では前提の作成と期待する成功の取り出しに使う"
 )]
 //! アプリ層のエラー（AppError）ごとに、locales/ja.json のどのキーの文言になるか。
+use roomshare_application::error::*;
 use roomshare_domain::adjustment::AdjustmentInputError as A;
 use roomshare_domain::expense::{ExpenseInputError as X, TermsError as T};
-use roomshare_worker::error::*;
-use roomshare_worker::error_text::Text;
+use roomshare_presentation::error::Text;
 
 fn text(key: &str) -> String {
-    let all: serde_json::Value =
-        serde_json::from_str(include_str!("../../presentation/locales/ja.json")).unwrap();
+    let all: serde_json::Value = serde_json::from_str(include_str!("../locales/ja.json")).unwrap();
     all[key].as_str().unwrap_or_else(|| panic!("{key}")).into()
 }
 

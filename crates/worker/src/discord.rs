@@ -1,4 +1,5 @@
-use crate::error::*;
+use roomshare_application::error::*;
+use roomshare_application::record::AppResult;
 use serde_json::Value;
 use worker::*;
 
@@ -67,7 +68,7 @@ pub(crate) async fn permission_data<E>(
     })
 }
 
-pub(crate) async fn check_posting(env: &Env) -> crate::application::AppResult<()> {
+pub(crate) async fn check_posting(env: &Env) -> AppResult<()> {
     let get_var = |key| {
         env.var(key)
             .map(|v| v.to_string())
@@ -86,7 +87,7 @@ pub(crate) async fn check_posting(env: &Env) -> crate::application::AppResult<()
         .secret("DISCORD_BOT_TOKEN")
         .map_err(|_| AppError::Bot(BotError::InvalidSettings))?
         .to_string();
-    let read = async |path: &str| -> crate::application::AppResult<Value> {
+    let read = async |path: &str| -> AppResult<Value> {
         let request = request(path, Some(&token), &mut RequestInit::new())
             .map_err(|_| AppError::Bot(BotError::InvalidSettings))?;
         let mut response = send_request(request)

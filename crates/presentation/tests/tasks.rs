@@ -6,7 +6,7 @@
     reason = "試験では前提の作成と期待する成功の取り出しに使う"
 )]
 //! 通常タスクの規則・画面・保存形式を、層をまたいで確かめる。
-//! Discord の上限は Worker の検査（`presentation::validate_message`）で確かめる。
+//! Discord の上限は表示層の検査（`presentation::validate_message`）で確かめる。
 use chrono::{TimeZone, Utc};
 use roomshare_application::ids::{ChannelId, GuildId, InteractionId, SessionId};
 use roomshare_application::task::{
@@ -22,8 +22,8 @@ use roomshare_domain::task::{
 };
 use roomshare_domain::time::{Duration, Timestamp};
 use roomshare_persistence::task::{AssigneeRow, TaskRow};
+use roomshare_presentation::record as presentation;
 use roomshare_presentation::task as ui;
-use roomshare_worker::presentation;
 use serde_json::json;
 
 fn at(s: &str) -> Timestamp {
