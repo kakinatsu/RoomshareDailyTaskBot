@@ -1,5 +1,6 @@
 name: Worker
-# 必須のチェックにするので、文書だけの変更でも実行する（実行しないと必須のチェックが終わらない）
+# verify は必須のチェックなので、paths で起動を絞らない（起動しないと必須のチェックが終わらない）。
+# 文書だけの PR では changes の判定で verify を飛ばす。条件で飛ばしたジョブは、必須のチェックでは成功として扱われる。
 on:
   push:
     branches: [main]
@@ -11,7 +12,37 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # 文書だけ = すべての変更が docs/ の下か、拡張子 .md のファイル。main への push は常に全検査する。
+      # -z で、日本語のファイル名が引用符つきの表記にならないようにする。
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        # git diff の失敗を「変更なし」と取り違えないよう、パイプでつながずファイルに書く（失敗ならこのジョブが失敗する）
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --no-renames --name-only -z "$BASE" HEAD > "$RUNNER_TEMP/changed"
+          if grep -qzvE '^docs/|\.md$' "$RUNNER_TEMP/changed"; then
+            echo code=true >> "$GITHUB_OUTPUT"
+          else
+            echo code=false >> "$GITHUB_OUTPUT"
+          fi
   verify:
+    needs: changes
+    # changes が失敗したときに飛ばすと必須のチェックが素通りするので、そのときも実行する
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
