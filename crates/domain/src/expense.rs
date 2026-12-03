@@ -2,6 +2,7 @@ mod allocation;
 
 pub use allocation::{AllocationSpec, ExpenseTerms};
 
+use crate::billing::{VariableSplit, VariableSplitError};
 use crate::{ExactAmount, MemberId, PositiveYen};
 use std::collections::BTreeMap;
 
@@ -29,6 +30,7 @@ pub enum ExpenseInputError {
     CandidatesChanged,
     /// 金額・人・分け方の条件が規則に合わない。
     Terms(TermsError),
+    VariableSplit(VariableSplitError),
 }
 
 /// 金額・人・分け方の条件（[`ExpenseForm::terms`]）のどこが規則に合わないか。
@@ -53,6 +55,12 @@ pub enum TermsError {
 impl From<TermsError> for ExpenseInputError {
     fn from(error: TermsError) -> Self {
         Self::Terms(error)
+    }
+}
+
+impl From<VariableSplitError> for ExpenseInputError {
+    fn from(error: VariableSplitError) -> Self {
+        Self::VariableSplit(error)
     }
 }
 
@@ -133,14 +141,14 @@ impl ExpenseForm {
     }
 
     /// 設定額を持たない定期支払いの件名・人・配分だけを検証する。
-    pub fn validate_recurring(&self, members: &[MemberId]) -> Result<(), ExpenseInputError> {
-        // 変動型は総額を持たないため、均等・比率だけを許す。
-        if self.split == Some(SplitMethod::Amounts) {
-            return Err(TermsError::Split.into());
-        }
+    pub fn validate_recurring(
+        &self,
+        members: &[MemberId],
+    ) -> Result<VariableSplit, ExpenseInputError> {
+        let split = VariableSplit::try_from(self.split.ok_or(TermsError::Split)?)?;
         let mut form = self.clone();
         form.amount = "1".into();
-        form.validate(members).map(|_| ())
+        form.validate(members).map(|_| split)
     }
 
     /// 金額と分け方を、会計ドメインの条件にする。候補にいるかは確かめない

@@ -23,6 +23,77 @@ fn terms_err(e: TermsError) -> Result<Expense, ExpenseInputError> {
     Err(ExpenseInputError::Terms(e))
 }
 
+#[test]
+fn 変動型は設定額を持たないため検証用の1円で均等と比率の人と配分を確かめる() {
+    use crate::billing::VariableSplit;
+
+    for (split, expected) in [
+        (SplitMethod::Equal, Ok(VariableSplit::Equal)),
+        (SplitMethod::Ratio, Ok(VariableSplit::Ratio)),
+    ] {
+        let mut input = form();
+        input.amount.clear();
+        input.split = Some(split);
+        input.ratios = [
+            ("M-1".into(), "1".into()),
+            ("M-2".into(), "2".into()),
+            ("M-3".into(), "3".into()),
+        ]
+        .into();
+        assert_eq!(input.validate_recurring(&members()), expected);
+    }
+}
+
+#[test]
+fn 変動型でも件名と人と比率の不正は拒み個別金額と未選択は区別する() {
+    for (input, expected) in [
+        (
+            ExpenseForm {
+                title: String::new(),
+                ..form()
+            },
+            Err(ExpenseInputError::Title),
+        ),
+        (
+            ExpenseForm {
+                payer: "M-4".into(),
+                ..form()
+            },
+            Err(ExpenseInputError::CandidatesChanged),
+        ),
+        (
+            ExpenseForm {
+                participants: vec!["M-1".into(), "M-1".into()],
+                ..form()
+            },
+            Err(TermsError::Participants.into()),
+        ),
+        (
+            ExpenseForm {
+                split: Some(SplitMethod::Ratio),
+                ..form()
+            },
+            Err(TermsError::Ratios.into()),
+        ),
+        (
+            ExpenseForm {
+                split: Some(SplitMethod::Amounts),
+                ..form()
+            },
+            Err(crate::billing::VariableSplitError::Amounts.into()),
+        ),
+        (
+            ExpenseForm {
+                split: None,
+                ..form()
+            },
+            Err(TermsError::Split.into()),
+        ),
+    ] {
+        assert_eq!(input.validate_recurring(&members()), expected);
+    }
+}
+
 fn amount(n: i64, d: i64) -> ExactAmount {
     ExactAmount::new(n.into(), d.into()).unwrap()
 }

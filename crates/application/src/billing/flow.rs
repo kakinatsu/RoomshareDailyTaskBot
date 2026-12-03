@@ -16,7 +16,7 @@ use crate::record::{
 };
 use roomshare_domain::billing::{
     BillingError, BillingMonth, BillingOccurrence, BillingRuleNo, OccurrenceState,
-    ScheduledOccurrence,
+    ScheduledOccurrence, VariableSplitError,
 };
 use roomshare_domain::expense::{ExpenseForm, SplitMethod};
 use roomshare_domain::ledger::RecordKey;
@@ -770,14 +770,10 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
         }
         let mut input = session.input.clone();
         input.expense = form;
-        if input.kind == BillingKind::Variable && input.expense.split == Some(SplitMethod::Amounts)
-        {
-            return Err(
-                AppError::Expense(roomshare_domain::expense::ExpenseInputError::Terms(
-                    roomshare_domain::expense::TermsError::Split,
-                ))
-                .into(),
-            );
+        if let Some(split) = input.expense.split {
+            if !input.kind.allowed_splits().contains(&split) {
+                return Err(AppError::from(VariableSplitError::Amounts).into());
+            }
         }
         let stage = match RecordForm::Expense(input.expense.clone()).numbers_stage() {
             Stage::Ratio if session.stage == BillingStage::People => BillingStage::Ratio,

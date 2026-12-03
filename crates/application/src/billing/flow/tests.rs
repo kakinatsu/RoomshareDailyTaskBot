@@ -1213,7 +1213,7 @@ fn 下書きの保存後に応答が失われても同一送信の再照会で1�
 }
 
 #[test]
-fn 変動型の分担提出では個別金額を拒み下書きを進めず固定型は個別金額へ進める() {
+fn 変動型の分担提出では個別金額を拒み下書きと段階を変えない() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
     let frontend = FakeFrontend::default();
@@ -1237,7 +1237,7 @@ fn 変動型の分担提出では個別金額を拒み下書きを進めず固�
         panic!("expected People Ready");
     };
     let before = store.state.borrow().billing_draft.clone();
-    let err = block_on(b.submit_people(
+    let result = block_on(b.submit_people(
         &v_people.id,
         ExpenseForm {
             title: "電気代".into(),
@@ -1247,17 +1247,16 @@ fn 変動型の分担提出では個別金額を拒み下書きを進めず固�
             amounts: [("M-1".into(), "500".into()), ("M-2".into(), "700".into())].into(),
             ..ExpenseForm::default()
         },
-    ))
-    .unwrap_err();
-    assert_eq!(
-        err,
-        AppError::Expense(roomshare_domain::expense::ExpenseInputError::Terms(
-            roomshare_domain::expense::TermsError::Split,
-        ))
-    );
+    ));
+    assert_eq!(result, Err(AppError::from(VariableSplitError::Amounts)));
     assert_eq!(store.state.borrow().billing_draft, before);
+    assert_eq!(block_on(b.open_session(&v_people.id)), Ok(v_people));
+}
 
-    // 固定型は引き続き個別金額の入力段階へ進める。
+#[test]
+fn 固定型の分担提出では個別金額の入力段階へ進める() {
+    let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
+    let frontend = FakeFrontend::default();
     let store2 = FakeStore::new();
     let b2 = flow(&store2, &runtime, &frontend, channel(10));
     let BillingScreen::Ready(f_sched) = block_on(b2.start_kind(BillingKind::Fixed)).unwrap() else {
