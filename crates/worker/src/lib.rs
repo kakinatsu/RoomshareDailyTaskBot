@@ -30,6 +30,8 @@ mod record_delivery;
 #[cfg(target_arch = "wasm32")]
 mod settlement_http;
 #[cfg(target_arch = "wasm32")]
+mod task_delivery;
+#[cfg(target_arch = "wasm32")]
 mod task_http;
 
 #[cfg(target_arch = "wasm32")]
