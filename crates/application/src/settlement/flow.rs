@@ -81,7 +81,7 @@ pub trait SettlementRuntime {
     async_fn_in_trait,
     reason = "Workers は単一スレッドで実行され Send を要求しない"
 )]
-pub trait SettlementFrontend {
+pub trait PostDelivery {
     type Error: From<AppError>;
     type Post;
     /// 公開する場所が使えるか（確定の前に確かめる）。
@@ -124,16 +124,16 @@ pub enum PlanView {
 }
 
 /// `actor` はこの要求の人。
-pub struct Settlements<'a, S, R, F> {
+pub struct Settlements<'a, S, R, D> {
     pub store: &'a S,
     pub runtime: &'a R,
-    pub frontend: &'a F,
+    pub delivery: &'a D,
     pub actor: DiscordUserId,
 }
 
-impl<S: SettlementStore, R: SettlementRuntime, F: SettlementFrontend> Settlements<'_, S, R, F> {
+impl<S: SettlementStore, R: SettlementRuntime, D: PostDelivery> Settlements<'_, S, R, D> {
     /// 新しい案を出す。
-    pub async fn start(&self) -> Result<SettlementScreen, F::Error> {
+    pub async fn start(&self) -> Result<SettlementScreen, D::Error> {
         let saved = self
             .prepare(&self.runtime.fresh_plan().map_err(AppError::from)?)
             .await?;
@@ -141,7 +141,7 @@ impl<S: SettlementStore, R: SettlementRuntime, F: SettlementFrontend> Settlement
     }
 
     /// 確定した精算を見る（だれでも見られる）。
-    pub async fn result(&self, id: &SessionId, page: usize) -> Result<SettlementScreen, F::Error> {
+    pub async fn result(&self, id: &SessionId, page: usize) -> Result<SettlementScreen, D::Error> {
         let s = self
             .store
             .settlement(id)
@@ -151,21 +151,21 @@ impl<S: SettlementStore, R: SettlementRuntime, F: SettlementFrontend> Settlement
     }
 
     /// 確定する。確定済みなら、同じ精算をもう一度出す。公開の投稿は一度だけ送る。
-    pub async fn confirm(&self, id: &SessionId) -> Result<SettlementScreen, F::Error> {
+    pub async fn confirm(&self, id: &SessionId) -> Result<SettlementScreen, D::Error> {
         if self.store.settlement(id).await?.is_none() {
-            self.frontend.check_posting().await?;
+            self.delivery.check_posting().await?;
         }
         let s = self.commit(id).await?;
-        let post = self.frontend.render(&s)?;
+        let post = self.delivery.render(&s)?;
         if self.store.claim_post(id).await? {
-            let message = self.frontend.send(post).await?;
+            let message = self.delivery.send(post).await?;
             self.store.posted(id, message.as_deref()).await?;
         }
         self.result_screen(id, s, 0).await
     }
 
     /// 破棄する。確定済みなら精算を出す。
-    pub async fn discard(&self, id: &SessionId) -> Result<SettlementScreen, F::Error> {
+    pub async fn discard(&self, id: &SessionId) -> Result<SettlementScreen, D::Error> {
         if let Some(s) = self.close(id).await? {
             return self.result_screen(id, s, 0).await;
         }
@@ -173,7 +173,7 @@ impl<S: SettlementStore, R: SettlementRuntime, F: SettlementFrontend> Settlement
     }
 
     /// 破棄して、新しい案を出し直す。確定済みなら精算を出す。
-    pub async fn recalculate(&self, id: &SessionId) -> Result<SettlementScreen, F::Error> {
+    pub async fn recalculate(&self, id: &SessionId) -> Result<SettlementScreen, D::Error> {
         if let Some(s) = self.close(id).await? {
             return self.result_screen(id, s, 0).await;
         }
@@ -187,7 +187,7 @@ impl<S: SettlementStore, R: SettlementRuntime, F: SettlementFrontend> Settlement
         id: &SessionId,
         view: Option<PlanView>,
         page: usize,
-    ) -> Result<Option<SettlementScreen>, F::Error> {
+    ) -> Result<Option<SettlementScreen>, D::Error> {
         let saved = self.saved(id).await?;
         let now = self.runtime.now()?;
         if !saved.rules.is_open_for(self.actor, now) {
@@ -293,7 +293,7 @@ impl<S: SettlementStore, R: SettlementRuntime, F: SettlementFrontend> Settlement
         id: &SessionId,
         settlement: Settlement,
         page: usize,
-    ) -> Result<SettlementScreen, F::Error> {
+    ) -> Result<SettlementScreen, D::Error> {
         let events = self.store.events().await?;
         let post = self.store.post_status(id).await?;
         Ok(SettlementScreen::Result {

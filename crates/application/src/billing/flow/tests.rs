@@ -492,13 +492,7 @@ impl BillingRuntime for FakeRuntime {
     }
 }
 
-#[derive(Default)]
-struct FakeFrontend {
-    delivered_rules: Cell<usize>,
-    delivered_endings: Cell<usize>,
-    delivered_requests: Cell<usize>,
-    checked_posting: Cell<usize>,
-}
+struct FakeFrontend;
 
 impl BillingFrontend for FakeFrontend {
     type Error = AppError;
@@ -509,8 +503,25 @@ impl BillingFrontend for FakeFrontend {
     fn check_amount_form(&self, _session: &FormSession) -> AppResult<()> {
         Ok(())
     }
+}
+
+#[derive(Default)]
+struct Poster {
+    delivered_rules: Cell<usize>,
+    delivered_endings: Cell<usize>,
+    delivered_requests: Cell<usize>,
+    checked_posting: Cell<usize>,
+    no_channel: Cell<bool>,
+}
+
+impl PostDelivery for Poster {
+    type Error = AppError;
+
     async fn check_posting(&self) -> AppResult<()> {
         self.checked_posting.set(self.checked_posting.get() + 1);
+        if self.no_channel.get() {
+            return Err(AppError::Bot(crate::error::BotError::InvalidSettings));
+        }
         Ok(())
     }
     async fn deliver_rules(&self) -> AppResult<()> {
@@ -531,13 +542,14 @@ impl BillingFrontend for FakeFrontend {
 fn flow<'a>(
     store: &'a FakeStore,
     runtime: &'a FakeRuntime,
-    frontend: &'a FakeFrontend,
+    delivery: &'a Poster,
     ch: ChannelId,
-) -> Billings<'a, FakeStore, FakeRuntime, FakeFrontend> {
+) -> Billings<'a, FakeStore, FakeRuntime, FakeFrontend, Poster> {
     Billings {
         store,
         runtime,
-        frontend,
+        frontend: &FakeFrontend,
+        delivery,
         scope: BillingScope {
             guild: guild(),
             actor: actor(1),
@@ -546,24 +558,26 @@ fn flow<'a>(
     }
 }
 
+fn variable_input() -> BillingInput {
+    BillingInput {
+        kind: BillingKind::Variable,
+        expense: ExpenseForm {
+            title: "電気代".into(),
+            payer: "M-1".into(),
+            participants: vec!["M-1".into(), "M-2".into()],
+            split: Some(SplitMethod::Share(ShareSplit::Equal)),
+            ..ExpenseForm::default()
+        },
+        interval: "1".into(),
+        first_month: "2026-11".into(),
+        first_run: "2026-11-25".into(),
+    }
+}
+
 fn variable_rule(no: u64, members: &[Member]) -> BillingRule {
     BillingRule {
         no: rule_no(no),
-        terms: BillingInput {
-            kind: BillingKind::Variable,
-            expense: ExpenseForm {
-                title: "電気代".into(),
-                payer: "M-1".into(),
-                participants: vec!["M-1".into(), "M-2".into()],
-                split: Some(SplitMethod::Share(ShareSplit::Equal)),
-                ..ExpenseForm::default()
-            },
-            interval: "1".into(),
-            first_month: "2026-11".into(),
-            first_run: "2026-11-25".into(),
-        }
-        .validate(members)
-        .unwrap(),
+        terms: variable_input().validate(members).unwrap(),
         ending: None,
     }
 }
@@ -572,8 +586,8 @@ fn variable_rule(no: u64, members: &[Member]) -> BillingRule {
 fn 固定型は予定と分担の入力を経て確認画面から作成し公開配送を呼ぶ() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(schedule_session) =
         block_on(b.start_kind(BillingKind::Fixed)).unwrap()
@@ -619,18 +633,52 @@ fn 固定型は予定と分担の入力を経て確認画面から作成し公�
 
     let created = block_on(b.create(&confirm_session.id)).unwrap();
     assert_eq!(created, BillingScreen::Created { rule: rule_no(1) });
-    assert_eq!(frontend.checked_posting.get(), 1);
-    assert_eq!(frontend.delivered_rules.get(), 1);
+    assert_eq!(delivery.checked_posting.get(), 1);
+    assert_eq!(delivery.delivered_rules.get(), 1);
     assert_eq!(store.state.borrow().rules.len(), 1);
     assert!(store.state.borrow().billing_draft.is_none());
+}
+
+#[test]
+fn 公開先が使えないと定期設定も配送予約も作らない() {
+    let store = FakeStore::new();
+    let now = jst(2026, 11, 20, 12);
+    let runtime = FakeRuntime::new(now);
+    let channel = channel(10);
+    let members = store.state.borrow().members.clone();
+    let id = SessionId::from_bytes([1; 16]);
+    let session = BillingSession {
+        id: id.clone(),
+        guild: guild(),
+        actor: actor(1),
+        channel,
+        expires: now.checked_add(CONFIRMATION_LIFETIME).unwrap(),
+        guard: None,
+        input: variable_input(),
+        members,
+        stage: BillingStage::Confirm,
+        roster_version: 0,
+    };
+    block_on(store.put_session(&session)).unwrap();
+    let delivery = Poster::default();
+    delivery.no_channel.set(true);
+
+    assert_eq!(
+        block_on(flow(&store, &runtime, &delivery, channel).create(&id)),
+        Err(AppError::Bot(crate::error::BotError::InvalidSettings))
+    );
+    let state = store.state.borrow();
+    assert!(state.rules.is_empty());
+    assert!(state.post_status.is_empty());
+    assert_eq!(delivery.delivered_rules.get(), 0);
 }
 
 #[test]
 fn 比率を選んだときは数値入力の段階を挟んで確認へ進む() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -675,8 +723,8 @@ fn 比率を選んだときは数値入力の段階を挟んで確認へ進む()
 fn 有効な定期下書きがあると新規作成と他機能からの割り込みで再開か破棄を選ばせる() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -710,8 +758,8 @@ fn 別の有効な通常立替の下書きがあるときは上書きせず再�
     let now = jst(2026, 11, 20, 12);
     store.state.borrow_mut().other_edited_at = Some(now);
     let runtime = FakeRuntime::new(now);
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     assert_eq!(
         block_on(b.new_rule()).unwrap(),
@@ -727,8 +775,8 @@ fn 別の有効な通常立替の下書きがあるときは上書きせず再�
 fn 下書きの破棄は競合後の再照会と再送で一度だけ成功する() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -761,8 +809,8 @@ fn 下書きの破棄は競合後の再照会と再送で一度だけ成功す�
 fn 確認中に月をまたいで初回予定が前月以前になると作成せず再確認へ戻す() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 30, 23));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -809,8 +857,8 @@ fn 確認中に月をまたいで初回予定が前月以前になると作成�
 fn 作成確定時に名簿の版が変わっていたら候補変更として設定を作らない() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -857,8 +905,8 @@ fn 作成確定時に名簿の版が変わっていたら候補変更として�
 fn 作成確定時の番号衝突は再試行し作成済みの再送は期限後でも同じ番号を返す() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -911,8 +959,8 @@ fn 作成確定時の番号衝突は再試行し作成済みの再送は期限�
 fn 予定入力の不正な周期や日付は予定不正エラーを返す() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -946,8 +994,8 @@ fn 終了確認は境界より後の既存立替の対象月を集めて示し�
     store.add_registered_occurrence(rule_no(1), month("2026-11"), 1);
     store.add_registered_occurrence(rule_no(1), month("2026-12"), 2);
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(end_session) = block_on(b.start_end(rule_no(1))).unwrap() else {
         panic!("expected End Ready");
@@ -967,15 +1015,15 @@ fn 終了確認は境界より後の既存立替の対象月を集めて示し�
         block_on(b.confirm_end(&confirm.id)).unwrap(),
         BillingScreen::Ended
     );
-    assert_eq!(frontend.checked_posting.get(), 0);
-    assert_eq!(frontend.delivered_endings.get(), 1);
+    assert_eq!(delivery.checked_posting.get(), 0);
+    assert_eq!(delivery.delivered_endings.get(), 1);
     // 期限後の再送も同じ終了結果に戻り、未配送なら配送を試みる。
     runtime.set(jst(2026, 11, 21, 12));
     assert_eq!(
         block_on(b.confirm_end(&confirm.id)).unwrap(),
         BillingScreen::Ended
     );
-    assert_eq!(frontend.delivered_endings.get(), 2);
+    assert_eq!(delivery.delivered_endings.get(), 2);
 }
 
 #[test]
@@ -984,8 +1032,8 @@ fn 終了の保存後に応答が失われても同一確認の再照会で1回�
     let members = store.state.borrow().members.clone();
     store.add_rule(variable_rule(1, &members));
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(end_session) = block_on(b.start_end(rule_no(1))).unwrap() else {
         panic!("expected End Ready");
@@ -1003,7 +1051,7 @@ fn 終了の保存後に応答が失われても同一確認の再照会で1回�
         block_on(b.confirm_end(&confirm.id)).unwrap_err(),
         AppError::Storage(StorageError::WriteUnknown)
     );
-    assert_eq!(frontend.delivered_endings.get(), 0);
+    assert_eq!(delivery.delivered_endings.get(), 0);
 
     // 保存は成功したが応答だけ失われた場合は、1回目の処理内で再照会して成功し配送へ進む。
     store.state.borrow_mut().lose_end_reply = true;
@@ -1011,8 +1059,8 @@ fn 終了の保存後に応答が失われても同一確認の再照会で1回�
         block_on(b.confirm_end(&confirm.id)).unwrap(),
         BillingScreen::Ended
     );
-    assert_eq!(frontend.checked_posting.get(), 0);
-    assert_eq!(frontend.delivered_endings.get(), 1);
+    assert_eq!(delivery.checked_posting.get(), 0);
+    assert_eq!(delivery.delivered_endings.get(), 1);
 }
 
 #[test]
@@ -1021,8 +1069,8 @@ fn 終了済みの設定と初回より前の終了月は拒む() {
     let members = store.state.borrow().members.clone();
     store.add_rule(variable_rule(1, &members));
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(end_session) = block_on(b.start_end(rule_no(1))).unwrap() else {
         panic!("expected End Ready");
@@ -1049,8 +1097,8 @@ fn 登録待ちの請求回は請求なしの確認と確定を経て依頼整�
     store.add_rule(variable_rule(1, &members));
     store.add_occurrence(rule_no(1), month("2026-11"));
     let runtime = FakeRuntime::new(jst(2026, 11, 25, 19));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::SkipConfirmation {
         confirmation,
@@ -1065,7 +1113,7 @@ fn 登録待ちの請求回は請求なしの確認と確定を経て依頼整�
         block_on(b.confirm_skip(&confirmation)).unwrap(),
         BillingScreen::SkipResult { rule: rule_no(1) }
     );
-    assert_eq!(frontend.delivered_requests.get(), 1);
+    assert_eq!(delivery.delivered_requests.get(), 1);
     assert_eq!(
         block_on(b.confirm_skip(&confirmation)).unwrap(),
         BillingScreen::SkipResult { rule: rule_no(1) }
@@ -1080,8 +1128,8 @@ fn 請求なしの確定で登録と競合して既に登録済みなら最新�
     store.add_rule(variable_rule(1, &members));
     store.add_occurrence(rule_no(1), month("2026-11"));
     let runtime = FakeRuntime::new(jst(2026, 11, 25, 19));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::SkipConfirmation { confirmation, .. } =
         block_on(b.start_skip(rule_no(1), month("2026-11"), SkipSource::Request)).unwrap()
@@ -1108,8 +1156,8 @@ fn 終了境界より後の回は金額登録を拒んで終了案内を出し�
     store.add_rule(r);
     store.add_occurrence(rule_no(1), month("2026-12"));
     let runtime = FakeRuntime::new(jst(2026, 12, 26, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let blocked = block_on(b.start_registration(rule_no(1), month("2026-12"))).unwrap();
     assert_eq!(
@@ -1131,9 +1179,9 @@ fn 終了境界より後の回は金額登録を拒んで終了案内を出し�
 fn 別チャンネルのセッションではフォームを開けず操作できない() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b1 = flow(&store, &runtime, &frontend, channel(10));
-    let b2 = flow(&store, &runtime, &frontend, channel(20));
+    let delivery = Poster::default();
+    let b1 = flow(&store, &runtime, &delivery, channel(10));
+    let b2 = flow(&store, &runtime, &delivery, channel(20));
 
     let BillingScreen::Ready(s1) = block_on(b1.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -1152,8 +1200,8 @@ fn 請求なしの保存後に応答が失われても同一確認の再照会�
     store.add_rule(variable_rule(1, &members));
     store.add_occurrence(rule_no(1), month("2026-11"));
     let runtime = FakeRuntime::new(jst(2026, 11, 25, 19));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::SkipConfirmation { confirmation, .. } =
         block_on(b.start_skip(rule_no(1), month("2026-11"), SkipSource::Request)).unwrap()
@@ -1167,7 +1215,7 @@ fn 請求なしの保存後に応答が失われても同一確認の再照会�
         block_on(b.confirm_skip(&confirmation)).unwrap_err(),
         AppError::Storage(StorageError::WriteUnknown)
     );
-    assert_eq!(frontend.delivered_requests.get(), 0);
+    assert_eq!(delivery.delivered_requests.get(), 0);
 
     // 保存は成功したが応答だけ失われた場合は、1回目の処理内で再照会して成功し依頼整理まで進む。
     store.state.borrow_mut().lose_skip_reply = true;
@@ -1175,15 +1223,15 @@ fn 請求なしの保存後に応答が失われても同一確認の再照会�
         block_on(b.confirm_skip(&confirmation)).unwrap(),
         BillingScreen::SkipResult { rule: rule_no(1) }
     );
-    assert_eq!(frontend.delivered_requests.get(), 1);
+    assert_eq!(delivery.delivered_requests.get(), 1);
 }
 
 #[test]
 fn 下書きの保存後に応答が失われても同一送信の再照会で1回目に成功し見つからなければ結果不明を保つ() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(s1) = block_on(b.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Ready");
@@ -1217,8 +1265,8 @@ fn 下書きの保存後に応答が失われても同一送信の再照会で1�
 fn 変動型の分担提出では個別金額を拒み下書きと段階を変えない() {
     let store = FakeStore::new();
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
-    let b = flow(&store, &runtime, &frontend, channel(10));
+    let delivery = Poster::default();
+    let b = flow(&store, &runtime, &delivery, channel(10));
 
     let BillingScreen::Ready(v_sched) = block_on(b.start_kind(BillingKind::Variable)).unwrap()
     else {
@@ -1257,9 +1305,9 @@ fn 変動型の分担提出では個別金額を拒み下書きと段階を変�
 #[test]
 fn 固定型の分担提出では個別金額の入力段階へ進める() {
     let runtime = FakeRuntime::new(jst(2026, 11, 20, 12));
-    let frontend = FakeFrontend::default();
+    let delivery = Poster::default();
     let store2 = FakeStore::new();
-    let b2 = flow(&store2, &runtime, &frontend, channel(10));
+    let b2 = flow(&store2, &runtime, &delivery, channel(10));
     let BillingScreen::Ready(f_sched) = block_on(b2.start_kind(BillingKind::Fixed)).unwrap() else {
         panic!("expected Schedule Ready");
     };

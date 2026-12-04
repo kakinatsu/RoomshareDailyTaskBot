@@ -3,12 +3,31 @@ use crate::{
     discord::client::{self, snowflake},
 };
 use roomshare_application::error::{invalid_data, AppError, StorageError};
-use roomshare_application::record::Delivery;
+use roomshare_application::record::flow::PostDelivery;
+use roomshare_application::record::Delivery as DeliveryStatus;
+use roomshare_domain::ledger::RecordKey;
 use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use serde_json::json;
 use worker::{Env, Method};
+
+pub(crate) struct Delivery<'a> {
+    pub(crate) store: &'a D1Accounting,
+    pub(crate) env: &'a Env,
+}
+
+impl PostDelivery for Delivery<'_> {
+    type Error = Problem;
+
+    async fn check_publishing(&self) -> UiResult<()> {
+        Ok(client::check_posting(self.env).await?)
+    }
+
+    async fn publish(&self, record: &RecordKey) -> UiResult<()> {
+        deliver_record(self.store, record.as_str(), self.env).await
+    }
+}
 
 pub(crate) async fn deliver_record(
     application: &D1Accounting,
@@ -33,7 +52,7 @@ pub(crate) async fn deliver_record(
             .ok_or(Problem::App(AppError::Storage(StorageError::InvalidData)))?;
         if index == 0 {
             parent = row.message_id.clone();
-            if row.delivery == Delivery::Sent && parent.is_none() {
+            if row.delivery == DeliveryStatus::Sent && parent.is_none() {
                 // Before 0004 the message ID was not persisted. Discover only a matching Bot post.
                 let mut before = String::new();
                 for _ in 0..10 {
@@ -82,10 +101,10 @@ pub(crate) async fn deliver_record(
                 }
             }
         }
-        if row.delivery == Delivery::Sent {
+        if row.delivery == DeliveryStatus::Sent {
             continue;
         }
-        if row.delivery != Delivery::Pending {
+        if row.delivery != DeliveryStatus::Pending {
             return Ok(());
         }
         if index > 0 && parent.is_none() {

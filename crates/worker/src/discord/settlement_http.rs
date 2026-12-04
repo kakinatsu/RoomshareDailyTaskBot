@@ -57,11 +57,11 @@ impl SettlementRuntime for Runtime {
 }
 
 async fn work(a: &D1Accounting, route: &str, env: &Env) -> UiResult<Value> {
-    let frontend = Delivery { env };
+    let delivery = Delivery { env };
     let settlements = Settlements {
         store: a,
         runtime: &Runtime,
-        frontend: &frontend,
+        delivery: &delivery,
         actor: a.actor(),
     };
     let screen = match SettlementRoute::parse(route)? {

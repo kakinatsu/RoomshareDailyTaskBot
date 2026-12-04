@@ -201,8 +201,8 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     if let RecordRoute::Browse(route) = route {
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));
         ctx.wait_until(async move {
-            let frontend = context.frontend();
-            let records = context.records(&frontend);
+            let delivery = context.delivery();
+            let records = context.records(&delivery);
             let queries = AccountingQueries::new(&context.store);
             let work = async {
                 match route {
@@ -247,8 +247,8 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     }
     if let RecordRoute::Open(session_id) = route {
         let response = {
-            let frontend = context.frontend();
-            let records = context.records(&frontend);
+            let delivery = context.delivery();
+            let records = context.records(&delivery);
             let read = async {
                 match records.open(&session_id).await? {
                     Opening::Form(s) => Ok::<_, Problem>(OpenPayload::Modal(ui::modal(&s)?)),
@@ -292,8 +292,8 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));
         let submitted = data.clone();
         ctx.wait_until(async move {
-            let frontend = context.frontend();
-            let screen = match submit(&context.records(&frontend), &sid, &submitted).await {
+            let delivery = context.delivery();
+            let screen = match submit(&context.records(&delivery), &sid, &submitted).await {
                 Ok(s) => s,
                 Err(e) => ui::problem(e.text()),
             };
@@ -345,8 +345,8 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             callback(6, json!({}))
         };
         ctx.wait_until(async move {
-            let frontend = context.frontend();
-            let records = context.records(&frontend);
+            let delivery = context.delivery();
+            let records = context.records(&delivery);
             let work = async {
                 ui::screen(if replace {
                     records
@@ -375,9 +375,9 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         }
         let initial = callback(6, json!({}));
         ctx.wait_until(async move {
-            let frontend = context.frontend();
+            let delivery = context.delivery();
             let screen = match context
-                .records(&frontend)
+                .records(&delivery)
                 .confirm(&cid)
                 .await
                 .map(ui::screen)
@@ -412,27 +412,21 @@ impl Runtime for RecordRuntime {
     }
 }
 
-struct RecordFrontend<'a> {
-    store: &'a D1Accounting,
-    env: &'a Env,
-}
+struct RecordFrontend;
 
-impl Frontend for RecordFrontend<'_> {
+impl Frontend for RecordFrontend {
     type Error = Problem;
 
     fn check_form(&self, s: &FormSession) -> UiResult<()> {
         ui::modal(s).map(|_| ())
     }
-    async fn check_publishing(&self) -> UiResult<()> {
-        Ok(client::check_posting(self.env).await?)
-    }
-    async fn publish(&self, record: &RecordKey) -> UiResult<()> {
-        record_delivery::deliver_record(self.store, record.as_str(), self.env).await
-    }
     fn preset_reason(&self, preset: ReasonPreset) -> String {
         ui::preset_reason(preset)
     }
 }
+
+type RecordFlow<'a> =
+    Records<'a, D1Accounting, RecordRuntime, RecordFrontend, record_delivery::Delivery<'a>>;
 
 /// 1 回の依頼で使う、立替・残高調整の手順の部品。
 struct RecordContext {
@@ -450,18 +444,21 @@ impl RecordContext {
         }
     }
 
-    fn frontend(&self) -> RecordFrontend<'_> {
-        RecordFrontend {
+    fn delivery(&self) -> record_delivery::Delivery<'_> {
+        record_delivery::Delivery {
             store: &self.store,
             env: &self.runtime.env,
         }
     }
 
-    fn records<'a>(
-        &'a self,
-        frontend: &'a RecordFrontend<'a>,
-    ) -> Records<'a, D1Accounting, RecordRuntime, RecordFrontend<'a>> {
-        Records::new(&self.store, &self.runtime, frontend, self.scope)
+    fn records<'a>(&'a self, delivery: &'a record_delivery::Delivery<'a>) -> RecordFlow<'a> {
+        Records::new(
+            &self.store,
+            &self.runtime,
+            &RecordFrontend,
+            delivery,
+            self.scope,
+        )
     }
 }
 
@@ -475,8 +472,8 @@ fn schedule_prepare(
 ) {
     ctx.wait_until(async move {
         let code = ui::entry_code(&entry);
-        let frontend = context.frontend();
-        let records = context.records(&frontend);
+        let delivery = context.delivery();
+        let records = context.records(&delivery);
         let work = async { ui::screen(records.prepare(&entry).await?) };
         let timer = Delay::from(Duration::from_millis(
             (started.saturating_add(8500)).saturating_sub(now()),
@@ -492,11 +489,7 @@ fn schedule_prepare(
 }
 
 /// フォームの送信。準備を確かめてから値を読み、手順に渡す。
-async fn submit(
-    records: &Records<'_, D1Accounting, RecordRuntime, RecordFrontend<'_>>,
-    sid: &SessionId,
-    data: &Value,
-) -> UiResult<Value> {
+async fn submit(records: &RecordFlow<'_>, sid: &SessionId, data: &Value) -> UiResult<Value> {
     let s = records.submitted_form(sid).await?;
     let input = ui::parse(&s, data)?;
     let reason = match s.stage {
@@ -514,11 +507,12 @@ pub(crate) async fn submit_billing(
     input: RecordForm,
 ) -> UiResult<Value> {
     let runtime = RecordRuntime { env: env.clone() };
-    let frontend = RecordFrontend { store, env };
+    let delivery = record_delivery::Delivery { store, env };
     let records = Records::new(
         store,
         &runtime,
-        &frontend,
+        &RecordFrontend,
+        &delivery,
         Scope {
             guild: store.guild(),
             actor: store.actor(),

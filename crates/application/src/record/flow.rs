@@ -1,8 +1,6 @@
 //! 立替・残高調整の手順（ユースケース）。
 //!
-//! 画面の側（[`Frontend`]）に任せるものが三つある。フォームが画面に収まるかの確かめ、
-//! 記録を公開する場所が使えるかの確かめと公開、取消の理由の選択肢の文言である。
-//! 失敗の型（[`Frontend::Error`]）も画面の側が決める。業務の誤り（[`AppError`]）は、そこへ変換する。
+//! フォームの制約と取消理由の文言は [`Frontend`] が、公開先の確認と配送は [`PostDelivery`] が受け持つ。
 
 use super::{
     calculate, cancellation, validate_reason, AppResult, Change, Confirmation, Definition, Draft,
@@ -105,21 +103,26 @@ pub trait Runtime {
     fn form_lifetime(&self) -> Duration;
 }
 
-#[expect(
-    async_fn_in_trait,
-    reason = "Workers は単一スレッドで実行され Send を要求しない"
-)]
 pub trait Frontend {
     type Error: From<AppError>;
 
     /// 準備 `s` のフォームが、画面に収まるか。
     fn check_form(&self, s: &FormSession) -> Result<(), Self::Error>;
+    /// 取消の理由の選択肢を選んだときの、理由の本文。「その他」は空（利用者が書く）。
+    fn preset_reason(&self, preset: ReasonPreset) -> String;
+}
+
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
+pub trait PostDelivery {
+    type Error;
+
     /// 記録を公開する場所が使えるか（確定の前に確かめる）。
     async fn check_publishing(&self) -> Result<(), Self::Error>;
     /// 確定した記録 `record` の、まだ公開していない受領を公開する。
     async fn publish(&self, record: &RecordKey) -> Result<(), Self::Error>;
-    /// 取消の理由の選択肢を選んだときの、理由の本文。「その他」は空（利用者が書く）。
-    fn preset_reason(&self, preset: ReasonPreset) -> String;
 }
 
 /// 準備をどこから始めるか。
@@ -207,10 +210,11 @@ pub struct Submission {
 }
 
 /// 1 回の依頼ごとに作る。
-pub struct Records<'a, S, R, F> {
+pub struct Records<'a, S, R, F, D> {
     store: &'a S,
     runtime: &'a R,
     frontend: &'a F,
+    delivery: &'a D,
     scope: Scope,
 }
 
@@ -225,12 +229,26 @@ fn invalid() -> AppError {
     AppError::Storage(StorageError::InvalidData)
 }
 
-impl<'a, S: RecordStore, R: Runtime, F: Frontend> Records<'a, S, R, F> {
-    pub fn new(store: &'a S, runtime: &'a R, frontend: &'a F, scope: Scope) -> Self {
+impl<'a, S, R, F, D> Records<'a, S, R, F, D>
+where
+    S: RecordStore,
+    R: Runtime,
+    F: Frontend,
+    D: PostDelivery,
+    F::Error: From<D::Error>,
+{
+    pub fn new(
+        store: &'a S,
+        runtime: &'a R,
+        frontend: &'a F,
+        delivery: &'a D,
+        scope: Scope,
+    ) -> Self {
         Self {
             store,
             runtime,
             frontend,
+            delivery,
             scope,
         }
     }
@@ -249,7 +267,7 @@ impl<'a, S: RecordStore, R: Runtime, F: Frontend> Records<'a, S, R, F> {
         if let (Entry::New, Some(d)) = (entry, &current) {
             return Ok(RecordScreen::DraftChoice(d.clone()));
         }
-        self.frontend.check_publishing().await?;
+        self.delivery.check_publishing().await?;
         let members = self.store.members().await?;
         let (guard, input, stage, change) = match entry {
             Entry::New => (
@@ -497,7 +515,7 @@ impl<'a, S: RecordStore, R: Runtime, F: Frontend> Records<'a, S, R, F> {
                         return Ok(RecordScreen::DraftChoice(d));
                     }
                 }
-                return Err(F::Error::from(e));
+                return Err(e.into());
             }
         };
         // 確定したあとの送り直しなら、終わった下書きの確認を出さずに受領を返す。
@@ -765,10 +783,10 @@ impl<'a, S: RecordStore, R: Runtime, F: Frontend> Records<'a, S, R, F> {
             .await?
             .ok_or(AppError::Storage(StorageError::ConfirmationReadFailed))?;
         if self.store.receipt_for(&guard).await?.is_none() {
-            self.frontend.check_publishing().await?;
+            self.delivery.check_publishing().await?;
         }
         let receipt = self.commit(id, &guard).await?;
-        self.frontend.publish(receipt.record()).await?;
+        self.delivery.publish(receipt.record()).await?;
         let receipt = self
             .store
             .receipt_for(&guard)
