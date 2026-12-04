@@ -26,6 +26,8 @@ pub mod permissions;
 #[cfg(target_arch = "wasm32")]
 mod random;
 #[cfg(target_arch = "wasm32")]
+mod record_delivery;
+#[cfg(target_arch = "wasm32")]
 mod settlement_http;
 #[cfg(target_arch = "wasm32")]
 mod task_http;
@@ -77,7 +79,7 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         billing_delivery::deliver_endings(&store, &env).await?;
         billing_delivery::deliver_requests(&store, &env).await?;
         for record in store.pending_recurring_records().await? {
-            http::deliver_record(&store, &record, &env).await?;
+            record_delivery::deliver_record(&store, &record, &env).await?;
         }
         Ok::<(), roomshare_presentation::error::Problem>(())
     }
