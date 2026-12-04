@@ -1,5 +1,5 @@
 use crate::{configuration::var, discord::client};
-use roomshare_application::settlement::flow::SettlementFrontend;
+use roomshare_application::settlement::flow::PostDelivery;
 use roomshare_application::settlement::Settlement;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::settlement as view;
@@ -10,7 +10,7 @@ pub(crate) struct Delivery<'a> {
     pub(crate) env: &'a Env,
 }
 
-impl SettlementFrontend for Delivery<'_> {
+impl PostDelivery for Delivery<'_> {
     type Error = Problem;
     type Post = Value;
     async fn check_posting(&self) -> UiResult<()> {

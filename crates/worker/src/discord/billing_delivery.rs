@@ -1,5 +1,5 @@
 use crate::{configuration::var, discord::client};
-use roomshare_application::billing::BillingStore;
+use roomshare_application::billing::{flow::PostDelivery, BillingStore};
 use roomshare_application::ids::{ChannelId, MessageId};
 use roomshare_domain::billing::OccurrenceState;
 use roomshare_persistence::record::d1::D1Accounting;
@@ -7,6 +7,28 @@ use roomshare_presentation::billing as view;
 use roomshare_presentation::error::{Problem, UiResult};
 use serde_json::json;
 use worker::{Env, Method};
+
+pub(crate) struct Delivery<'a> {
+    pub(crate) store: &'a D1Accounting,
+    pub(crate) env: &'a Env,
+}
+
+impl PostDelivery for Delivery<'_> {
+    type Error = Problem;
+
+    async fn check_posting(&self) -> UiResult<()> {
+        Ok(client::check_posting(self.env).await?)
+    }
+    async fn deliver_rules(&self) -> UiResult<()> {
+        deliver_rules(self.store, self.env).await
+    }
+    async fn deliver_endings(&self) -> UiResult<()> {
+        deliver_endings(self.store, self.env).await
+    }
+    async fn deliver_requests(&self) -> UiResult<()> {
+        deliver_requests(self.store, self.env).await
+    }
+}
 
 fn unavailable() -> Problem {
     Problem::Ui(ja!("draft.unavailable"))

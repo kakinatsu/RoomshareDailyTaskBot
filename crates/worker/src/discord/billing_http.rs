@@ -2,8 +2,7 @@
 use crate::{
     clock::{instant, now},
     configuration::var,
-    discord::billing_delivery,
-    discord::{client, interaction},
+    discord::{billing_delivery::Delivery, interaction},
 };
 use roomshare_application::billing::flow::{
     AmountOpening, AmountSubmission, BillingFrontend, BillingRuntime, BillingScope,
@@ -42,12 +41,9 @@ impl BillingRuntime for Runtime {
     }
 }
 
-struct Frontend<'a> {
-    store: &'a D1Accounting,
-    env: &'a Env,
-}
+struct Frontend;
 
-impl BillingFrontend for Frontend<'_> {
+impl BillingFrontend for Frontend {
     type Error = Problem;
 
     fn check_session(&self, session: &BillingSession, now: Timestamp) -> UiResult<()> {
@@ -69,29 +65,18 @@ impl BillingFrontend for Frontend<'_> {
     fn check_amount_form(&self, session: &FormSession) -> UiResult<()> {
         view::amount_modal(session).map(|_| ())
     }
-    async fn check_posting(&self) -> UiResult<()> {
-        Ok(client::check_posting(self.env).await?)
-    }
-    async fn deliver_rules(&self) -> UiResult<()> {
-        billing_delivery::deliver_rules(self.store, self.env).await
-    }
-    async fn deliver_endings(&self) -> UiResult<()> {
-        billing_delivery::deliver_endings(self.store, self.env).await
-    }
-    async fn deliver_requests(&self) -> UiResult<()> {
-        billing_delivery::deliver_requests(self.store, self.env).await
-    }
 }
 
 fn billings<'a>(
     store: &'a D1Accounting,
-    frontend: &'a Frontend<'a>,
+    delivery: &'a Delivery<'a>,
     channel: ChannelId,
-) -> Billings<'a, D1Accounting, Runtime, Frontend<'a>> {
+) -> Billings<'a, D1Accounting, Runtime, Frontend, Delivery<'a>> {
     Billings {
         store,
         runtime: &Runtime,
-        frontend,
+        frontend: &Frontend,
+        delivery,
         scope: BillingScope {
             guild: store.guild(),
             actor: store.actor(),
@@ -105,8 +90,8 @@ pub(crate) async fn intercept_draft(
     env: &Env,
     channel: ChannelId,
 ) -> UiResult<Option<Value>> {
-    let frontend = Frontend { store, env };
-    billings(store, &frontend, channel)
+    let delivery = Delivery { store, env };
+    billings(store, &delivery, channel)
         .intercept_draft()
         .await?
         .as_ref()
@@ -128,12 +113,12 @@ pub(crate) async fn respond(
     let data = v["data"].clone();
     let kind = v["type"].as_u64().unwrap_or(0);
     if let Ok(BillingRoute::AmountOpen(sid)) = BillingRoute::parse(&route, kind) {
-        let frontend = Frontend {
+        let delivery = Delivery {
             store: &store,
             env: &env,
         };
         let result = async {
-            match billings(&store, &frontend, channel)
+            match billings(&store, &delivery, channel)
                 .open_amount(&sid?)
                 .await?
             {
@@ -151,12 +136,12 @@ pub(crate) async fn respond(
         );
     }
     if let Ok(BillingRoute::Open(sid)) = BillingRoute::parse(&route, kind) {
-        let frontend = Frontend {
+        let delivery = Delivery {
             store: &store,
             env: &env,
         };
         let result = async {
-            let s = billings(&store, &frontend, channel)
+            let s = billings(&store, &delivery, channel)
                 .open_session(&sid?)
                 .await?;
             view::modal(&s)
@@ -192,8 +177,8 @@ async fn work(
     channel: ChannelId,
     env: &Env,
 ) -> UiResult<Value> {
-    let frontend = Frontend { store, env };
-    let flow = billings(store, &frontend, channel);
+    let delivery = Delivery { store, env };
+    let flow = billings(store, &delivery, channel);
     let screen = match BillingRoute::parse(route, kind)? {
         BillingRoute::Quit => roomshare_application::billing::flow::BillingScreen::QuitSkip,
         BillingRoute::List(page) => flow.list(page).await?,

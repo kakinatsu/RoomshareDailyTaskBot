@@ -251,7 +251,7 @@ struct Poster {
     sent: RefCell<Vec<String>>,
 }
 
-impl SettlementFrontend for Poster {
+impl PostDelivery for Poster {
     type Error = Problem;
     type Post = String;
     async fn check_posting(&self) -> Result<(), Problem> {
@@ -300,7 +300,7 @@ impl World {
         Settlements {
             store: &self.store,
             runtime: &self.clock,
-            frontend: &self.poster,
+            delivery: &self.poster,
             actor: self.store.actor,
         }
     }

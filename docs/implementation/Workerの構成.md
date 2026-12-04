@@ -20,10 +20,12 @@ Web API、JWT・Cookie 認証、静的アセット配信は未実装。`/api/*` 
 |---|---|
 | `signature.rs` | 署名ヘッダー・公開鍵・時刻窓と受信した本文の元のバイト列を検証する。本文とヘッダーを読めても検証に通らなければ本文を返さない |
 | `interaction.rs` | 受付時刻を採取し、署名検証後に JSON・アプリ・Guild・操作者・操作元を確認する。機能別の受付へ渡し、立替・残高調整の処理も接続する。残高一覧・会計履歴・記録詳細の読み取りは [`AccountingQueries`](../../crates/application/src/record/query.rs) を呼ぶ。初期応答と本人向け画面更新の送信を担う |
-| `task_http.rs`・`billing_http.rs`・`settlement_http.rs`・`member_http.rs`・`operation_http.rs` | 各機能の Discord 入力・応答と業務 API を接続する。業務層の Runtime・Frontend などの実装もここで接続する |
+| `task_http.rs`・`billing_http.rs`・`settlement_http.rs`・`member_http.rs`・`operation_http.rs` | 各機能の Discord 入力・応答と業務 API を接続する。業務層の Runtime と、フォームの制約・文言を受け持つ Frontend を接続する |
 | `client.rs` | Discord API の送信先、認証ヘッダー、タイムアウトとリダイレクト方針を統一する。投稿権限の確認に必要な情報も取得する |
 | `permissions.rs` | Discord のロールとチャンネル上書きから、投稿・履歴参照の権限を確認する |
-| `record_delivery.rs`・`billing_delivery.rs`・`task_delivery.rs`・`settlement_delivery.rs` | 保存済みの結果を読み、公開投稿の配送と配送状態の保存を行う。Interaction と定時処理から必要な配送を呼ぶ |
+| `record_delivery.rs`・`billing_delivery.rs`・`task_delivery.rs`・`settlement_delivery.rs` | 各機能の `PostDelivery` を実装する。投稿先を確認し、保存済みの結果を公開配送する。精算では手順が配送結果を保存先へ渡す。Interaction と定時処理から必要な配送を呼ぶ |
+
+会計の公開先は画面側の依存先とは別に組み立てる。立替と定期支払いの画面側はフォームの制約・文言を扱い、共通の公開先である会計チャンネルへの投稿には関与しない。精算のアプリ層は型付きの画面結果を返すため画面側の trait を持たず、公開投稿の本文は精算の `PostDelivery` が送り手の形式で作る。投稿を作れない場合は、送信役を取る前に止めて未配送のまま残す。
 
 ## 検証する境界
 

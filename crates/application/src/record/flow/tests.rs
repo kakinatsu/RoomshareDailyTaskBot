@@ -6,7 +6,7 @@
 use super::*;
 use crate::draft::ConfirmationStatus;
 use crate::error::AdjustmentError;
-use crate::record::{AdjustmentDraft, ReferenceTarget};
+use crate::record::{AdjustmentDraft, Delivery, ReferenceTarget};
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::expense::{ExpenseForm, ShareSplit};
 use roomshare_domain::ledger::RecordNo;
@@ -73,6 +73,7 @@ enum Problem {
     TooLarge,
     /// 公開する場所が使えない。
     NoChannel,
+    NoDelivery,
 }
 impl From<AppError> for Problem {
     fn from(e: AppError) -> Self {
@@ -276,10 +277,8 @@ impl Runtime for Clock {
 struct Screen {
     /// この段のフォームは画面に収まらない。
     too_large: Cell<Option<Stage>>,
-    no_channel: Cell<bool>,
-    publishing_checks: Cell<u32>,
-    published: RefCell<Vec<String>>,
 }
+
 impl Frontend for Screen {
     type Error = Problem;
 
@@ -289,18 +288,6 @@ impl Frontend for Screen {
         } else {
             Ok(())
         }
-    }
-    async fn check_publishing(&self) -> Result<(), Problem> {
-        self.publishing_checks.set(self.publishing_checks.get() + 1);
-        if self.no_channel.get() {
-            Err(Problem::NoChannel)
-        } else {
-            Ok(())
-        }
-    }
-    async fn publish(&self, record: &RecordKey) -> Result<(), Problem> {
-        self.published.borrow_mut().push(record.as_str().into());
-        Ok(())
     }
     fn preset_reason(&self, preset: ReasonPreset) -> String {
         match preset {
@@ -313,21 +300,65 @@ impl Frontend for Screen {
 }
 
 #[derive(Default)]
+struct Poster {
+    no_channel: Cell<bool>,
+    no_delivery: Cell<bool>,
+    publishing_checks: Cell<u32>,
+    published: RefCell<Vec<String>>,
+}
+
+enum PostProblem {
+    NoChannel,
+    NoDelivery,
+}
+
+impl From<PostProblem> for Problem {
+    fn from(problem: PostProblem) -> Self {
+        match problem {
+            PostProblem::NoChannel => Self::NoChannel,
+            PostProblem::NoDelivery => Self::NoDelivery,
+        }
+    }
+}
+
+impl PostDelivery for Poster {
+    type Error = PostProblem;
+
+    async fn check_publishing(&self) -> Result<(), PostProblem> {
+        self.publishing_checks.set(self.publishing_checks.get() + 1);
+        if self.no_channel.get() {
+            Err(PostProblem::NoChannel)
+        } else {
+            Ok(())
+        }
+    }
+    async fn publish(&self, record: &RecordKey) -> Result<(), PostProblem> {
+        if self.no_delivery.get() {
+            return Err(PostProblem::NoDelivery);
+        }
+        self.published.borrow_mut().push(record.as_str().into());
+        Ok(())
+    }
+}
+
+#[derive(Default)]
 struct World {
     store: Memory,
     clock: Clock,
     screen: Screen,
+    poster: Poster,
 }
 const CHANNEL: &str = "10";
 impl World {
-    fn records(&self) -> Records<'_, Memory, Clock, Screen> {
+    fn records(&self) -> Records<'_, Memory, Clock, Screen, Poster> {
         self.records_in(CHANNEL)
     }
-    fn records_in(&self, channel: &str) -> Records<'_, Memory, Clock, Screen> {
+    fn records_in(&self, channel: &str) -> Records<'_, Memory, Clock, Screen, Poster> {
         Records::new(
             &self.store,
             &self.clock,
             &self.screen,
+            &self.poster,
             Scope {
                 guild: GuildId::parse("1").unwrap(),
                 actor: DiscordUserId::parse("1").unwrap(),
@@ -382,14 +413,14 @@ fn 新しい立替の準備は基本の段のフォームを出し_下書きが�
     assert_eq!(s.stage, Stage::Basic);
     assert_eq!(s.guard, None);
     assert_eq!(s.expires, Timestamp::from_unix_millis(601_000).unwrap());
-    assert_eq!(w.screen.publishing_checks.get(), 1);
+    assert_eq!(w.poster.publishing_checks.get(), 1);
     w.draft_screen(&s, expense("100"));
     assert!(matches!(
         block_on(w.records().prepare(&Entry::New)).unwrap(),
         RecordScreen::DraftChoice(_)
     ));
     // 下書きを続けるかを聞くときは、公開する場所を確かめない。
-    assert_eq!(w.screen.publishing_checks.get(), 1);
+    assert_eq!(w.poster.publishing_checks.get(), 1);
 }
 
 #[test]
@@ -505,16 +536,16 @@ fn 確定すると公開して受領を返し_二度目は公開する場所を�
         panic!()
     };
     assert_eq!(r.record().as_str(), "fresh");
-    assert_eq!(*w.screen.published.borrow(), ["fresh"]);
-    let checks = w.screen.publishing_checks.get();
+    assert_eq!(*w.poster.published.borrow(), ["fresh"]);
+    let checks = w.poster.publishing_checks.get();
     let RecordScreen::Result(again) = block_on(w.records().confirm(c.id().as_str())).unwrap()
     else {
         panic!()
     };
     assert_eq!(again, r);
-    assert_eq!(w.screen.publishing_checks.get(), checks);
-    // 公開は、まだ公開していない受領があれば何度でも試す（画面の側が、公開済みを飛ばす）。
-    assert_eq!(w.screen.published.borrow().len(), 2);
+    assert_eq!(w.poster.publishing_checks.get(), checks);
+    // 公開は、まだ公開していない受領があれば何度でも試す（公開先が、公開済みを飛ばす）。
+    assert_eq!(w.poster.published.borrow().len(), 2);
 }
 
 #[test]
@@ -522,12 +553,36 @@ fn 公開する場所が使えなければ確定しない() {
     let w = World::default();
     let s = w.ready(&Entry::New);
     let c = w.draft_screen(&s, expense("100")).confirmation.unwrap();
-    w.screen.no_channel.set(true);
+    w.poster.no_channel.set(true);
     assert_eq!(
         block_on(w.records().confirm(c.id().as_str())),
         Err(Problem::NoChannel)
     );
     assert_eq!(w.store.drafts.borrow().workspace().receipts().count(), 0);
+}
+
+#[test]
+fn 公開先の誤りは画面側へ返すが記帳と未配送の受領は残す() {
+    let w = World::default();
+    let s = w.ready(&Entry::New);
+    let confirmation = w.draft_screen(&s, expense("100")).confirmation.unwrap();
+    let id = confirmation.id().as_str();
+    w.poster.no_delivery.set(true);
+
+    assert_eq!(block_on(w.records().confirm(id)), Err(Problem::NoDelivery));
+    let saved = block_on(w.store.receipt(id)).unwrap().unwrap();
+    assert_eq!(saved.delivery, Delivery::Pending);
+    assert!(w.poster.published.borrow().is_empty());
+
+    let checks = w.poster.publishing_checks.get();
+    w.poster.no_delivery.set(false);
+    assert_eq!(
+        block_on(w.records().confirm(id)),
+        Ok(RecordScreen::Result(saved))
+    );
+    assert_eq!(w.poster.publishing_checks.get(), checks);
+    assert_eq!(*w.poster.published.borrow(), ["fresh"]);
+    assert_eq!(w.store.drafts.borrow().workspace().receipts().count(), 1);
 }
 
 #[test]

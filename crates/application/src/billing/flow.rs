@@ -432,17 +432,22 @@ pub trait BillingRuntime {
     fn fresh_session(&self, kind: BillingSessionKind) -> Result<SessionId, IdUnavailable>;
 }
 
+pub trait BillingFrontend {
+    type Error: From<AppError>;
+
+    /// 準備した画面やフォームが表示先の制限に収まるか確かめる。
+    fn check_session(&self, session: &BillingSession, now: Timestamp) -> Result<(), Self::Error>;
+    /// 変動型の金額入力フォームが収まるか確かめる。
+    fn check_amount_form(&self, session: &FormSession) -> Result<(), Self::Error>;
+}
+
 #[expect(
     async_fn_in_trait,
     reason = "Workers は単一スレッドで実行され Send を要求しない"
 )]
-pub trait BillingFrontend {
-    type Error: From<AppError>;
+pub trait PostDelivery {
+    type Error;
 
-    /// 準備した画面やフォームが Discord の制限に収まるか確かめる。
-    fn check_session(&self, session: &BillingSession, now: Timestamp) -> Result<(), Self::Error>;
-    /// 変動型の金額入力フォームが収まるか確かめる。
-    fn check_amount_form(&self, session: &FormSession) -> Result<(), Self::Error>;
     /// 公開先へ投稿できるか確かめる（作成確定の前）。
     async fn check_posting(&self) -> Result<(), Self::Error>;
     /// 未配送の設定作成投稿を送る。
@@ -457,14 +462,22 @@ fn unavailable() -> AppError {
     AppError::Draft(DraftError::Unavailable)
 }
 
-pub struct Billings<'a, S, R, F> {
+pub struct Billings<'a, S, R, F, D> {
     pub store: &'a S,
     pub runtime: &'a R,
     pub frontend: &'a F,
+    pub delivery: &'a D,
     pub scope: BillingScope,
 }
 
-impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S, R, F> {
+impl<S, R, F, D> Billings<'_, S, R, F, D>
+where
+    S: BillingFlowStore,
+    R: BillingRuntime,
+    F: BillingFrontend,
+    D: PostDelivery,
+    F::Error: From<D::Error>,
+{
     /// 他の会計入力を始めるときに、有効な定期支払いの下書きがあれば選択画面を返す。
     pub async fn intercept_draft(&self) -> Result<Option<BillingScreen>, F::Error> {
         let now = self.runtime.now()?;
@@ -850,7 +863,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             return Err(unavailable().into());
         }
         if self.store.created_rule(&session.id).await?.is_none() {
-            self.frontend.check_posting().await?;
+            self.delivery.check_posting().await?;
             let schedule = session.input.schedule().map_err(|_| unavailable())?;
             let prepared = session
                 .expires
@@ -876,7 +889,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             }
         }
         let no = self.commit_create(&session, now).await?;
-        self.frontend.deliver_rules().await?;
+        self.delivery.deliver_rules().await?;
         Ok(BillingScreen::Created { rule: no })
     }
 
@@ -887,7 +900,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             return Err(unavailable().into());
         };
         if self.store.ended_rule(&session.id).await? == Some(no) {
-            self.frontend.deliver_endings().await?;
+            self.delivery.deliver_endings().await?;
             return Ok(BillingScreen::Ended);
         }
         if session.expires <= now {
@@ -902,7 +915,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             .ok_or_else(invalid_data)?;
         if rule.end(month).is_err() {
             return if self.store.ended_rule(&session.id).await? == Some(no) {
-                self.frontend.deliver_endings().await?;
+                self.delivery.deliver_endings().await?;
                 Ok(BillingScreen::Ended)
             } else {
                 Err(unavailable().into())
@@ -916,12 +929,12 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
         };
         match self.store.end_rule(&request).await {
             Ok(EndRuleOutcome::Ended) => {
-                self.frontend.deliver_endings().await?;
+                self.delivery.deliver_endings().await?;
                 Ok(BillingScreen::Ended)
             }
             Ok(EndRuleOutcome::Conflict) => {
                 if self.store.ended_rule(&session.id).await? == Some(no) {
-                    self.frontend.deliver_endings().await?;
+                    self.delivery.deliver_endings().await?;
                     Ok(BillingScreen::Ended)
                 } else {
                     Err(unavailable().into())
@@ -931,7 +944,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
                 if err == AppError::Storage(StorageError::WriteUnknown)
                     && self.store.ended_rule(&session.id).await.ok().flatten() == Some(no)
                 {
-                    self.frontend.deliver_endings().await?;
+                    self.delivery.deliver_endings().await?;
                     return Ok(BillingScreen::Ended);
                 }
                 Err(err.into())
@@ -1069,7 +1082,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             .existing_variable_occurrence(confirmation.rule, confirmation.month)
             .await?;
         if self.store.skip_confirmation_for(occurrence).await?.as_ref() == Some(id) {
-            self.frontend.deliver_requests().await?;
+            self.delivery.deliver_requests().await?;
             return Ok(BillingScreen::SkipResult {
                 rule: occurrence.rule,
             });
@@ -1092,14 +1105,14 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
         };
         match self.store.confirm_skip(&request).await {
             Ok(ConfirmSkipOutcome::Skipped) => {
-                self.frontend.deliver_requests().await?;
+                self.delivery.deliver_requests().await?;
                 Ok(BillingScreen::SkipResult {
                     rule: occurrence.rule,
                 })
             }
             Ok(ConfirmSkipOutcome::Conflict) => {
                 if self.store.skip_confirmation_for(occurrence).await?.as_ref() == Some(id) {
-                    self.frontend.deliver_requests().await?;
+                    self.delivery.deliver_requests().await?;
                     return Ok(BillingScreen::SkipResult {
                         rule: occurrence.rule,
                     });
@@ -1123,7 +1136,7 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
                         .as_ref()
                         == Some(id)
                 {
-                    self.frontend.deliver_requests().await?;
+                    self.delivery.deliver_requests().await?;
                     return Ok(BillingScreen::SkipResult {
                         rule: occurrence.rule,
                     });
