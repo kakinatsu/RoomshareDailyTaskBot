@@ -1,6 +1,6 @@
 //! `/member`・`/member-join`・`/member-leave`・`/member-rename` の入口。
 use crate::clock::{instant, now};
-use crate::{discord, http};
+use crate::{configuration::var, discord, http};
 use roomshare_application::ids::{GuildId, InteractionId};
 use roomshare_application::member::{MemberDirectory, MemberRuntime, Members, ProfileUnavailable};
 use roomshare_application::record::AppResult;
@@ -24,7 +24,7 @@ impl MemberDirectory for Directory<'_> {
         &self,
         account: DiscordUserId,
     ) -> std::result::Result<Option<DiscordProfile>, ProfileUnavailable> {
-        let token = http::var(self.env, "DISCORD_BOT_TOKEN");
+        let token = var(self.env, "DISCORD_BOT_TOKEN");
         let (status, body) = discord::json_request(
             Method::Get,
             &format!("guilds/{}/members/{account}", self.guild),
@@ -85,7 +85,7 @@ async fn work(
 }
 
 pub(crate) async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response> {
-    let app = http::var(&env, "DISCORD_APPLICATION_ID");
+    let app = var(&env, "DISCORD_APPLICATION_ID");
     let token = v["token"].as_str().unwrap_or("").to_string();
     // 入口で Discord の ID の形を確かめてあるので、ここでは読めないことはない。
     let (Some(guild), Some(actor), Some(request)) = (

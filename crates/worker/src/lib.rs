@@ -7,9 +7,13 @@
 )]
 include!(concat!(env!("OUT_DIR"), "/ja.rs"));
 #[cfg(target_arch = "wasm32")]
+mod billing_delivery;
+#[cfg(target_arch = "wasm32")]
 mod billing_http;
 #[cfg(target_arch = "wasm32")]
 mod clock;
+#[cfg(target_arch = "wasm32")]
+mod configuration;
 #[cfg(target_arch = "wasm32")]
 mod discord;
 #[cfg(target_arch = "wasm32")]
@@ -50,11 +54,13 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         event.cron()
     );
     let result = async {
-        let guild =
-            roomshare_application::ids::GuildId::parse(&http::var(&env, "DISCORD_GUILD_ID"))
-                .ok_or_else(roomshare_application::error::invalid_data)?;
+        let guild = roomshare_application::ids::GuildId::parse(&configuration::var(
+            &env,
+            "DISCORD_GUILD_ID",
+        ))
+        .ok_or_else(roomshare_application::error::invalid_data)?;
         // 定時処理の保存は Actor::Recurring を使う。アダプターの利用者コンテキストは公開投稿の読み出しにだけ必要。
-        let context = roomshare_domain::member::DiscordUserId::parse(&http::var(
+        let context = roomshare_domain::member::DiscordUserId::parse(&configuration::var(
             &env,
             "DISCORD_APPLICATION_ID",
         ))
@@ -67,9 +73,9 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         );
         let now = clock::instant(clock::now())?;
         roomshare_application::billing::run_due(&store, now).await?;
-        billing_http::deliver_rules(&store, &env).await?;
-        billing_http::deliver_endings(&store, &env).await?;
-        billing_http::deliver_requests(&store, &env).await?;
+        billing_delivery::deliver_rules(&store, &env).await?;
+        billing_delivery::deliver_endings(&store, &env).await?;
+        billing_delivery::deliver_requests(&store, &env).await?;
         for record in store.pending_recurring_records().await? {
             http::deliver_record(&store, &record, &env).await?;
         }
