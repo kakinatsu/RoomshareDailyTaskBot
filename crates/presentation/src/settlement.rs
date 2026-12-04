@@ -339,3 +339,22 @@ pub fn public_post(r: &Settlement) -> UiResult<Value> {
     validate_message(&v)?;
     Ok(v)
 }
+
+pub mod route;
+
+pub fn problem_screen(route: &str, text: &str) -> Value {
+    use crate::discord::COLOR_DANGER;
+    let mut buttons = vec![primary_button(ja!("settlement.recalculate"), "v1:s:new")];
+    if route.starts_with("result:") || route.starts_with("confirm:") {
+        buttons.push(button(ja!("result.recheck"), &format!("v1:s:{route}")));
+    }
+    embed_message(
+        ja!("message.error_title"),
+        text,
+        COLOR_DANGER,
+        vec![
+            buttons,
+            vec![button(ja!("menu.back_to_account"), "v1:n:account")],
+        ],
+    )
+}

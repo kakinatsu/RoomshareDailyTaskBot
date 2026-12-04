@@ -1017,6 +1017,47 @@ pub fn ended(rule: &BillingRule, post: &BillingEndingPost) -> UiResult<Value> {
     ))
 }
 /// L05の解決後は通知先と操作部品を消す。
+pub fn request_result(
+    rule: &BillingRule,
+    o: BillingOccurrence,
+    resolution: RequestResolution<'_>,
+) -> UiResult<Value> {
+    let (skipped, line) = match resolution {
+        RequestResolution::Skipped(skip) => (
+            true,
+            ja!(
+                "billing.request_skipped",
+                actor = format!("<@{}>", skip.actor),
+                at = record::seconds(skip.at)
+            ),
+        ),
+        RequestResolution::Registered(event) => {
+            let r = event
+                .receipt()
+                .ok_or(Problem::Ui(ja!("draft.unavailable")))?;
+            let amount = match &r.preview {
+                roomshare_application::record::Preview::Expense { expense, .. } => {
+                    record::grouped_number(&expense.terms().amount().as_integer().to_string())
+                }
+                roomshare_application::record::Preview::Adjustment { .. } => {
+                    return Err(Problem::Ui(ja!("draft.unavailable")))
+                }
+            };
+            (
+                false,
+                ja!(
+                    "billing.request_registered",
+                    actor = record::actor(event.actor()),
+                    amount = amount,
+                    at = record::seconds(r.at)
+                ),
+            )
+        }
+    };
+    resolved_request(rule, o, skipped, &line)
+}
+
+/// L05の解決後は通知先と操作部品を消す。
 pub fn resolved_request(
     rule: &BillingRule,
     o: BillingOccurrence,
@@ -1489,4 +1530,29 @@ mod tests {
             "対象：2026年11月分\n支払った人：現金担当\n負担する人：現金担当\n分け方：均等"
         );
     }
+}
+
+pub mod route;
+
+pub enum RequestResolution<'a> {
+    Skipped(&'a BillingSkip),
+    Registered(&'a roomshare_application::ledger::LedgerEvent),
+}
+
+pub fn problem_screen(id: &str, text: &str) -> Value {
+    let route = id.strip_prefix("v1:b:").unwrap_or("");
+    let retry = route
+        .strip_prefix("amountsubmit:")
+        .map(|sid| format!("amountopen:{sid}"))
+        .or_else(|| route.strip_prefix("m:").map(|sid| format!("o:{sid}")))
+        .unwrap_or_else(|| route.to_string());
+    embed_message(
+        ja!("message.error_title"),
+        text,
+        COLOR_DANGER,
+        vec![vec![
+            button(ja!("result.recheck"), &format!("v1:b:{retry}")),
+            button(ja!("billing.back"), "v1:b:list:0"),
+        ]],
+    )
 }

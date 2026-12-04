@@ -975,3 +975,106 @@ fn 定期支払いの終了公開投稿は固定型と変動型で期間と操�
     // 別の設定番号の終了通知とは組み合わせて描画しない。
     assert!(ui::ended(&fixed_rule, &variable_post).is_err());
 }
+
+#[test]
+fn 登録依頼の解決結果は桁区切りと登録者と操作時刻を示し通知と操作を消す() {
+    use roomshare_application::ledger::LedgerEvent;
+    use roomshare_domain::{revision::EventSeq, Actor};
+    let r = rule(1);
+    let o = r.occurrence(month(0)).unwrap();
+    for (amount, by, description) in [
+        (
+            "999",
+            Actor::Member(DiscordUserId::parse("1001").unwrap()),
+            "金額：999円\n登録した人：<@1001>\n日時：<t:1:f>",
+        ),
+        (
+            "1000",
+            Actor::Member(DiscordUserId::parse("1001").unwrap()),
+            "金額：1,000円\n登録した人：<@1001>\n日時：<t:1:f>",
+        ),
+        (
+            "1000000",
+            Actor::Recurring,
+            "金額：1,000,000円\n登録した人：自動登録\n日時：<t:1:f>",
+        ),
+    ] {
+        let mut receipt = receipt(1);
+        let mut form = input(BillingKind::Fixed).expense;
+        form.amount = amount.into();
+        receipt.preview = record::calculate(&RecordForm::Expense(form), &members()).unwrap();
+        receipt.at = Timestamp::from_unix_millis(1999).unwrap();
+        let event = LedgerEvent::of_record(EventSeq::new(1).unwrap(), by, receipt).unwrap();
+        assert_eq!(
+            ui::request_result(&r, o, ui::RequestResolution::Registered(&event)),
+            Ok(json!({
+                "content":"","embeds":[{"title":"✅ 電気代（2026年11月分）","description":description,"color":0x22C55E}],
+                "components":[],"allowed_mentions":{"parse":[]}
+            }))
+        );
+    }
+}
+
+#[test]
+fn 請求なしの依頼結果は操作者と当時の時刻を示し通知と操作を消す() {
+    let r = rule(1);
+    let o = r.occurrence(month(0)).unwrap();
+    let skip = BillingSkip {
+        after: None,
+        order: 1,
+        occurrence: o,
+        title: "電気代".into(),
+        actor: DiscordUserId::parse("1001").unwrap(),
+        at: Timestamp::from_unix_millis(1999).unwrap(),
+    };
+    assert_eq!(
+        ui::request_result(&r, o, ui::RequestResolution::Skipped(&skip)),
+        Ok(json!({
+            "content":"","embeds":[{"title":"電気代（2026年11月分）","description":"今回は請求なし（<@1001> <t:1:f>）","color":0x94A3B8}],
+            "components":[],"allowed_mentions":{"parse":[]}
+        }))
+    );
+}
+
+#[test]
+fn 立替ではない受領を登録依頼の金額として表示しない() {
+    use roomshare_application::ledger::LedgerEvent;
+    use roomshare_domain::{adjustment::AdjustmentForm, revision::EventSeq};
+    let r = rule(1);
+    let o = r.occurrence(month(0)).unwrap();
+    let people = vec![
+        members().remove(0),
+        Member::new(
+            MemberId::parse("M-2").unwrap(),
+            roomshare_domain::member::DisplayName::parse("ゆき").unwrap(),
+            None,
+            roomshare_domain::member::Participation::Active,
+        ),
+    ];
+    let mut receipt = receipt(1);
+    receipt.preview = record::calculate(
+        &RecordForm::Adjustment(record::AdjustmentDraft {
+            form: AdjustmentForm {
+                increase: "M-1".into(),
+                decrease: "M-2".into(),
+                amount: "1000".into(),
+                reason: "訂正".into(),
+            },
+            reference: None,
+        }),
+        &people,
+    )
+    .unwrap();
+    let event = LedgerEvent::of_record(
+        EventSeq::new(1).unwrap(),
+        DiscordUserId::parse("1001").unwrap(),
+        receipt,
+    )
+    .unwrap();
+    assert_eq!(
+        ui::request_result(&r, o, ui::RequestResolution::Registered(&event)),
+        Err(roomshare_presentation::error::Problem::Ui(
+            "下書きが変更・終了したか、期限が切れています。"
+        ))
+    );
+}
