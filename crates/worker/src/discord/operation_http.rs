@@ -1,8 +1,8 @@
 use crate::{
     clock::now,
     configuration::var,
-    discord::{self, snowflake},
-    http::{callback, patch},
+    discord::client::{self, snowflake},
+    discord::interaction::{callback, patch},
 };
 use roomshare_presentation::{discord::message, record::menu};
 use serde_json::{json, Value};
@@ -78,16 +78,20 @@ struct Repair<'a> {
 
 impl Repair<'_> {
     async fn check_history(&self, guild: &str) -> std::result::Result<(), String> {
-        let read =
-            async |path: &str| match discord::json_request(Method::Get, path, self.token, None)
-                .await
-            {
-                Ok((200, value)) => Ok(value),
-                Ok((status, _)) => Err(Step::Permissions.failure(Some(status))),
-                Err(_) => Err(Step::Permissions.failure(None)),
-            };
-        let data = discord::permission_data(guild, self.app, self.channel, read).await?;
-        if !crate::permissions::can_read_history(
+        let read = async |path: &str| match client::json_request(
+            Method::Get,
+            path,
+            self.token,
+            None,
+        )
+        .await
+        {
+            Ok((200, value)) => Ok(value),
+            Ok((status, _)) => Err(Step::Permissions.failure(Some(status))),
+            Err(_) => Err(Step::Permissions.failure(None)),
+        };
+        let data = client::permission_data(guild, self.app, self.channel, read).await?;
+        if !crate::discord::permissions::can_read_history(
             guild,
             self.app,
             &data.member,
@@ -107,7 +111,7 @@ impl Repair<'_> {
         body: Option<&Value>,
         missing_is_done: bool,
     ) -> std::result::Result<Value, String> {
-        match discord::json_request(
+        match client::json_request(
             method,
             &format!("channels/{}/messages{suffix}", self.channel),
             self.token,

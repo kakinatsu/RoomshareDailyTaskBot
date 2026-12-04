@@ -1,12 +1,14 @@
 //! `/member`・`/member-join`・`/member-leave`・`/member-rename` の入口。
 use crate::clock::{instant, now};
-use crate::{configuration::var, discord, http};
+use crate::{
+    configuration::var,
+    discord::{client, interaction},
+};
 use roomshare_application::ids::{GuildId, InteractionId};
 use roomshare_application::member::{MemberDirectory, MemberRuntime, Members, ProfileUnavailable};
 use roomshare_application::record::AppResult;
 use roomshare_domain::member::{DiscordProfile, DiscordUserId};
 use roomshare_domain::time::Timestamp;
-use roomshare_persistence::member::d1::D1Members;
 use roomshare_presentation::member as view;
 use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
@@ -25,7 +27,7 @@ impl MemberDirectory for Directory<'_> {
         account: DiscordUserId,
     ) -> std::result::Result<Option<DiscordProfile>, ProfileUnavailable> {
         let token = var(self.env, "DISCORD_BOT_TOKEN");
-        let (status, body) = discord::json_request(
+        let (status, body) = client::json_request(
             Method::Get,
             &format!("guilds/{}/members/{account}", self.guild),
             &token,
@@ -66,14 +68,13 @@ async fn work(
     request: InteractionId,
     data: &Value,
 ) -> String {
-    let Ok(db) = env.d1("FAKE_DB") else {
+    let Ok(store) = crate::wiring::members(env, guild) else {
         return ja!("member.read_failed").into();
     };
     let command = match view::parse(data) {
         Ok(c) => c,
         Err(text) => return text,
     };
-    let store = D1Members::new(db, guild);
     let members = Members {
         store: &store,
         directory: &Directory { env, guild },
@@ -100,7 +101,7 @@ pub(crate) async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response
     let data = v["data"].clone();
     ctx.wait_until(async move {
         let text = work(&env, guild, actor, request, &data).await;
-        http::patch(
+        interaction::patch(
             &app,
             &token,
             &ui::message(&text, vec![]),
@@ -108,5 +109,5 @@ pub(crate) async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response
         )
         .await;
     });
-    Response::from_json(&http::callback(5, json!({})))
+    Response::from_json(&interaction::callback(5, json!({})))
 }

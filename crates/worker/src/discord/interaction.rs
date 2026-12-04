@@ -1,10 +1,9 @@
 use crate::{
     clock::now,
     configuration::var,
-    discord::{self, snowflake},
-    record_delivery,
+    discord::client::{self, snowflake},
+    discord::record_delivery,
 };
-use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{
     future::{select, Either},
     pin_mut,
@@ -69,34 +68,9 @@ fn owned(v: &Value, app: &str, actor: &str) -> Result<bool, ()> {
 
 pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Result<Response> {
     let started = now();
-    let stamp = request
-        .headers()
-        .get("X-Signature-Timestamp")?
-        .unwrap_or_default();
-    let signature = request
-        .headers()
-        .get("X-Signature-Ed25519")?
-        .unwrap_or_default();
-    let body = request.bytes().await?;
-    let key = hex::decode(var(&env, "DISCORD_PUBLIC_KEY"))
-        .ok()
-        .and_then(|v| <[u8; 32]>::try_from(v).ok())
-        .and_then(|v| VerifyingKey::from_bytes(&v).ok());
-    let sig = hex::decode(signature)
-        .ok()
-        .and_then(|v| Signature::from_slice(&v).ok());
-    let mut signed = stamp.as_bytes().to_vec();
-    signed.extend(&body);
-    let valid = stamp
-        .parse::<u64>()
-        .is_ok_and(|s| s.abs_diff(started / 1000) <= 300)
-        && stamp.bytes().all(|b| b.is_ascii_digit())
-        && key
-            .zip(sig)
-            .is_some_and(|(k, s)| k.verify_strict(&signed, &s).is_ok());
-    if !valid {
+    let Some(body) = super::signature::verified_body(&mut request, &env, started).await? else {
         return Response::error("Invalid signature", 401);
-    }
+    };
     let Ok(v) = serde_json::from_slice::<Value>(&body) else {
         return Response::error("Invalid JSON", 400);
     };
@@ -147,10 +121,12 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     }
     let data = &v["data"];
     if kind == 2 && data["name"] == "config-repair" {
-        return crate::operation_http::respond(v, env, ctx).await;
+        return crate::discord::operation_http::respond(v, env, ctx).await;
     }
-    if kind == 2 && crate::member_http::COMMANDS.contains(&data["name"].as_str().unwrap_or("")) {
-        return crate::member_http::respond(v, env, ctx).await;
+    if kind == 2
+        && crate::discord::member_http::COMMANDS.contains(&data["name"].as_str().unwrap_or(""))
+    {
+        return crate::discord::member_http::respond(v, env, ctx).await;
     }
     if kind == 2 {
         return Response::from_json(&callback(
@@ -174,7 +150,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         return Response::error("Invalid custom_id", 400);
     }
     if id.starts_with("v1:t:") {
-        return crate::task_http::respond(v, env, ctx, is_owned, started).await;
+        return crate::discord::task_http::respond(v, env, ctx, is_owned, started).await;
     }
     if kind == 3 {
         let screen = match id {
@@ -187,12 +163,12 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             return Response::from_json(&callback(update_kind, screen));
         }
     }
-    let application = D1Accounting::new(env.d1("FAKE_DB")?, guild_id, actor_id);
+    let application = crate::wiring::accounting(&env, guild_id, actor_id)?;
     if id.starts_with("v1:b:") {
-        return crate::billing_http::respond(application, v, env, ctx, is_owned).await;
+        return crate::discord::billing_http::respond(application, v, env, ctx, is_owned).await;
     }
     if ui::route::intercept_billing_draft(id) {
-        match crate::billing_http::intercept_draft(&application, &env, channel_id).await {
+        match crate::discord::billing_http::intercept_draft(&application, &env, channel_id).await {
             Ok(Some(screen)) => return Response::from_json(&callback(update_kind, screen)),
             Ok(None) => {}
             Err(error) => {
@@ -201,8 +177,16 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         }
     }
     if let Some(route) = id.strip_prefix("v1:s:").filter(|_| kind == 3) {
-        return crate::settlement_http::respond(application, route, env, ctx, app, token, is_owned)
-            .await;
+        return crate::discord::settlement_http::respond(
+            application,
+            route,
+            env,
+            ctx,
+            app,
+            token,
+            is_owned,
+        )
+        .await;
     }
     let context = RecordContext::new(
         application,
@@ -461,7 +445,7 @@ impl Frontend for RecordFrontend<'_> {
         ui::modal(s).map(|_| ())
     }
     async fn check_publishing(&self) -> UiResult<()> {
-        Ok(discord::check_posting(self.env).await?)
+        Ok(client::check_posting(self.env).await?)
     }
     async fn publish(&self, record: &RecordKey) -> UiResult<()> {
         record_delivery::deliver_record(self.store, record.as_str(), self.env).await
@@ -585,7 +569,7 @@ pub(crate) async fn patch(app: &str, token: &str, screen: &Value, deadline: u64)
     } else {
         ui::problem(ja!("message.over_limit"))
     };
-    let result = discord::send(
+    let result = client::send(
         Method::Patch,
         &format!("webhooks/{app}/{token}/messages/@original"),
         None,
@@ -599,7 +583,7 @@ pub(crate) async fn patch(app: &str, token: &str, screen: &Value, deadline: u64)
     if result.is_ok_and(|status| status == 404) && now() < deadline {
         let mut fallback = screen;
         fallback["flags"] = json!(64);
-        let status = discord::send(
+        let status = client::send(
             Method::Post,
             &format!("webhooks/{app}/{token}"),
             None,

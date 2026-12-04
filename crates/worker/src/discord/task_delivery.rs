@@ -1,7 +1,7 @@
 use crate::{
     clock::{now, timestamp},
     configuration::var,
-    discord,
+    discord::client,
 };
 use roomshare_application::ids::{ChannelId, MessageId, SessionId};
 use roomshare_application::task::{PostDelivery, StoreError, TaskStore};
@@ -57,7 +57,7 @@ async fn api(
         .secret("DISCORD_BOT_TOKEN")
         .map_err(|_| Undelivered)?
         .to_string();
-    discord::json_request(method, path, &token, body)
+    client::json_request(method, path, &token, body)
         .await
         .map_err(|_| Undelivered)
 }

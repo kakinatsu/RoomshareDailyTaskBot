@@ -4,8 +4,8 @@
 use crate::{
     clock::{now, timestamp},
     configuration::var,
-    http::{callback, patch},
-    task_delivery::Delivery,
+    discord::interaction::{callback, patch},
+    discord::task_delivery::Delivery,
 };
 use futures_util::{
     future::{select, Either},
@@ -56,7 +56,7 @@ pub(crate) async fn respond(
     owned: bool,
     started: u64,
 ) -> Result<Response> {
-    // 入口（http.rs）が形を確かめた後の値。
+    // 入口（interaction.rs）が形を確かめた後の値。
     let (Some(guild), Some(actor), Some(channel), Some(interaction)) = (
         v["guild_id"].as_str().and_then(GuildId::parse),
         v["member"]["user"]["id"]
@@ -80,7 +80,7 @@ pub(crate) async fn respond(
         .to_string();
     let kind = v["type"].as_u64().unwrap_or_default();
     let route = id.strip_prefix("v1:t:").unwrap_or_default().to_string();
-    let store = D1TaskStore::new(env.d1("FAKE_DB")?, guild, actor);
+    let store = crate::wiring::tasks(&env, guild, actor)?;
     if kind == 3 && route == "menu" {
         return Response::from_json(&callback(if owned { 7 } else { 4 }, ui::menu()));
     }

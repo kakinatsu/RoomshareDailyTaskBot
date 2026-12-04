@@ -1,6 +1,6 @@
 use crate::{
     configuration::var,
-    discord::{self, snowflake},
+    discord::client::{self, snowflake},
 };
 use roomshare_application::error::{invalid_data, AppError, StorageError};
 use roomshare_application::record::Delivery;
@@ -39,7 +39,7 @@ pub(crate) async fn deliver_record(
                 for _ in 0..10 {
                     let path = format!("channels/{channel}/messages?limit=100{before}");
                     let Ok((200, body)) =
-                        discord::json_request(Method::Get, &path, &token, None).await
+                        client::json_request(Method::Get, &path, &token, None).await
                     else {
                         return Ok(());
                     };
@@ -99,7 +99,7 @@ pub(crate) async fn deliver_record(
             ui::change_post(r, e.actor())?
         };
         if let (true, Some(id)) = (index > 0, parent.as_ref()) {
-            let result = discord::json_request(
+            let result = client::json_request(
                 Method::Get,
                 &format!("channels/{channel}/messages/{id}"),
                 &token,
@@ -121,7 +121,7 @@ pub(crate) async fn deliver_record(
         {
             return Ok(());
         }
-        let result = discord::json_request(
+        let result = client::json_request(
             Method::Post,
             &format!("channels/{channel}/messages"),
             &token,
@@ -146,6 +146,6 @@ pub(crate) async fn deliver_record(
             parent = message.map(str::to_owned);
         }
     }
-    crate::billing_delivery::deliver_requests(application, env).await?;
+    crate::discord::billing_delivery::deliver_requests(application, env).await?;
     Ok(())
 }

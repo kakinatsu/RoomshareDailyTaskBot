@@ -1,4 +1,4 @@
-use crate::{configuration::var, discord};
+use crate::{configuration::var, discord::client};
 use roomshare_application::settlement::flow::SettlementFrontend;
 use roomshare_application::settlement::Settlement;
 use roomshare_presentation::error::{Problem, UiResult};
@@ -14,13 +14,13 @@ impl SettlementFrontend for Delivery<'_> {
     type Error = Problem;
     type Post = Value;
     async fn check_posting(&self) -> UiResult<()> {
-        Ok(discord::check_posting(self.env).await?)
+        Ok(client::check_posting(self.env).await?)
     }
     fn render(&self, settlement: &Settlement) -> UiResult<Value> {
         view::public_post(settlement)
     }
     async fn send(&self, post: Value) -> UiResult<Option<String>> {
-        let sent = discord::json_request(
+        let sent = client::json_request(
             Method::Post,
             &format!(
                 "channels/{}/messages",

@@ -110,7 +110,13 @@ pub(crate) async fn check_posting(env: &Env) -> AppResult<()> {
             .map_err(|_| AppError::Bot(BotError::PermissionsUnavailable))
     };
     let data = permission_data(&guild, &bot, &channel, read).await?;
-    if !crate::permissions::can_post(&guild, &bot, &data.member, &data.roles, &data.channel) {
+    if !crate::discord::permissions::can_post(
+        &guild,
+        &bot,
+        &data.member,
+        &data.roles,
+        &data.channel,
+    ) {
         return Err(AppError::Bot(BotError::PermissionsRequired));
     }
     Ok(())
