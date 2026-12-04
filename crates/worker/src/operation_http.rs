@@ -1,8 +1,8 @@
 use crate::{
     clock::now,
     configuration::var,
-    discord,
-    http::{callback, patch, snowflake},
+    discord::{self, snowflake},
+    http::{callback, patch},
 };
 use roomshare_presentation::{discord::message, record::menu};
 use serde_json::{json, Value};

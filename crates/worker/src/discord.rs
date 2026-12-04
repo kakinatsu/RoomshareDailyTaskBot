@@ -3,6 +3,14 @@ use roomshare_application::record::AppResult;
 use serde_json::Value;
 use worker::*;
 
+/// Discord の ID（snowflake）の形か。先頭の 0 は認めない（`DiscordUserId::parse` と同じ形にそろえる）。
+pub(crate) fn snowflake(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 20
+        && !v.starts_with('0')
+        && v.bytes().all(|c| c.is_ascii_digit())
+        && v.parse::<u64>().is_ok()
+}
 // 送り先は discord.com に固定する。`path` には、形を確かめた ID とトークンだけを入れる。
 fn request(path: &str, token: Option<&str>, init: &mut RequestInit) -> Result<Request> {
     if let Some(token) = token {
