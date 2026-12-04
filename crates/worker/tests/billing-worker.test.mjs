@@ -886,3 +886,26 @@ test('移行前から終了済みの設定には_Cronで過去の終了通知を
  assert.equal(f.posts.length,count);
  assert.deepEqual(await table(f,'billing_rule_ending_posts'),[]);
 });
+
+
+test('壊れた定期フォームの起動と下書き操作は即時に拒否し保存も後続編集も行わない', async t => {
+  const f = await fixture(t);
+  const names = ['accounting_drafts', 'accounting_form_sessions', 'billing_sessions', 'ledger_events'];
+  const before = await Promise.all(names.map(name => table(f, name)));
+  for (const [custom_id, message, description] of [
+    ['v1:b:o:broken', owned, '下書きが変更・終了したか、期限が切れています。'],
+    ['v1:b:amountopen:broken', owned, '下書きが変更・終了したか、期限が切れています。'],
+    ['v1:u:discard:broken', owned, 'この操作には対応していません。/menu から開いてください。'],
+    ['v1:u:replace:broken', undefined, '/menu から開いてください。'],
+  ]) {
+    const response = await f.call(envelope(3, {component_type: 2, custom_id}, {message}));
+    assert.deepEqual(response, {type: 4, data: {
+      flags: 64, content: '', embeds: [{title: '⚠️ エラー', description, color: 0xEF4444}],
+      components: [{type: 1, components: [{type: 2, style: 2, label: '共通メニューに戻る', custom_id: 'v1:n:home'}]}],
+      allowed_mentions: {parse: []},
+    }}, custom_id);
+  }
+  assert.deepEqual(await Promise.all(names.map(name => table(f, name))), before);
+  assert.deepEqual(f.requests, []);
+  assert.equal(f.edits.size, 0);
+});

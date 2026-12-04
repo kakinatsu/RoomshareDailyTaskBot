@@ -11,6 +11,7 @@ use crate::record::{
     summary_details, validate_message,
 };
 use roomshare_application::error::{invalid_data, AppError, StorageError};
+use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent as Event;
 use roomshare_application::record::Preview;
 use roomshare_domain::ledger::RecordFamily;
@@ -265,4 +266,82 @@ pub fn accounting_history_with_skips(
     let v = embed_message(&title, &lines.join("\n"), COLOR_ACCOUNTING, rows);
     validate_message(&v)?;
     Ok(v)
+}
+
+pub fn selection(data: &Value) -> Option<String> {
+    let values = data["values"].as_array()?;
+    if values.len() != 1 {
+        return None;
+    }
+    let route = values.first()?.as_str()?;
+    if !route.is_ascii() || route.len() > 100 {
+        return None;
+    }
+    let parts = route.split(':').collect::<Vec<_>>();
+    let valid_rule = |rule: &str| {
+        rule.parse::<u64>()
+            .ok()
+            .and_then(roomshare_domain::billing::BillingRuleNo::new)
+            .is_some_and(|n| n.get().to_string() == rule)
+    };
+    let valid_occurrence = |rule: &str, month: &str| {
+        valid_rule(rule)
+            && roomshare_domain::billing::BillingMonth::parse(month)
+                .is_ok_and(|m| m.to_string() == month)
+    };
+    // メニューごとに閲覧先だけを許す。値を汎用のボタン経路として受け付けない。
+    match data["custom_id"].as_str()? {
+        "v1:b:list:pick" => {
+            return matches!(parts.as_slice(), ["v1", "b", "detail", rule] if valid_rule(rule))
+                .then(|| route.to_string());
+        }
+        "v1:b:detail:pick" => {
+            let valid = match parts.as_slice() {
+                ["v1", "b", "occurrence", rule, month] => valid_occurrence(rule, month),
+                ["v1", "e", "detail", record] => crate::record::route::segment(record),
+                _ => false,
+            };
+            return valid.then(|| route.to_string());
+        }
+        "v1:b:occurrences:pick" => {
+            return matches!(parts.as_slice(), ["v1", "b", "occurrence", rule, month] if valid_occurrence(rule, month))
+                .then(|| route.to_string());
+        }
+        _ => {}
+    }
+    let task_selection = match (data["custom_id"].as_str()?, parts.as_slice()) {
+        ("v1:t:list:pick", ["v1", "t", "detail", task, "0"]) => {
+            task.strip_prefix("T-").and_then(SessionId::parse).is_some()
+        }
+        ("v1:t:history:pick", ["v1", "t", "from", seq]) => seq
+            .parse::<u64>()
+            .is_ok_and(|n| n > 0 && n.to_string() == *seq),
+        ("v1:e:history:pick", _) => false,
+        _ => return None,
+    };
+    if task_selection {
+        return Some(route.to_string());
+    }
+    let valid = match parts.as_slice() {
+        ["v1", "e", "detail", record, seq] => {
+            crate::record::route::segment(record)
+                && seq
+                    .parse::<u64>()
+                    .is_ok_and(|n| n > 0 && n.to_string() == *seq)
+        }
+        ["v1", "s", "result", confirmation, "0"] => SessionId::parse(confirmation).is_some(),
+        ["v1", "b", "occurrence", rule, month, index] => {
+            if !index
+                .parse::<u8>()
+                .is_ok_and(|n| (1..=10).contains(&n) && n.to_string() == *index)
+            {
+                return None;
+            }
+            return valid_occurrence(rule, month)
+                .then(|| format!("v1:b:occurrence:{rule}:{month}"));
+        }
+        ["v1", "b", "occurrence", rule, month] => valid_occurrence(rule, month),
+        _ => false,
+    };
+    valid.then(|| route.to_string())
 }

@@ -5,15 +5,14 @@ use crate::{
 };
 use roomshare_application::ids::SessionId;
 use roomshare_application::record::AppResult;
-use roomshare_application::settlement::flow::{
-    PlanView, SettlementFrontend, SettlementRuntime, Settlements,
-};
+use roomshare_application::settlement::flow::{SettlementFrontend, SettlementRuntime, Settlements};
 use roomshare_application::settlement::Settlement;
 use roomshare_domain::time::Timestamp;
 use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use roomshare_presentation::settlement as view;
+use roomshare_presentation::settlement::route::SettlementRoute;
 use serde_json::{json, Value};
 use worker::*;
 
@@ -28,7 +27,7 @@ pub(crate) async fn respond(
 ) -> Result<Response> {
     let route = route.to_string();
     // Public L06 details may be opened by any guild participant. Mutations need an owned screen.
-    if !owned && !route.starts_with("result:") {
+    if !owned && !view::route::is_public(&route) {
         return Response::from_json(&http::callback(
             4,
             ui::problem(ja!("interaction.open_menu")),
@@ -36,22 +35,9 @@ pub(crate) async fn respond(
     }
     let initial = http::callback(if owned { 6 } else { 5 }, json!({}));
     ctx.wait_until(async move {
-        let screen = work(&application, &route, &env).await.unwrap_or_else(|e| {
-            use roomshare_presentation::discord::{embed_message, primary_button, COLOR_DANGER};
-            let mut buttons = vec![primary_button(ja!("settlement.recalculate"), "v1:s:new")];
-            if route.starts_with("result:") || route.starts_with("confirm:") {
-                buttons.push(ui::button(ja!("result.recheck"), &format!("v1:s:{route}")));
-            }
-            embed_message(
-                ja!("message.error_title"),
-                e.text(),
-                COLOR_DANGER,
-                vec![
-                    buttons,
-                    vec![ui::button(ja!("menu.back_to_account"), "v1:n:account")],
-                ],
-            )
-        });
+        let screen = work(&application, &route, &env)
+            .await
+            .unwrap_or_else(|e| view::problem_screen(&route, e.text()));
         http::patch(&app, &token, &screen, now().saturating_add(10000)).await;
     });
     Response::from_json(&initial)
@@ -115,31 +101,16 @@ async fn work(a: &D1Accounting, route: &str, env: &Env) -> UiResult<Value> {
         frontend: &frontend,
         actor: a.actor(),
     };
-    let screen = if route == "new" {
-        settlements.start().await?
-    } else {
-        let mut parts = route.split(':');
-        let action = parts.next().unwrap_or("");
-        let id = SessionId::parse(parts.next().unwrap_or(""))
-            .ok_or(Problem::Ui(ja!("interaction.unsupported")))?;
-        let page = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
-        match action {
-            "result" => settlements.result(&id, page).await?,
-            "confirm" => settlements.confirm(&id).await?,
-            "discard" => settlements.discard(&id).await?,
-            "recalculate" => settlements.recalculate(&id).await?,
-            _ => {
-                let view = match action {
-                    "preview" => Some(PlanView::Preview),
-                    "targets" => Some(PlanView::Targets),
-                    _ => None,
-                };
-                settlements
-                    .view(&id, view, page)
-                    .await?
-                    .ok_or(Problem::Ui(ja!("interaction.unsupported")))?
-            }
-        }
+    let screen = match SettlementRoute::parse(route)? {
+        SettlementRoute::New => settlements.start().await?,
+        SettlementRoute::Result(id, page) => settlements.result(&id, page).await?,
+        SettlementRoute::Confirm(id) => settlements.confirm(&id).await?,
+        SettlementRoute::Discard(id) => settlements.discard(&id).await?,
+        SettlementRoute::Recalculate(id) => settlements.recalculate(&id).await?,
+        SettlementRoute::View(id, view, page) => settlements
+            .view(&id, view, page)
+            .await?
+            .ok_or(Problem::Ui(ja!("interaction.unsupported")))?,
     };
     view::screen(&a.book()?, &screen)
 }

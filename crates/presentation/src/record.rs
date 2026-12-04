@@ -2015,3 +2015,23 @@ pub fn delivery_text(delivery: Delivery) -> &'static str {
         Delivery::Sending => ja!("delivery.unknown"),
     }
 }
+
+pub mod route;
+
+pub fn recheck(text: &str, retry_id: &str) -> Value {
+    message(
+        text,
+        vec![
+            button(ja!("result.recheck"), retry_id),
+            button(ja!("menu.back_to_home"), "v1:n:home"),
+        ],
+    )
+}
+
+pub fn recheck_timeout(retry_id: &str) -> Value {
+    recheck(ja!("preparation.timeout"), retry_id)
+}
+
+pub fn confirm_recheck(text: &str, cid: &str) -> Value {
+    recheck(text, &format!("v1:u:confirm:{cid}"))
+}

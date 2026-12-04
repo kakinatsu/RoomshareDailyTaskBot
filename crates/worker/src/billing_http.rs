@@ -5,7 +5,7 @@ use crate::{
 };
 use roomshare_application::billing::flow::{
     AmountOpening, AmountSubmission, BillingFrontend, BillingRuntime, BillingScope,
-    BillingSessionKind, Billings, DraftEditTarget, ScheduleInput, SkipSource,
+    BillingSessionKind, Billings, ScheduleInput,
 };
 use roomshare_application::billing::*;
 use roomshare_application::ids::{ChannelId, IdUnavailable, MessageId, SessionId};
@@ -14,7 +14,7 @@ use roomshare_domain::billing::*;
 use roomshare_domain::time::Timestamp;
 use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::billing as view;
-use roomshare_presentation::discord::{embed_message, COLOR_DANGER};
+use roomshare_presentation::billing::route::BillingRoute;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
@@ -23,23 +23,6 @@ use worker::*;
 fn unavailable() -> Problem {
     Problem::Ui(ja!("draft.unavailable"))
 }
-fn rule_no(text: &str) -> UiResult<BillingRuleNo> {
-    text.parse()
-        .ok()
-        .and_then(BillingRuleNo::new)
-        .ok_or_else(unavailable)
-}
-fn session_id(text: &str) -> UiResult<SessionId> {
-    SessionId::parse(text).ok_or_else(unavailable)
-}
-fn parse_rule_month(text: &str) -> UiResult<(BillingRuleNo, BillingMonth)> {
-    let (no, month) = text.split_once(':').ok_or_else(unavailable)?;
-    Ok((
-        rule_no(no)?,
-        BillingMonth::parse(month).map_err(|_| unavailable())?,
-    ))
-}
-
 struct Runtime;
 
 impl BillingRuntime for Runtime {
@@ -137,25 +120,20 @@ pub(crate) async fn respond(
     ctx: Context,
     owned: bool,
 ) -> Result<Response> {
-    let route = v["data"]["custom_id"]
-        .as_str()
-        .unwrap_or("")
-        .strip_prefix("v1:b:")
-        .unwrap_or("")
-        .to_string();
+    let route = v["data"]["custom_id"].as_str().unwrap_or("").to_string();
     let Some(channel) = v["channel_id"].as_str().and_then(ChannelId::parse) else {
         return Response::error("Invalid channel", 400);
     };
     let data = v["data"].clone();
     let kind = v["type"].as_u64().unwrap_or(0);
-    if let Some(rest) = route.strip_prefix("amountopen:").filter(|_| kind == 3) {
+    if let Ok(BillingRoute::AmountOpen(sid)) = BillingRoute::parse(&route, kind) {
         let frontend = Frontend {
             store: &store,
             env: &env,
         };
         let result = async {
             match billings(&store, &frontend, channel)
-                .open_amount(&session_id(rest)?)
+                .open_amount(&sid?)
                 .await?
             {
                 AmountOpening::Modal(form) => {
@@ -169,14 +147,14 @@ pub(crate) async fn respond(
             &result.unwrap_or_else(|e: Problem| http::callback(4, ui::problem(e.text()))),
         );
     }
-    if let Some(rest) = route.strip_prefix("o:").filter(|_| kind == 3) {
+    if let Ok(BillingRoute::Open(sid)) = BillingRoute::parse(&route, kind) {
         let frontend = Frontend {
             store: &store,
             env: &env,
         };
         let result = async {
             let s = billings(&store, &frontend, channel)
-                .open_session(&session_id(rest)?)
+                .open_session(&sid?)
                 .await?;
             view::modal(&s)
         }
@@ -186,13 +164,7 @@ pub(crate) async fn respond(
             Err(e) => http::callback(4, ui::problem(e.text())),
         });
     }
-    if kind == 3
-        && !owned
-        && (route.starts_with("create:")
-            || route.starts_with("end_confirm:")
-            || route.starts_with("discard:")
-            || route.starts_with("skipconfirm:"))
-    {
+    if !owned && view::route::requires_owned(&route, kind) {
         return Response::from_json(&http::callback(
             4,
             ui::problem(ja!("interaction.open_menu")),
@@ -203,22 +175,7 @@ pub(crate) async fn respond(
     ctx.wait_until(async move {
         let screen = work(&store, &route, kind, &data, channel, &env)
             .await
-            .unwrap_or_else(|e| {
-                let retry = route
-                    .strip_prefix("amountsubmit:")
-                    .map(|sid| format!("amountopen:{sid}"))
-                    .or_else(|| route.strip_prefix("m:").map(|sid| format!("o:{sid}")))
-                    .unwrap_or_else(|| route.clone());
-                embed_message(
-                    ja!("message.error_title"),
-                    e.text(),
-                    COLOR_DANGER,
-                    vec![vec![
-                        ui::button(ja!("result.recheck"), &format!("v1:b:{retry}")),
-                        ui::button(ja!("billing.back"), "v1:b:list:0"),
-                    ]],
-                )
-            });
+            .unwrap_or_else(|e| view::problem_screen(&route, e.text()));
         http::patch(&app, &token, &screen, now().saturating_add(10000)).await;
     });
     Response::from_json(&http::callback(if owned { 6 } else { 5 }, json!({})))
@@ -234,114 +191,40 @@ async fn work(
 ) -> UiResult<Value> {
     let frontend = Frontend { store, env };
     let flow = billings(store, &frontend, channel);
-    if route == "quit" {
-        return view::screen(&roomshare_application::billing::flow::BillingScreen::QuitSkip);
-    }
-    if let Some(page) = route.strip_prefix("list:") {
-        let screen = flow.list(page.parse().map_err(|_| unavailable())?).await?;
-        return view::screen(&screen);
-    }
-    if route == "new" {
-        return view::screen(&flow.new_rule().await?);
-    }
-    if route == "fixed" || route == "variable" {
-        let screen = flow
-            .start_kind(if route == "variable" {
-                BillingKind::Variable
-            } else {
-                BillingKind::Fixed
-            })
-            .await?;
-        return view::screen(&screen);
-    }
-    if let Some(code) = route.strip_prefix("occurrences:") {
-        let (no, page) = code.split_once(':').ok_or_else(unavailable)?;
-        let screen = flow
-            .occurrences(rule_no(no)?, page.parse().map_err(|_| unavailable())?)
-            .await?;
-        return view::screen(&screen);
-    }
-    if let Some(code) = route
-        .strip_prefix("occurrence:")
-        .or_else(|| route.strip_prefix("occurrencetext:"))
-    {
-        let (code, page) = if route.starts_with("occurrencetext:") {
-            let (code, page) = code.rsplit_once(':').ok_or_else(unavailable)?;
-            (code, page.parse().map_err(|_| unavailable())?)
-        } else {
-            (code, 0)
-        };
-        let (no, month) = parse_rule_month(code)?;
-        return view::screen(&flow.occurrence_detail(no, month, page).await?);
-    }
-    if let Some(sid) = route.strip_prefix("amountsubmit:") {
-        if kind != 5 {
-            return Err(unavailable());
+    let screen = match BillingRoute::parse(route, kind)? {
+        BillingRoute::Quit => roomshare_application::billing::flow::BillingScreen::QuitSkip,
+        BillingRoute::List(page) => flow.list(page).await?,
+        BillingRoute::New => flow.new_rule().await?,
+        BillingRoute::Kind(kind) => flow.start_kind(kind).await?,
+        BillingRoute::Occurrences(no, page) => flow.occurrences(no, page).await?,
+        BillingRoute::Occurrence(no, month, page) => {
+            flow.occurrence_detail(no, month, page).await?
         }
-        let sid = session_id(sid)?;
-        let amount = view::texts(data, &["amount"])?
-            .into_iter()
-            .next()
-            .ok_or_else(unavailable)?;
-        return match flow.prepare_amount_submit(&sid, amount).await? {
-            AmountSubmission::Blocked(block) => view::blocked(&block),
-            AmountSubmission::Ready(form) => {
-                http::submit_billing(store, env, channel, &sid, form).await
-            }
-        };
-    }
-    if let Some(code) = route.strip_prefix("register:") {
-        let (no, month) = parse_rule_month(code)?;
-        return view::screen(&flow.start_registration(no, month).await?);
-    }
-    if let Some(code) = route
-        .strip_prefix("skip:")
-        .or_else(|| route.strip_prefix("skipdetail:"))
-    {
-        let (no, month) = parse_rule_month(code)?;
-        let source = if route.starts_with("skipdetail:") {
-            SkipSource::Detail
-        } else {
-            SkipSource::Request
-        };
-        return view::screen(&flow.start_skip(no, month, source).await?);
-    }
-    if let Some(code) = route.strip_prefix("skipconfirm:") {
-        return view::screen(&flow.confirm_skip(&session_id(code)?).await?);
-    }
-    if let Some(no) = route.strip_prefix("detail:") {
-        return view::screen(&flow.detail(rule_no(no)?, 0).await?);
-    }
-    if let Some(code) = route.strip_prefix("detailtext:") {
-        let (no, page) = code.split_once(':').ok_or_else(unavailable)?;
-        return view::screen(
-            &flow
-                .detail(rule_no(no)?, page.parse().map_err(|_| unavailable())?)
-                .await?,
-        );
-    }
-    if let Some(no) = route.strip_prefix("end:") {
-        return view::screen(&flow.start_end(rule_no(no)?).await?);
-    }
-    let (action, code) = route.split_once(':').ok_or_else(unavailable)?;
-    let (sid, page) = if action == "endtext" || action == "previewtext" {
-        let (sid, page) = code.split_once(':').ok_or_else(unavailable)?;
-        (session_id(sid)?, page.parse().map_err(|_| unavailable())?)
-    } else {
-        (session_id(code)?, 0)
-    };
-    let screen = match action {
-        "create" => flow.create(&sid).await?,
-        "end_confirm" => flow.confirm_end(&sid).await?,
-        "discard" => flow.discard(&sid).await?,
-        "endtext" => flow.end_page(&sid, page).await?,
-        "previewtext" => flow.preview_page(&sid, page).await?,
-        "schedule" => flow.resume_draft(&sid, DraftEditTarget::Schedule).await?,
-        "resume" | "people" => flow.resume_draft(&sid, DraftEditTarget::People).await?,
-        "m" => {
-            if kind != 5 {
-                return Err(unavailable());
-            }
+        BillingRoute::AmountSubmit(sid) => {
+            let amount = view::texts(data, &["amount"])?
+                .into_iter()
+                .next()
+                .ok_or_else(unavailable)?;
+            return match flow.prepare_amount_submit(&sid, amount).await? {
+                AmountSubmission::Blocked(block) => view::blocked(&block),
+                AmountSubmission::Ready(form) => {
+                    http::submit_billing(store, env, channel, &sid, form).await
+                }
+            };
+        }
+        BillingRoute::Register(no, month) => flow.start_registration(no, month).await?,
+        BillingRoute::Skip(no, month, source) => flow.start_skip(no, month, source).await?,
+        BillingRoute::SkipConfirm(sid) => flow.confirm_skip(&sid).await?,
+        BillingRoute::Detail(no, page) => flow.detail(no, page).await?,
+        BillingRoute::End(no) => flow.start_end(no).await?,
+        BillingRoute::Create(sid) => flow.create(&sid).await?,
+        BillingRoute::EndConfirm(sid) => flow.confirm_end(&sid).await?,
+        BillingRoute::Discard(sid) => flow.discard(&sid).await?,
+        BillingRoute::EndPage(sid, page) => flow.end_page(&sid, page).await?,
+        BillingRoute::PreviewPage(sid, page) => flow.preview_page(&sid, page).await?,
+        BillingRoute::Resume(sid, target) => flow.resume_draft(&sid, target).await?,
+        BillingRoute::Open(_) | BillingRoute::AmountOpen(_) => return Err(unavailable()),
+        BillingRoute::Submit(sid) => {
             let session = flow.open_session(&sid).await?;
             match session.stage {
                 BillingStage::End(_) => {
@@ -388,7 +271,6 @@ async fn work(
                 }
             }
         }
-        _ => return Err(unavailable()),
     };
     view::screen(&screen)
 }
@@ -546,14 +428,10 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
             } else {
                 None
             };
-            let line = match (skip, key) {
-                (Some(skip), _) => {
+            let resolution = match (skip, key) {
+                (Some(skip), Some(_) | None) => {
                     skipped = true;
-                    ja!(
-                        "billing.request_skipped",
-                        actor = format!("<@{}>", skip.actor),
-                        at = ui::seconds(skip.at)
-                    )
+                    view::RequestResolution::Skipped(skip)
                 }
                 (None, Some(key)) => {
                     let events = match &events {
@@ -567,25 +445,11 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
                                 .is_some_and(|r| r.record() == &key && r.change().is_none())
                         })
                         .ok_or_else(unavailable)?;
-                    let r = event.receipt().ok_or_else(unavailable)?;
-                    let amount = match &r.preview {
-                        roomshare_application::record::Preview::Expense { expense, .. } => {
-                            ui::grouped_number(&expense.terms().amount().as_integer().to_string())
-                        }
-                        roomshare_application::record::Preview::Adjustment { .. } => {
-                            return Err(unavailable())
-                        }
-                    };
-                    ja!(
-                        "billing.request_registered",
-                        actor = ui::actor(event.actor()),
-                        amount = amount,
-                        at = ui::seconds(r.at)
-                    )
+                    view::RequestResolution::Registered(event)
                 }
                 (None, None) => return Err(unavailable()),
             };
-            view::resolved_request(rule, o, skipped, &line)?
+            view::request_result(rule, o, resolution)?
         };
         if result {
             body["allowed_mentions"] = json!({"parse":[]});

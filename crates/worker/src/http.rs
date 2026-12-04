@@ -1,5 +1,4 @@
 use crate::{clock::now, discord};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{
     future::{select, Either},
@@ -12,14 +11,14 @@ use roomshare_application::record::flow::{
     Entry, Frontend, Opening, Records, Runtime, Scope, Submission,
 };
 use roomshare_application::record::*;
-use roomshare_domain::change::{ChangeIntent, ReasonPreset};
+use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
-use roomshare_domain::revision::Revision;
 use roomshare_domain::time::{Duration as Length, Timestamp};
 use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::amount::mixed;
 use roomshare_presentation::error::{Problem, Text, UiResult};
+use roomshare_presentation::record::route::{BrowseRoute, DraftMutation, RecordRoute};
 use roomshare_presentation::{history, record as ui};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -44,150 +43,6 @@ fn segment(v: &str) -> bool {
         && v.len() <= 256
         && v.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-}
-fn history_selection(data: &Value) -> Option<String> {
-    let values = data["values"].as_array()?;
-    if values.len() != 1 {
-        return None;
-    }
-    let route = values.first()?.as_str()?;
-    if !route.is_ascii() || route.len() > 100 {
-        return None;
-    }
-    let parts = route.split(':').collect::<Vec<_>>();
-    let valid_rule = |rule: &str| {
-        rule.parse::<u64>()
-            .ok()
-            .and_then(roomshare_domain::billing::BillingRuleNo::new)
-            .is_some_and(|n| n.get().to_string() == rule)
-    };
-    let valid_occurrence = |rule: &str, month: &str| {
-        valid_rule(rule)
-            && roomshare_domain::billing::BillingMonth::parse(month)
-                .is_ok_and(|m| m.to_string() == month)
-    };
-    // メニューごとに閲覧先だけを許す。値を汎用のボタン経路として受け付けない。
-    match data["custom_id"].as_str()? {
-        "v1:b:list:pick" => {
-            return matches!(parts.as_slice(), ["v1", "b", "detail", rule] if valid_rule(rule))
-                .then(|| route.to_string());
-        }
-        "v1:b:detail:pick" => {
-            let valid = match parts.as_slice() {
-                ["v1", "b", "occurrence", rule, month] => valid_occurrence(rule, month),
-                ["v1", "e", "detail", record] => segment(record),
-                _ => false,
-            };
-            return valid.then(|| route.to_string());
-        }
-        "v1:b:occurrences:pick" => {
-            return matches!(parts.as_slice(), ["v1", "b", "occurrence", rule, month] if valid_occurrence(rule, month))
-                .then(|| route.to_string());
-        }
-        _ => {}
-    }
-    let task_selection = match (data["custom_id"].as_str()?, parts.as_slice()) {
-        ("v1:t:list:pick", ["v1", "t", "detail", task, "0"]) => {
-            task.strip_prefix("T-").and_then(SessionId::parse).is_some()
-        }
-        ("v1:t:history:pick", ["v1", "t", "from", seq]) => seq
-            .parse::<u64>()
-            .is_ok_and(|n| n > 0 && n.to_string() == *seq),
-        ("v1:e:history:pick", _) => false,
-        _ => return None,
-    };
-    if task_selection {
-        return Some(route.to_string());
-    }
-    let valid = match parts.as_slice() {
-        ["v1", "e", "detail", record, seq] => {
-            segment(record)
-                && seq
-                    .parse::<u64>()
-                    .is_ok_and(|n| n > 0 && n.to_string() == *seq)
-        }
-        ["v1", "s", "result", confirmation, "0"] => SessionId::parse(confirmation).is_some(),
-        ["v1", "b", "occurrence", rule, month, index] => {
-            if !index
-                .parse::<u8>()
-                .is_ok_and(|n| (1..=10).contains(&n) && n.to_string() == *index)
-            {
-                return None;
-            }
-            return valid_occurrence(rule, month)
-                .then(|| format!("v1:b:occurrence:{rule}:{month}"));
-        }
-        ["v1", "b", "occurrence", rule, month] => valid_occurrence(rule, month),
-        _ => false,
-    };
-    valid.then(|| route.to_string())
-}
-pub(crate) fn ref_id(id: &str) -> bool {
-    URL_SAFE_NO_PAD
-        .decode(id)
-        .is_ok_and(|b| b.len() == 16 && URL_SAFE_NO_PAD.encode(b) == id)
-}
-fn parse_guard(code: &str) -> Option<DraftGuard> {
-    let (id, rev) = code.split_once(':')?;
-    if !ref_id(id)
-        || rev.starts_with('0')
-        || rev.is_empty()
-        || !rev.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    Some(DraftGuard::new(
-        RequestKey::parse(id)?,
-        Revision::new(rev.parse().ok()?)?,
-    ))
-}
-fn record_key(id: &str) -> Option<RecordKey> {
-    let recurring = id
-        .strip_prefix("billing_")
-        .and_then(|s| s.split_once('_'))
-        .is_some_and(|(no, month)| {
-            no.parse::<u64>()
-                .ok()
-                .and_then(roomshare_domain::billing::BillingRuleNo::new)
-                .is_some_and(|n| n.get().to_string() == no)
-                && roomshare_domain::billing::BillingMonth::parse(month)
-                    .is_ok_and(|m| m.to_string() == month)
-        });
-    (ref_id(id) || recurring)
-        .then(|| RecordKey::parse(id))
-        .flatten()
-}
-fn parse_entry(code: &str) -> Option<Entry> {
-    match code {
-        "new" => Some(Entry::New),
-        "adjust" => Some(Entry::Adjustment(None)),
-        _ if code.starts_with("adjust:") => {
-            let id = code.strip_prefix("adjust:")?;
-            record_key(id).map(|id| Entry::Adjustment(Some(id)))
-        }
-        "resume" => Some(Entry::Resume),
-        _ if code.starts_with("change:") => {
-            let (id, mode) = code.strip_prefix("change:")?.split_once(':')?;
-            let intent = match mode {
-                "correct" => ChangeIntent::Correct,
-                "cancel" => ChangeIntent::Cancel,
-                _ => return None,
-            };
-            Some(Entry::Change(record_key(id)?, intent))
-        }
-        _ => {
-            let (g, stage) = code.strip_prefix("d:")?.rsplit_once(':')?;
-            let stage = match stage {
-                "basic" => Stage::Basic,
-                "ratio" => Stage::Ratio,
-                "amounts" => Stage::Amounts,
-                "details" => Stage::Details,
-                "reason" => Stage::Reason,
-                _ => return None,
-            };
-            Some(Entry::Known(parse_guard(g)?, stage))
-        }
-    }
 }
 enum OpenPayload {
     Modal(Value),
@@ -290,7 +145,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     let update_kind = if is_owned { 7 } else { 4 };
     let mut v = v;
     if kind == 3 && v["data"]["component_type"] == 3 {
-        let Some(destination) = history_selection(&v["data"]) else {
+        let Some(destination) = history::selection(&v["data"]) else {
             return Response::error("Invalid history selection", 400);
         };
         v["data"]["custom_id"] = json!(destination);
@@ -342,7 +197,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     if id.starts_with("v1:b:") {
         return crate::billing_http::respond(application, v, env, ctx, is_owned).await;
     }
-    if id.starts_with("v1:r:") && !id.ends_with(":cancel") {
+    if ui::route::intercept_billing_draft(id) {
         match crate::billing_http::intercept_draft(&application, &env, channel_id).await {
             Ok(Some(screen)) => return Response::from_json(&callback(update_kind, screen)),
             Ok(None) => {}
@@ -364,76 +219,53 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             channel: channel_id,
         },
     );
-    if let Some(route) = id.strip_prefix("v1:e:").filter(|_| kind == 3) {
-        let route = route.to_string();
+    let route = RecordRoute::parse(id, kind);
+    if let RecordRoute::Browse(route) = route {
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));
         ctx.wait_until(async move {
             let frontend = context.frontend();
             let records = context.records(&frontend);
             let application = &context.store;
             let work = async {
-                if route == "balances" {
-                    Ok(ui::balances(
+                match route {
+                    BrowseRoute::Balances => Ok(ui::balances(
                         &application
                             .balances()
                             .await?
                             .into_iter()
                             .map(|(m, a)| (m, ui::grouped_number(&mixed(a.as_rational(), true))))
                             .collect::<Vec<_>>(),
-                    ))
-                } else if let Some(page) = route
-                    .strip_prefix("history:")
-                    .and_then(|p| p.parse::<usize>().ok())
-                {
-                    history::accounting_history_with_skips(
+                    )),
+                    BrowseRoute::History(page) => history::accounting_history_with_skips(
                         &application.events().await?,
                         &application.billing_skips().await?,
                         page,
-                    )
-                } else if let Some((cid, page)) = route
-                    .strip_prefix("event:")
-                    .and_then(|s| s.rsplit_once(':'))
-                    .and_then(|(c, p)| p.parse::<usize>().ok().map(|p| (c, p)))
-                {
-                    let events = application.events().await?;
-                    let e = events
-                        .iter()
-                        .find(|e| e.confirmation() == cid)
-                        .ok_or(Problem::App(AppError::Storage(
-                            StorageError::ReceiptReadFailed,
-                        )))?;
-                    ui::change_event_detail(e.receipt().ok_or(Problem::App(invalid_data()))?, page)
-                } else if let Some((cid, page)) = route
-                    .strip_prefix("preview:")
-                    .and_then(|s| s.split_once(':'))
-                    .and_then(|(c, p)| p.parse::<usize>().ok().map(|p| (c, p)))
-                {
-                    ui::screen(records.preview(cid, page).await?)
-                } else if let Some(sid) = route
-                    .strip_prefix("cancel_pick:")
-                    .and_then(SessionId::parse)
-                {
-                    ui::screen(records.pick_cancel(&sid).await?)
-                } else if let Some(sid) = route.strip_prefix("replace:").and_then(SessionId::parse)
-                {
-                    ui::screen(records.replace(&sid).await?)
-                } else if let Some(record_id) = route
-                    .strip_prefix("detail:")
-                    .map(|s| s.split(':').next().unwrap_or(""))
-                    .filter(|s| segment(s))
-                {
-                    let page = route
-                        .split(":text:")
-                        .nth(1)
-                        .and_then(|p| p.parse::<usize>().ok())
-                        .unwrap_or(0);
-                    history::expense_detail_events_page(
+                    ),
+                    BrowseRoute::Event(cid, page) => {
+                        let events = application.events().await?;
+                        let e =
+                            events
+                                .iter()
+                                .find(|e| e.confirmation() == cid)
+                                .ok_or(Problem::App(AppError::Storage(
+                                    StorageError::ReceiptReadFailed,
+                                )))?;
+                        ui::change_event_detail(
+                            e.receipt().ok_or(Problem::App(invalid_data()))?,
+                            page,
+                        )
+                    }
+                    BrowseRoute::Preview(cid, page) => {
+                        ui::screen(records.preview(&cid, page).await?)
+                    }
+                    BrowseRoute::CancelPick(sid) => ui::screen(records.pick_cancel(&sid).await?),
+                    BrowseRoute::Replace(sid) => ui::screen(records.replace(&sid).await?),
+                    BrowseRoute::Detail(record, page) => history::expense_detail_events_page(
                         &application.events().await?,
-                        record_id,
+                        &record,
                         page,
-                    )
-                } else {
-                    Err(Problem::Ui(ja!("interaction.unsupported")))
+                    ),
+                    BrowseRoute::Unsupported => Err(Problem::Ui(ja!("interaction.unsupported"))),
                 }
             };
             let screen = work.await.unwrap_or_else(|e| ui::problem(e.text()));
@@ -441,11 +273,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         });
         return Response::from_json(&initial);
     }
-    if let Some(entry) = id
-        .strip_prefix("v1:r:")
-        .filter(|_| kind == 3)
-        .and_then(parse_entry)
-    {
+    if let RecordRoute::Prepare(entry) = route {
         if !is_owned && !matches!(&entry, Entry::Resume) {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.open_menu"))));
         }
@@ -460,11 +288,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         schedule_prepare(&ctx, context, app, token, entry, started);
         return Response::from_json(&initial);
     }
-    if let Some(session_id) = id
-        .strip_prefix("v1:o:")
-        .filter(|_| kind == 3)
-        .and_then(SessionId::parse)
-    {
+    if let RecordRoute::Open(session_id) = route {
         let response = {
             let frontend = context.frontend();
             let records = context.records(&frontend);
@@ -503,11 +327,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         );
         return Response::from_json(&response);
     }
-    if let Some(sid) = id
-        .strip_prefix("v1:m:")
-        .filter(|_| kind == 5)
-        .and_then(SessionId::parse)
-    {
+    if let RecordRoute::Submit(sid) = route {
         if !ui::wire_fields_valid(data) {
             return Response::error("Invalid modal structure", 400);
         }
@@ -524,36 +344,36 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         });
         return Response::from_json(&initial);
     }
-    if let Some((replace, rest)) = (kind == 3)
-        .then(|| {
-            id.strip_prefix("v1:u:replace:")
-                .map(|rest| (true, rest))
-                .or_else(|| id.strip_prefix("v1:u:discard:").map(|rest| (false, rest)))
-        })
-        .flatten()
+    if matches!(route, RecordRoute::InvalidMutation) {
+        return Response::from_json(&callback(
+            4,
+            ui::problem(if is_owned {
+                ja!("interaction.unsupported")
+            } else {
+                ja!("interaction.open_menu")
+            }),
+        ));
+    }
+    if let RecordRoute::Mutate {
+        action,
+        guard,
+        request,
+    } = route
     {
         if !is_owned {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.open_menu"))));
         }
-        let parts: Vec<_> = rest.split(':').collect();
-        if ![2, 3].contains(&parts.len()) || (parts.len() == 3 && !snowflake(parts[2])) {
-            return Response::from_json(&callback(4, ui::problem(ja!("interaction.unsupported"))));
-        }
-        let Some(guard) = parse_guard(&format!("{}:{}", parts[0], parts[1])) else {
-            return Response::from_json(&callback(4, ui::problem(ja!("interaction.unsupported"))));
-        };
-        let request_text = if parts.len() == 3 {
-            parts[2]
-        } else {
-            v["id"].as_str().unwrap_or_default()
-        };
-        let (Ok(request_number), Some(request_key)) =
-            (request_text.parse::<u64>(), RequestKey::parse(request_text))
-        else {
+        let replace = action == DraftMutation::Replace;
+        let request_text = request
+            .map(|r| r.to_string())
+            .unwrap_or_else(|| v["id"].as_str().unwrap_or_default().to_string());
+        let (Ok(request_number), Some(request_key)) = (
+            request_text.parse::<u64>(),
+            RequestKey::parse(&request_text),
+        ) else {
             return Response::error("Invalid request key", 400);
         };
-        let operation = if replace { "replace" } else { "discard" };
-        let retry_id = format!("v1:u:{operation}:{}:{request_text}", ui::guard_code(&guard));
+        let retry_id = ui::route::mutation_retry_id(action, &guard, &request_text);
         let mut bytes = [0; 16];
         bytes[..8].copy_from_slice(&request_number.to_be_bytes());
         bytes[8..].copy_from_slice(b"replace1");
@@ -585,33 +405,17 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             pin_mut!(work, timer);
             let screen = match select(timer, work).await {
                 Either::Right((Ok(s), _)) => s,
-                Either::Right((Err(e), _)) => ui::message(
-                    e.text(),
-                    vec![
-                        ui::button(ja!("result.recheck"), &retry_id),
-                        ui::button(ja!("menu.back_to_home"), "v1:n:home"),
-                    ],
-                ),
-                Either::Left(_) => ui::message(
-                    ja!("preparation.timeout"),
-                    vec![
-                        ui::button(ja!("result.recheck"), &retry_id),
-                        ui::button(ja!("menu.back_to_home"), "v1:n:home"),
-                    ],
-                ),
+                Either::Right((Err(e), _)) => ui::recheck(e.text(), &retry_id),
+                Either::Left(_) => ui::recheck_timeout(&retry_id),
             };
             patch(&app, &token, &screen, started.saturating_add(10000)).await;
         });
         return Response::from_json(&initial);
     }
-    if let Some(cid) = id
-        .strip_prefix("v1:u:confirm:")
-        .filter(|_| kind == 3 && id.len() < 100)
-    {
+    if let RecordRoute::Confirm(cid) = route {
         if !is_owned {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.open_menu"))));
         }
-        let cid = cid.to_string();
         let initial = callback(6, json!({}));
         ctx.wait_until(async move {
             let frontend = context.frontend();
@@ -622,13 +426,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                 .map(ui::screen)
             {
                 Ok(Ok(s)) => s,
-                Ok(Err(e)) | Err(e) => ui::message(
-                    e.text(),
-                    vec![
-                        ui::button(ja!("result.recheck"), &format!("v1:u:confirm:{cid}")),
-                        ui::button(ja!("menu.back_to_home"), "v1:n:home"),
-                    ],
-                ),
+                Ok(Err(e)) | Err(e) => ui::confirm_recheck(e.text(), &cid),
             };
             patch(&app, &token, &screen, now().saturating_add(10000)).await;
         });
