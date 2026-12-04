@@ -1,4 +1,4 @@
-use crate::{clock::now, discord};
+use crate::{clock::now, configuration::var, discord};
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{
     future::{select, Either},
@@ -24,9 +24,6 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use worker::*;
 
-pub(crate) fn var(env: &Env, key: &str) -> String {
-    env.var(key).map(|v| v.to_string()).unwrap_or_default()
-}
 fn millis(env: &Env, key: &str, default: u64) -> u64 {
     var(env, key).parse().unwrap_or(default)
 }
@@ -718,7 +715,7 @@ pub(crate) async fn deliver_record(
             parent = message.map(str::to_owned);
         }
     }
-    crate::billing_http::deliver_requests(application, env).await?;
+    crate::billing_delivery::deliver_requests(application, env).await?;
     Ok(())
 }
 pub(crate) async fn patch(app: &str, token: &str, screen: &Value, deadline: u64) {

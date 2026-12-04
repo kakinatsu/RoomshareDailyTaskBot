@@ -1,6 +1,7 @@
 //! 精算のボタン（`v1:s:`）の入口。
 use crate::{
     clock::{instant, now},
+    configuration::var,
     discord, http,
 };
 use roomshare_application::ids::SessionId;
@@ -74,7 +75,7 @@ impl SettlementFrontend for Frontend<'_> {
             Method::Post,
             &format!(
                 "channels/{}/messages",
-                http::var(self.env, "ACCOUNTING_CHANNEL_ID")
+                var(self.env, "ACCOUNTING_CHANNEL_ID")
             ),
             &self
                 .env

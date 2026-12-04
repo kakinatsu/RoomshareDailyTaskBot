@@ -1,0 +1,227 @@
+use crate::{configuration::var, discord};
+use roomshare_application::billing::BillingStore;
+use roomshare_application::ids::{ChannelId, MessageId};
+use roomshare_domain::billing::OccurrenceState;
+use roomshare_persistence::record::d1::D1Accounting;
+use roomshare_presentation::billing as view;
+use roomshare_presentation::error::{Problem, UiResult};
+use serde_json::json;
+use worker::{Env, Method};
+
+fn unavailable() -> Problem {
+    Problem::Ui(ja!("draft.unavailable"))
+}
+
+fn delivery_settings(env: &Env) -> UiResult<(String, String)> {
+    let channel = var(env, "ACCOUNTING_CHANNEL_ID");
+    if ChannelId::parse(&channel).is_none() {
+        return Err(Problem::Ui(ja!("delivery.invalid_channel")));
+    }
+    let token = env
+        .secret("DISCORD_BOT_TOKEN")
+        .map_err(|_| Problem::Ui(ja!("delivery.invalid_bot_settings")))?
+        .to_string();
+    Ok((channel, token))
+}
+
+pub(crate) async fn deliver_rules(store: &D1Accounting, env: &Env) -> UiResult<()> {
+    let (channel, token) = delivery_settings(env)?;
+    let pending = store.pending_billing_posts().await?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    for rule in store
+        .rules()
+        .await?
+        .into_iter()
+        .filter(|r| pending.contains(&r.no))
+    {
+        let body = view::created(&rule)?;
+        if !store.claim_billing_post(rule.no).await? {
+            continue;
+        }
+        let result = discord::json_request(
+            Method::Post,
+            &format!("channels/{channel}/messages"),
+            &token,
+            Some(&body),
+        )
+        .await;
+        if let Ok((status, body)) = result {
+            store
+                .billing_post_delivered(
+                    rule.no,
+                    (200..300).contains(&status),
+                    body["id"]
+                        .as_str()
+                        .filter(|id| MessageId::parse(id).is_some()),
+                )
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult<()> {
+    let pending = store.pending_billing_ending_posts().await?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let (channel, token) = delivery_settings(env)?;
+    let rules = store.rules().await?;
+    for post in pending {
+        let rule = rules
+            .iter()
+            .find(|r| r.no == post.rule)
+            .ok_or_else(unavailable)?;
+        // 描画に失敗した場合は未配送のまま残す。
+        let mut body = view::ended(rule, &post)?;
+        if let Some(parent) = post.parent_message_id.as_ref() {
+            let result = discord::json_request(
+                Method::Get,
+                &format!("channels/{channel}/messages/{parent}"),
+                &token,
+                None,
+            )
+            .await;
+            match result {
+                Ok((404, _)) => {}
+                Ok((200, _)) => {
+                    body["message_reference"] = json!({
+                        "message_id": parent.to_string(),
+                        "channel_id": channel,
+                        "guild_id": store.guild().to_string(),
+                        "fail_if_not_exists": true
+                    });
+                    body["allowed_mentions"]["replied_user"] = json!(false);
+                }
+                _ => continue,
+            }
+        }
+        if !store.claim_billing_ending_post(post.rule).await? {
+            continue;
+        }
+        let result = discord::json_request(
+            Method::Post,
+            &format!("channels/{channel}/messages"),
+            &token,
+            Some(&body),
+        )
+        .await;
+        if let Ok((status, response)) = result {
+            let sent = (200..300).contains(&status);
+            store
+                .billing_ending_post_delivered(
+                    post.rule,
+                    sent,
+                    sent.then(|| {
+                        response["id"]
+                            .as_str()
+                            .filter(|id| MessageId::parse(id).is_some())
+                    })
+                    .flatten(),
+                )
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResult<()> {
+    let pending = store.billing_requests().await?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let (channel, token) = delivery_settings(env)?;
+    let rules = store.rules().await?;
+    let mut roster = None;
+    let mut skips = None;
+    let mut events = None;
+    for row in pending {
+        let rule = rules
+            .iter()
+            .find(|r| r.no == row.occurrence.rule)
+            .ok_or_else(unavailable)?;
+        let o = row.occurrence;
+        let result = row.delivery == roomshare_application::record::Delivery::Sent;
+        if !result && rule.ending.is_some_and(|last| o.month > last) {
+            continue;
+        }
+        let (state, key) = store.billing_state(o.rule, o.month).await?;
+        let mut skipped = false;
+        let mut body = if state == OccurrenceState::Pending {
+            let roster = match &roster {
+                Some(roster) => roster,
+                None => roster.insert(store.billing_roster().await?.1),
+            };
+            view::request(rule, o, roster)?
+        } else {
+            let skip = if state == OccurrenceState::NoCharge {
+                let skips = match &skips {
+                    Some(skips) => skips,
+                    None => skips.insert(store.billing_skips().await?),
+                };
+                skips.iter().find(|s| s.occurrence == o)
+            } else {
+                None
+            };
+            let resolution = match (skip, key) {
+                (Some(skip), Some(_) | None) => {
+                    skipped = true;
+                    view::RequestResolution::Skipped(skip)
+                }
+                (None, Some(key)) => {
+                    let events = match &events {
+                        Some(events) => events,
+                        None => events.insert(store.events().await?),
+                    };
+                    let event = events
+                        .iter()
+                        .find(|e| {
+                            e.receipt()
+                                .is_some_and(|r| r.record() == &key && r.change().is_none())
+                        })
+                        .ok_or_else(unavailable)?;
+                    view::RequestResolution::Registered(event)
+                }
+                (None, None) => return Err(unavailable()),
+            };
+            view::request_result(rule, o, resolution)?
+        };
+        if result {
+            body["allowed_mentions"] = json!({"parse":[]});
+        }
+        let endpoint = if result {
+            let Some(id) = row.message_id.as_ref().map(ToString::to_string) else {
+                continue;
+            };
+            format!("channels/{channel}/messages/{id}")
+        } else {
+            format!("channels/{channel}/messages")
+        };
+        if !store.claim_billing_request(o, result).await? {
+            continue;
+        }
+        if let Ok((status, response)) = discord::json_request(
+            if result { Method::Patch } else { Method::Post },
+            &endpoint,
+            &token,
+            Some(&body),
+        )
+        .await
+        {
+            store
+                .billing_request_sent(
+                    o,
+                    result,
+                    (200..300).contains(&status),
+                    response["id"]
+                        .as_str()
+                        .filter(|id| MessageId::parse(id).is_some()),
+                    skipped,
+                )
+                .await?;
+        }
+    }
+    Ok(())
+}
