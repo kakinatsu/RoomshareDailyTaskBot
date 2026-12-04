@@ -30,10 +30,6 @@ impl PostDelivery for Delivery<'_> {
     }
 }
 
-fn unavailable() -> Problem {
-    Problem::Ui(ja!("draft.unavailable"))
-}
-
 fn delivery_settings(env: &Env) -> UiResult<(String, String)> {
     let channel = var(env, "ACCOUNTING_CHANNEL_ID");
     if ChannelId::parse(&channel).is_none() {
@@ -95,7 +91,7 @@ pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult
         let rule = rules
             .iter()
             .find(|r| r.no == post.rule)
-            .ok_or_else(unavailable)?;
+            .ok_or_else(view::unavailable)?;
         // 描画に失敗した場合は未配送のまま残す。
         let mut body = view::ended(rule, &post)?;
         if let Some(parent) = post.parent_message_id.as_ref() {
@@ -163,7 +159,7 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
         let rule = rules
             .iter()
             .find(|r| r.no == row.occurrence.rule)
-            .ok_or_else(unavailable)?;
+            .ok_or_else(view::unavailable)?;
         let o = row.occurrence;
         let result = row.delivery == roomshare_application::record::Delivery::Sent;
         if !result && rule.ending.is_some_and(|last| o.month > last) {
@@ -203,10 +199,10 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
                             e.receipt()
                                 .is_some_and(|r| r.record() == &key && r.change().is_none())
                         })
-                        .ok_or_else(unavailable)?;
+                        .ok_or_else(view::unavailable)?;
                     view::RequestResolution::Registered(event)
                 }
-                (None, None) => return Err(unavailable()),
+                (None, None) => return Err(view::unavailable()),
             };
             view::request_result(rule, o, resolution)?
         };

@@ -1045,6 +1045,16 @@ test('envelope ids follow the Discord snowflake shape: a leading zero is refused
 });
 
 
+test('署名が正しくても形が不正な操作トークンは受付で拒む',async t=>{
+  const f=await fixture(t);
+  for(const token of ['', 'a'.repeat(257), '空白を含まない日本語', 'a b']){
+    const input=envelope(2,{name:'menu'},{token});
+    const response=await fetch(f.url,signed(JSON.stringify(input)));
+    assert.deepEqual([response.status,await response.text()],[400,'Invalid envelope']);
+  }
+});
+
+
 async function observation(f,kind){
   const rows=(await f.db.prepare('SELECT * FROM test_accounting_observations WHERE kind=?').bind(kind).all()).results;
   assert.equal(rows.length,1,`injection ${kind} must run exactly once`);

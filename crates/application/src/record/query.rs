@@ -55,6 +55,7 @@ impl<'a, S: AccountingReadStore> AccountingQueries<'a, S> {
         RecordDetail::find(self.store.events().await?, key)
     }
 
+    /// 存在しないID・読み取れない形のIDは、台帳の読み取りが成功した後に同じ失敗として扱う。
     pub async fn change_detail(&self, id: Option<&ConfirmationId>) -> AppResult<Receipt> {
         let events = self.store.events().await?;
         let found = id

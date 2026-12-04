@@ -1,12 +1,10 @@
-use crate::error::{Problem, UiResult};
+use super::unavailable;
+use crate::error::UiResult;
 use roomshare_application::billing::flow::{DraftEditTarget, SkipSource};
 use roomshare_application::billing::BillingKind;
 use roomshare_application::ids::SessionId;
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 
-fn unavailable() -> Problem {
-    Problem::Ui(ja!("draft.unavailable"))
-}
 fn rule_no(text: &str) -> UiResult<BillingRuleNo> {
     text.parse()
         .ok()

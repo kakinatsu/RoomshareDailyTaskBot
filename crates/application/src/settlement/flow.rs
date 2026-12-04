@@ -10,6 +10,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::settlement::{PlanCheck, SettlementConfirmation};
 use roomshare_domain::time::{Duration, Timestamp};
 use roomshare_domain::BookId;
+use std::marker::PhantomData;
 
 /// 精算の確認の有効期間（10分）。
 pub const CONFIRMATION_LIFETIME: Duration = Duration::from_millis(600_000);
@@ -82,7 +83,7 @@ pub trait SettlementRuntime {
     reason = "Workers は単一スレッドで実行され Send を要求しない"
 )]
 pub trait PostDelivery {
-    type Error: From<AppError>;
+    type Error;
     type Post;
     /// 公開する場所が使えるか（確定の前に確かめる）。
     async fn check_posting(&self) -> Result<(), Self::Error>;
@@ -123,17 +124,35 @@ pub enum PlanView {
     Targets,
 }
 
-/// `actor` はこの要求の人。
-pub struct Settlements<'a, S, R, D> {
-    pub store: &'a S,
-    pub runtime: &'a R,
-    pub delivery: &'a D,
-    pub actor: DiscordUserId,
+/// `E` は呼び出し側が業務・配送の失敗をどう返すかを決める型。
+pub struct Settlements<'a, S, R, D, E> {
+    store: &'a S,
+    runtime: &'a R,
+    delivery: &'a D,
+    actor: DiscordUserId,
+    error: PhantomData<fn() -> E>,
 }
 
-impl<S: SettlementStore, R: SettlementRuntime, D: PostDelivery> Settlements<'_, S, R, D> {
+impl<'a, S, R, D, E> Settlements<'a, S, R, D, E>
+where
+    S: SettlementStore,
+    R: SettlementRuntime,
+    D: PostDelivery,
+    E: From<AppError> + From<D::Error>,
+{
+    /// `actor` はこの要求の人。
+    pub fn new(store: &'a S, runtime: &'a R, delivery: &'a D, actor: DiscordUserId) -> Self {
+        Self {
+            store,
+            runtime,
+            delivery,
+            actor,
+            error: PhantomData,
+        }
+    }
+
     /// 新しい案を出す。
-    pub async fn start(&self) -> Result<SettlementScreen, D::Error> {
+    pub async fn start(&self) -> Result<SettlementScreen, E> {
         let saved = self
             .prepare(&self.runtime.fresh_plan().map_err(AppError::from)?)
             .await?;
@@ -141,7 +160,7 @@ impl<S: SettlementStore, R: SettlementRuntime, D: PostDelivery> Settlements<'_, 
     }
 
     /// 確定した精算を見る（だれでも見られる）。
-    pub async fn result(&self, id: &SessionId, page: usize) -> Result<SettlementScreen, D::Error> {
+    pub async fn result(&self, id: &SessionId, page: usize) -> Result<SettlementScreen, E> {
         let s = self
             .store
             .settlement(id)
@@ -151,7 +170,7 @@ impl<S: SettlementStore, R: SettlementRuntime, D: PostDelivery> Settlements<'_, 
     }
 
     /// 確定する。確定済みなら、同じ精算をもう一度出す。公開の投稿は一度だけ送る。
-    pub async fn confirm(&self, id: &SessionId) -> Result<SettlementScreen, D::Error> {
+    pub async fn confirm(&self, id: &SessionId) -> Result<SettlementScreen, E> {
         if self.store.settlement(id).await?.is_none() {
             self.delivery.check_posting().await?;
         }
@@ -165,7 +184,7 @@ impl<S: SettlementStore, R: SettlementRuntime, D: PostDelivery> Settlements<'_, 
     }
 
     /// 破棄する。確定済みなら精算を出す。
-    pub async fn discard(&self, id: &SessionId) -> Result<SettlementScreen, D::Error> {
+    pub async fn discard(&self, id: &SessionId) -> Result<SettlementScreen, E> {
         if let Some(s) = self.close(id).await? {
             return self.result_screen(id, s, 0).await;
         }
@@ -173,7 +192,7 @@ impl<S: SettlementStore, R: SettlementRuntime, D: PostDelivery> Settlements<'_, 
     }
 
     /// 破棄して、新しい案を出し直す。確定済みなら精算を出す。
-    pub async fn recalculate(&self, id: &SessionId) -> Result<SettlementScreen, D::Error> {
+    pub async fn recalculate(&self, id: &SessionId) -> Result<SettlementScreen, E> {
         if let Some(s) = self.close(id).await? {
             return self.result_screen(id, s, 0).await;
         }
@@ -187,7 +206,7 @@ impl<S: SettlementStore, R: SettlementRuntime, D: PostDelivery> Settlements<'_, 
         id: &SessionId,
         view: Option<PlanView>,
         page: usize,
-    ) -> Result<Option<SettlementScreen>, D::Error> {
+    ) -> Result<Option<SettlementScreen>, E> {
         let saved = self.saved(id).await?;
         let now = self.runtime.now()?;
         if !saved.rules.is_open_for(self.actor, now) {
@@ -293,7 +312,7 @@ impl<S: SettlementStore, R: SettlementRuntime, D: PostDelivery> Settlements<'_, 
         id: &SessionId,
         settlement: Settlement,
         page: usize,
-    ) -> Result<SettlementScreen, D::Error> {
+    ) -> Result<SettlementScreen, E> {
         let events = self.store.events().await?;
         let post = self.store.post_status(id).await?;
         Ok(SettlementScreen::Result {
