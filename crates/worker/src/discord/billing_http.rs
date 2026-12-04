@@ -1,9 +1,9 @@
 //! 定期支払いのボタン・モーダル（`v1:b:`）の入口。
 use crate::{
-    billing_delivery,
     clock::{instant, now},
     configuration::var,
-    discord, http,
+    discord::billing_delivery,
+    discord::{client, interaction},
 };
 use roomshare_application::billing::flow::{
     AmountOpening, AmountSubmission, BillingFrontend, BillingRuntime, BillingScope,
@@ -70,7 +70,7 @@ impl BillingFrontend for Frontend<'_> {
         view::amount_modal(session).map(|_| ())
     }
     async fn check_posting(&self) -> UiResult<()> {
-        Ok(discord::check_posting(self.env).await?)
+        Ok(client::check_posting(self.env).await?)
     }
     async fn deliver_rules(&self) -> UiResult<()> {
         billing_delivery::deliver_rules(self.store, self.env).await
@@ -140,12 +140,14 @@ pub(crate) async fn respond(
                 AmountOpening::Modal(form) => {
                     Ok(json!({"type":9,"data":view::amount_modal(&form)?}))
                 }
-                AmountOpening::Blocked(block) => Ok(http::callback(4, view::blocked(&block)?)),
+                AmountOpening::Blocked(block) => {
+                    Ok(interaction::callback(4, view::blocked(&block)?))
+                }
             }
         }
         .await;
         return Response::from_json(
-            &result.unwrap_or_else(|e: Problem| http::callback(4, ui::problem(e.text()))),
+            &result.unwrap_or_else(|e: Problem| interaction::callback(4, ui::problem(e.text()))),
         );
     }
     if let Ok(BillingRoute::Open(sid)) = BillingRoute::parse(&route, kind) {
@@ -162,11 +164,11 @@ pub(crate) async fn respond(
         .await;
         return Response::from_json(&match result {
             Ok(modal) => json!({"type":9,"data":modal}),
-            Err(e) => http::callback(4, ui::problem(e.text())),
+            Err(e) => interaction::callback(4, ui::problem(e.text())),
         });
     }
     if !owned && view::route::requires_owned(&route, kind) {
-        return Response::from_json(&http::callback(
+        return Response::from_json(&interaction::callback(
             4,
             ui::problem(ja!("interaction.open_menu")),
         ));
@@ -177,9 +179,9 @@ pub(crate) async fn respond(
         let screen = work(&store, &route, kind, &data, channel, &env)
             .await
             .unwrap_or_else(|e| view::problem_screen(&route, e.text()));
-        http::patch(&app, &token, &screen, now().saturating_add(10000)).await;
+        interaction::patch(&app, &token, &screen, now().saturating_add(10000)).await;
     });
-    Response::from_json(&http::callback(if owned { 6 } else { 5 }, json!({})))
+    Response::from_json(&interaction::callback(if owned { 6 } else { 5 }, json!({})))
 }
 
 async fn work(
@@ -209,7 +211,7 @@ async fn work(
             return match flow.prepare_amount_submit(&sid, amount).await? {
                 AmountSubmission::Blocked(block) => view::blocked(&block),
                 AmountSubmission::Ready(form) => {
-                    http::submit_billing(store, env, channel, &sid, form).await
+                    interaction::submit_billing(store, env, channel, &sid, form).await
                 }
             };
         }

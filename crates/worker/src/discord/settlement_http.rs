@@ -1,8 +1,8 @@
 //! 精算のボタン（`v1:s:`）の入口。
 use crate::{
     clock::{instant, now},
-    http,
-    settlement_delivery::Delivery,
+    discord::interaction,
+    discord::settlement_delivery::Delivery,
 };
 use roomshare_application::ids::SessionId;
 use roomshare_application::record::AppResult;
@@ -28,17 +28,17 @@ pub(crate) async fn respond(
     let route = route.to_string();
     // Public L06 details may be opened by any guild participant. Mutations need an owned screen.
     if !owned && !view::route::is_public(&route) {
-        return Response::from_json(&http::callback(
+        return Response::from_json(&interaction::callback(
             4,
             ui::problem(ja!("interaction.open_menu")),
         ));
     }
-    let initial = http::callback(if owned { 6 } else { 5 }, json!({}));
+    let initial = interaction::callback(if owned { 6 } else { 5 }, json!({}));
     ctx.wait_until(async move {
         let screen = work(&application, &route, &env)
             .await
             .unwrap_or_else(|e| view::problem_screen(&route, e.text()));
-        http::patch(&app, &token, &screen, now().saturating_add(10000)).await;
+        interaction::patch(&app, &token, &screen, now().saturating_add(10000)).await;
     });
     Response::from_json(&initial)
 }

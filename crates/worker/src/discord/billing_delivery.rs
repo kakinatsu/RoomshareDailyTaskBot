@@ -1,4 +1,4 @@
-use crate::{configuration::var, discord};
+use crate::{configuration::var, discord::client};
 use roomshare_application::billing::BillingStore;
 use roomshare_application::ids::{ChannelId, MessageId};
 use roomshare_domain::billing::OccurrenceState;
@@ -40,7 +40,7 @@ pub(crate) async fn deliver_rules(store: &D1Accounting, env: &Env) -> UiResult<(
         if !store.claim_billing_post(rule.no).await? {
             continue;
         }
-        let result = discord::json_request(
+        let result = client::json_request(
             Method::Post,
             &format!("channels/{channel}/messages"),
             &token,
@@ -77,7 +77,7 @@ pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult
         // 描画に失敗した場合は未配送のまま残す。
         let mut body = view::ended(rule, &post)?;
         if let Some(parent) = post.parent_message_id.as_ref() {
-            let result = discord::json_request(
+            let result = client::json_request(
                 Method::Get,
                 &format!("channels/{channel}/messages/{parent}"),
                 &token,
@@ -101,7 +101,7 @@ pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult
         if !store.claim_billing_ending_post(post.rule).await? {
             continue;
         }
-        let result = discord::json_request(
+        let result = client::json_request(
             Method::Post,
             &format!("channels/{channel}/messages"),
             &token,
@@ -202,7 +202,7 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
         if !store.claim_billing_request(o, result).await? {
             continue;
         }
-        if let Ok((status, response)) = discord::json_request(
+        if let Ok((status, response)) = client::json_request(
             if result { Method::Patch } else { Method::Post },
             &endpoint,
             &token,
