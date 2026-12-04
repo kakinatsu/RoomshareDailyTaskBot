@@ -143,6 +143,10 @@ impl LedgerEvent {
         &self.body
     }
 
+    pub fn into_body(self) -> EventBody {
+        self.body
+    }
+
     pub fn recorded_at(&self) -> Timestamp {
         match &self.body {
             EventBody::Record(r) => r.at,

@@ -10,11 +10,14 @@ use crate::record::{
     amount_text, grouped_number, paged_embed_message, reason_line, receipt_label, seconds,
     summary_details, validate_message,
 };
-use roomshare_application::error::{invalid_data, AppError, StorageError};
+use roomshare_application::error::invalid_data;
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent as Event;
+use roomshare_application::record::query::{
+    HistoryItem, HistoryPage, RecordDetail, HISTORY_PAGE_SIZE,
+};
 use roomshare_application::record::Preview;
-use roomshare_domain::ledger::RecordFamily;
+use roomshare_domain::ledger::{EntryKind, RecordFamily, RecordStep};
 use serde_json::Value;
 
 fn invalid() -> Problem {
@@ -22,8 +25,10 @@ fn invalid() -> Problem {
 }
 
 pub fn event_label(e: &Event) -> &'static str {
-    use roomshare_domain::ledger::{EntryKind, RecordStep};
-    match e.kind() {
+    entry_label(e.kind())
+}
+fn entry_label(kind: EntryKind) -> &'static str {
+    match kind {
         EntryKind::Record(
             RecordFamily::Expense | RecordFamily::Adjustment,
             RecordStep::Corrected,
@@ -40,35 +45,27 @@ pub fn event_label(e: &Event) -> &'static str {
         | EntryKind::SettlementConfirmed => ja!("expense.registered"),
     }
 }
-pub fn expense_detail_events(events: &[Event], id: &str) -> UiResult<Value> {
-    expense_detail_events_page(events, id, 0)
-}
-pub fn expense_detail_events_page(events: &[Event], id: &str, page: usize) -> UiResult<Value> {
-    let related: Vec<_> = events
-        .iter()
-        .filter(|e| e.receipt().is_some_and(|r| r.record().as_str() == id))
-        .collect();
-    let head = related.last().ok_or(Problem::App(AppError::Storage(
-        StorageError::ReceiptReadFailed,
-    )))?;
-    let r = head.receipt().ok_or_else(invalid)?;
-    let history = related
-        .iter()
-        .map(|e| {
-            let r = e.receipt().ok_or_else(invalid)?;
-            Ok(ja!(
+pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
+    let head = detail.latest();
+    let r = &head.receipt;
+    let id = r.record().as_str();
+    let history = detail
+        .history()
+        .map(|entry| {
+            let receipt = &entry.receipt;
+            ja!(
                 "change.event_line",
-                actor = crate::record::actor(e.actor()),
-                at = seconds(e.recorded_at()),
-                kind = event_label(e),
-                reason = r.change().map(reason_line).unwrap_or_default()
-            ))
+                actor = crate::record::actor(entry.actor),
+                at = seconds(receipt.at),
+                kind = entry_label(EntryKind::Record(receipt.family(), receipt.step())),
+                reason = receipt.change().map(reason_line).unwrap_or_default()
+            )
         })
-        .collect::<UiResult<Vec<_>>>()?
+        .collect::<Vec<_>>()
         .join("\n");
     let adjustment = r.family() == RecordFamily::Adjustment;
     let mut body = summary_details(&r.preview)?;
-    let cancelled = head.kind().is_cancelled();
+    let cancelled = r.step() == RecordStep::Cancelled;
     if let Some(occurrence) = r.recurring {
         body.push('\n');
         body.push_str(&crate::billing::occurrence_label(occurrence)?);
@@ -80,12 +77,12 @@ pub fn expense_detail_events_page(events: &[Event], id: &str, page: usize) -> Ui
             ja!("change.status_cancelled")
         });
     }
-    if related.len() > 1 || r.change().is_some() {
+    if detail.has_earlier_entries() || r.change().is_some() {
         body.push_str(&ja!("change.related", events = history));
     }
     body.push_str(&ja!(
         "record.detail_footer",
-        actor = crate::record::actor(head.actor()),
+        actor = crate::record::actor(head.actor),
         at = seconds(r.at),
         id = receipt_label(r)
     ));
@@ -128,37 +125,15 @@ pub fn expense_detail_events_page(events: &[Event], id: &str, page: usize) -> Ui
     validate_message(&v)?;
     Ok(v)
 }
-pub fn accounting_history(events: &[Event], page: usize) -> UiResult<Value> {
-    accounting_history_with_skips(events, &[], page)
-}
-pub fn accounting_history_with_skips(
-    events: &[Event],
-    skips: &[roomshare_application::billing::BillingSkip],
-    page: usize,
-) -> UiResult<Value> {
-    enum Item<'a> {
-        Event(&'a Event),
-        Skip(&'a roomshare_application::billing::BillingSkip),
-    }
-    let mut sorted = events
-        .iter()
-        .map(Item::Event)
-        .chain(skips.iter().map(Item::Skip))
-        .collect::<Vec<_>>();
-    sorted.sort_by_key(|e| {
-        std::cmp::Reverse(match e {
-            Item::Event(e) => (e.recorded_at(), e.seq().get(), 0, 0),
-            Item::Skip(s) => (s.at, s.after.map(|seq| seq.get()).unwrap_or(0), 1, s.order),
-        })
-    });
-    let total_pages = sorted.len().div_ceil(10);
-    let page = page.min(total_pages.saturating_sub(1));
+pub fn accounting_history(history: &HistoryPage) -> UiResult<Value> {
+    let total_pages = history.total_pages();
+    let page = history.index();
     let mut lines = vec![];
     let mut options = vec![];
-    for (index, item) in sorted.iter().skip(page * 10).take(10).enumerate() {
+    for (index, item) in history.items().iter().enumerate() {
         let e = match item {
-            Item::Event(e) => e,
-            Item::Skip(s) => {
+            HistoryItem::Event(e) => e,
+            HistoryItem::Skip(s) => {
                 let period = crate::billing::occurrence_period(s.occurrence)?;
                 lines.push(ja!(
                     "billing.skip_history",
@@ -234,7 +209,7 @@ pub fn accounting_history_with_skips(
             },
         ));
     }
-    let title = if sorted.is_empty() {
+    let title = if history.items().is_empty() {
         lines.push(ja!("change.history_empty").into());
         ja!("history.empty_title").into()
     } else {
@@ -332,8 +307,8 @@ pub fn selection(data: &Value) -> Option<String> {
         ["v1", "s", "result", confirmation, "0"] => SessionId::parse(confirmation).is_some(),
         ["v1", "b", "occurrence", rule, month, index] => {
             if !index
-                .parse::<u8>()
-                .is_ok_and(|n| (1..=10).contains(&n) && n.to_string() == *index)
+                .parse::<usize>()
+                .is_ok_and(|n| (1..=HISTORY_PAGE_SIZE).contains(&n) && n.to_string() == *index)
             {
                 return None;
             }

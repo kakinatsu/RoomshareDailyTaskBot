@@ -39,7 +39,7 @@ Issue #20 のレビュー用提案。対象は Rust 単一 Cloudflare Worker の
 | `discord::renderer` | Screen／Formを純粋変換しJSONと部品制限を検査する。Discord APIは呼ばない。編集の送出は許可済み宛先を持つクライアントが行う。 |
 | `interaction_http` | HTTP要求ごとの初期応答の唯一の所有者。必要な操作でタイマーと処理 Future を待ち合わせ、Callback JSON を HTTP 200 で返す。後続更新クライアントには初期Callback送信機能を渡さない。 |
 
-現在の実装では、通常タスクの `TaskRoute` に加え、定期支払いの [`BillingRoute`](../../crates/presentation/src/billing/route.rs)、精算の [`SettlementRoute`](../../crates/presentation/src/settlement/route.rs)、会計の [`RecordRoute`・`BrowseRoute`](../../crates/presentation/src/record/route.rs) が表示層で識別子を解析する。[`history::selection`](../../crates/presentation/src/history.rs) はメニューごとに許された閲覧先だけを受け付け、履歴の請求なし識別子を現在の請求回への経路に正規化する。Worker は署名・操作元・応答期限を扱い、解析済みの操作から Application と保存・配送へ接続する。定期支払い・精算の失敗画面と会計操作の再確認ボタンも表示層が組み立てる。
+現在の実装では、通常タスクの `TaskRoute` に加え、定期支払いの [`BillingRoute`](../../crates/presentation/src/billing/route.rs)、精算の [`SettlementRoute`](../../crates/presentation/src/settlement/route.rs)、会計の [`RecordRoute`・`BrowseRoute`](../../crates/presentation/src/record/route.rs) が表示層で識別子を解析する。[`history::selection`](../../crates/presentation/src/history.rs) はメニューごとに許された閲覧先だけを受け付け、履歴の請求なし識別子を現在の請求回への経路に正規化する。Worker は署名・操作元・応答期限を扱い、解析済みの操作から Application と保存・配送へ接続する。残高一覧・会計履歴・記録詳細は [`AccountingQueries`](../../crates/application/src/record/query.rs) で取得し、表示層は型付きの結果から画面を組み立てる。定期支払い・精算の失敗画面と会計操作の再確認ボタンも表示層が組み立てる。
 
 [`discord_routes.rs`](../../crates/presentation/tests/discord_routes.rs) は対象・版・ページ・入力種別の解析、選択値による書込み操作への迂回拒否、失敗画面全体を通常の Rust テストで確認する。定期フォームの壊れた起動IDは遅延応答へ切り替えず即時拒否する。精算の未知操作は案の状態を照合した後に拒否する。これらの HTTP 接続は Worker の結合テストで確かめる。Miniflare のローカル D1 と模擬 Discord 応答を前提とし、Discord 実機の描画・到達時間やリモート D1 の障害分類は確認できない。
 

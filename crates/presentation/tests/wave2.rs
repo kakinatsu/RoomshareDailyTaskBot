@@ -3,9 +3,11 @@
     clippy::panic,
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
+use roomshare_application::billing::BillingSkip;
 use roomshare_application::draft::{ConfirmationId, RequestKey};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
 use roomshare_application::ledger::LedgerEvent;
+use roomshare_application::record::query::{BalanceRow, HistoryPage, RecordDetail};
 use roomshare_application::record::*;
 use roomshare_application::settlement::{flow::PostStatus, Plan, Settlement};
 use roomshare_domain::adjustment::AdjustmentForm;
@@ -16,7 +18,7 @@ use roomshare_domain::ledger::{RecordKey, RecordNo};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
-use roomshare_domain::{Actor, BookId, MemberId, SettlementId};
+use roomshare_domain::{Actor, BookId, ExactAmount, MemberId, SettlementId};
 use roomshare_presentation::{discord::*, error::Problem, history, record, settlement};
 use serde_json::{json, Value};
 
@@ -70,6 +72,13 @@ fn events(amount: &str, count: u64) -> Vec<LedgerEvent> {
                 .unwrap()
         })
         .collect()
+}
+fn render_history(events: Vec<LedgerEvent>, page: usize) -> Result<Value, Problem> {
+    history::accounting_history(&HistoryPage::new(events, vec![], page))
+}
+fn render_detail(events: &[LedgerEvent], record: &str, page: usize) -> Result<Value, Problem> {
+    let key = RecordKey::parse(record).unwrap();
+    history::expense_detail(&RecordDetail::find(events.to_vec(), Some(&key))?, page)
 }
 fn book() -> BookId {
     BookId::parse("book").unwrap()
@@ -196,7 +205,8 @@ fn 半円と帯分数は確認と登録と残高だけ整数部を強調し精�
         let p = plan(&events(amount, 1));
         let balances = members()
             .into_iter()
-            .zip(p.before.iter().map(|(_, value)| record::yen(value, true)))
+            .zip(p.before.iter().map(|(_, value)| value.clone()))
+            .map(|(member, amount)| BalanceRow { member, amount })
             .collect::<Vec<_>>();
         let s00 = record::balances(&balances);
         assert_eq!(
@@ -225,7 +235,8 @@ fn 半円と帯分数は確認と登録と残高だけ整数部を強調し精�
 fn 残高は桁を区切った青カードで同名の人だけ固定idを添える() {
     let people = members()
         .into_iter()
-        .zip(["＋12345¹⁄₂円".into(), "−12345¹⁄₂円".into()])
+        .zip([24691, -24691].map(|numer| ExactAmount::new(numer.into(), 2.into()).unwrap()))
+        .map(|(member, amount)| BalanceRow { member, amount })
         .collect::<Vec<_>>();
     assert_eq!(
         record::balances(&people),
@@ -240,11 +251,11 @@ fn 残高は桁を区切った青カードで同名の人だけ固定idを添え
         )
     );
     let mut duplicate = people;
-    duplicate[1].0 = Member::new(
-        duplicate[1].0.id().clone(),
+    duplicate[1].member = Member::new(
+        duplicate[1].member.id().clone(),
         roomshare_domain::member::DisplayName::parse("なつ").unwrap(),
-        duplicate[1].0.discord(),
-        duplicate[1].0.participation(),
+        duplicate[1].member.discord(),
+        duplicate[1].member.participation(),
     );
     assert_eq!(body(&record::balances(&duplicate)), "> **なつ（M-1）**　**＋12,345**¹⁄₂円\n> **なつ（M-2）**　**−12,345**¹⁄₂円\n\n-# ＋受取／−支払");
     assert_eq!(record::validate_message(&record::balances(&[])), Ok(()));
@@ -381,7 +392,7 @@ fn 会計履歴は0件と10件と11件でページ数と選択肢と戻り先を
         (11, 1, "会計履歴（2/2ページ）", 1),
         (11, 99, "会計履歴（2/2ページ）", 1),
     ] {
-        let v = history::accounting_history(&events("1201", count), page).unwrap();
+        let v = render_history(events("1201", count), page).unwrap();
         assert_eq!(v["embeds"][0]["title"], title);
         assert_eq!(v["embeds"][0]["color"], COLOR_ACCOUNTING);
         let actual = v["components"][0]["components"][0]["options"]
@@ -398,7 +409,7 @@ fn 会計履歴は0件と10件と11件でページ数と選択肢と戻り先を
         );
         assert_eq!(record::validate_message(&v), Ok(()));
     }
-    let v = history::accounting_history(&events("1201", 1), 0).unwrap();
+    let v = render_history(events("1201", 1), 0).unwrap();
     assert_eq!(body(&v), "登録 **牛乳**　1,201円 ・ <t:1:d>");
     assert_eq!(
         v["components"][0]["components"][0],
@@ -419,7 +430,7 @@ fn 精算と請求なしの履歴は記録idと操作者を出さず選択値に
     let mut es = events("1200", 1);
     let r = settled(plan(&es));
     es.push(LedgerEvent::of_settlement(r.seq, r.clone()).unwrap());
-    let skip = roomshare_application::billing::BillingSkip {
+    let skip = BillingSkip {
         after: Some(r.seq),
         order: 1,
         occurrence: BillingOccurrence {
@@ -433,7 +444,7 @@ fn 精算と請求なしの履歴は記録idと操作者を出さず選択値に
     };
     let mut second_skip = skip.clone();
     second_skip.order = 2;
-    let v = history::accounting_history_with_skips(&es, &[skip, second_skip], 0).unwrap();
+    let v = history::accounting_history(&HistoryPage::new(es, vec![skip, second_skip], 0)).unwrap();
     assert_eq!(body(&v),"請求なし **電気代**（2026年11〜12月分） ・ <t:1:d>\n請求なし **電気代**（2026年11〜12月分） ・ <t:1:d>\n✅ 精算確定 ・ <t:1:d>\n登録 **牛乳**　1,200円 ・ <t:1:d>");
     assert_eq!(
         v["components"][0]["components"][0]["options"][0]["value"],
@@ -457,7 +468,7 @@ fn 精算と請求なしの履歴は記録idと操作者を出さず選択値に
 #[test]
 fn 立替詳細は支払から始まり登録確認だけに件名と総額の見出しを残す() {
     let es = events("1201", 1);
-    let v = history::expense_detail_events(&es, "record1").unwrap();
+    let v = render_detail(&es, "record1", 0).unwrap();
     assert_eq!(v["embeds"][0]["title"], "牛乳　1,201円");
     assert_eq!(body(&v), "支払：なつ\n\n> **なつ**　600¹⁄₂円（**＋600**¹⁄₂円）\n> **たろう**　600¹⁄₂円（**−600**¹⁄₂円）\n\n-# ID: E-1 ・ <@1> ・ <t:1:f>");
     assert!(record::summary(&es[0].receipt().unwrap().preview)
@@ -470,7 +481,7 @@ fn 精算履歴の補足は送金額か送金なしを示し長い名前でも10
     for (amount, expected) in [("1200", "たろう → なつ 600円"), ("1", "送金なし")] {
         let r = settled(plan(&events(amount, 1)));
         let es = [LedgerEvent::of_settlement(r.seq, r).unwrap()];
-        let v = history::accounting_history(&es, 0).unwrap();
+        let v = render_history(es.to_vec(), 0).unwrap();
         let option = &v["components"][0]["components"][0]["options"][0];
         assert_eq!(option["label"], "精算確定");
         assert_eq!(option["description"], expected);
@@ -489,8 +500,7 @@ fn 精算履歴の補足は送金額か送金なしを示し長い名前でも10
         p.members[1].participation(),
     );
     let r = settled(p);
-    let v =
-        history::accounting_history(&[LedgerEvent::of_settlement(r.seq, r).unwrap()], 0).unwrap();
+    let v = render_history(vec![LedgerEvent::of_settlement(r.seq, r).unwrap()], 0).unwrap();
     let description = v["components"][0]["components"][0]["options"][0]["description"]
         .as_str()
         .unwrap();
@@ -516,8 +526,7 @@ fn 立替と調整の詳細は末尾にだけidを示し取消済みを赤にし
     ] {
         let registered =
             LedgerEvent::of_record(EventSeq::new(1).unwrap(), by(), receipt(&input, 1)).unwrap();
-        let active =
-            history::expense_detail_events(std::slice::from_ref(&registered), "record1").unwrap();
+        let active = render_detail(std::slice::from_ref(&registered), "record1", 0).unwrap();
         assert_eq!(active["embeds"][0]["title"], title);
         assert_eq!(active["embeds"][0]["color"], COLOR_ACCOUNTING);
         assert!(body(&active).ends_with(&format!("-# ID: {id} ・ <@1> ・ <t:1:f>")));
@@ -534,7 +543,7 @@ fn 立替と調整の詳細は末尾にだけidを示し取消済みを赤にし
             changed(&input, ChangeIntent::Cancel),
         )
         .unwrap();
-        let v = history::expense_detail_events(&[registered, cancelled], "record1").unwrap();
+        let v = render_detail(&[registered, cancelled], "record1", 0).unwrap();
         assert_eq!(v["embeds"][0]["title"], format!("❌ {title}（取消済み）"));
         assert_eq!(v["embeds"][0]["color"], COLOR_DANGER);
         assert_eq!(
@@ -808,7 +817,7 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
     let mut page = 0;
     let mut descriptions = String::new();
     loop {
-        let v = history::expense_detail_events_page(&es, "record1", page).unwrap();
+        let v = render_detail(&es, "record1", page).unwrap();
         assert_eq!(record::validate_message(&v), Ok(()));
         descriptions.push_str(&body(&v));
         let next = v["components"]
@@ -908,7 +917,7 @@ fn 長い履歴の選択肢にも件名と金額を残し同じ記録のイベ�
         changed(&form, ChangeIntent::Cancel),
     )
     .unwrap();
-    let v = history::accounting_history(&[first, cancel], 0).unwrap();
+    let v = render_history(vec![first, cancel], 0).unwrap();
     let options = v["components"][0]["components"][0]["options"]
         .as_array()
         .unwrap();

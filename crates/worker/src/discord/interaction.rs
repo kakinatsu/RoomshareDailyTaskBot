@@ -9,18 +9,18 @@ use futures_util::{
     pin_mut,
 };
 use roomshare_application::draft::{DraftGuard, RequestKey};
-use roomshare_application::error::{invalid_data, AppError, StorageError};
+use roomshare_application::error::AppError;
 use roomshare_application::ids::{ChannelId, GuildId, IdUnavailable, SessionId};
 use roomshare_application::record::flow::{
     Entry, Frontend, Opening, Records, Runtime, Scope, Submission,
 };
+use roomshare_application::record::query::AccountingQueries;
 use roomshare_application::record::*;
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::{Duration as Length, Timestamp};
 use roomshare_persistence::record::d1::D1Accounting;
-use roomshare_presentation::amount::mixed;
 use roomshare_presentation::error::{Problem, Text, UiResult};
 use roomshare_presentation::record::route::{BrowseRoute, DraftMutation, RecordRoute};
 use roomshare_presentation::{history, record as ui};
@@ -203,44 +203,23 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         ctx.wait_until(async move {
             let frontend = context.frontend();
             let records = context.records(&frontend);
-            let application = &context.store;
+            let queries = AccountingQueries::new(&context.store);
             let work = async {
                 match route {
-                    BrowseRoute::Balances => Ok(ui::balances(
-                        &application
-                            .balances()
-                            .await?
-                            .into_iter()
-                            .map(|(m, a)| (m, ui::grouped_number(&mixed(a.as_rational(), true))))
-                            .collect::<Vec<_>>(),
-                    )),
-                    BrowseRoute::History(page) => history::accounting_history_with_skips(
-                        &application.events().await?,
-                        &application.billing_skips().await?,
-                        page,
-                    ),
+                    BrowseRoute::Balances => Ok(ui::balances(&queries.balances().await?)),
+                    BrowseRoute::History(page) => {
+                        history::accounting_history(&queries.history(page).await?)
+                    }
                     BrowseRoute::Event(cid, page) => {
-                        let events = application.events().await?;
-                        let e =
-                            events
-                                .iter()
-                                .find(|e| e.confirmation() == cid)
-                                .ok_or(Problem::App(AppError::Storage(
-                                    StorageError::ReceiptReadFailed,
-                                )))?;
-                        ui::change_event_detail(
-                            e.receipt().ok_or(Problem::App(invalid_data()))?,
-                            page,
-                        )
+                        ui::change_event_detail(&queries.change_detail(cid.as_ref()).await?, page)
                     }
                     BrowseRoute::Preview(cid, page) => {
                         ui::screen(records.preview(&cid, page).await?)
                     }
                     BrowseRoute::CancelPick(sid) => ui::screen(records.pick_cancel(&sid).await?),
                     BrowseRoute::Replace(sid) => ui::screen(records.replace(&sid).await?),
-                    BrowseRoute::Detail(record, page) => history::expense_detail_events_page(
-                        &application.events().await?,
-                        &record,
+                    BrowseRoute::Detail(record, page) => history::expense_detail(
+                        &queries.record_detail(record.as_ref()).await?,
                         page,
                     ),
                     BrowseRoute::Unsupported => Err(Problem::Ui(ja!("interaction.unsupported"))),

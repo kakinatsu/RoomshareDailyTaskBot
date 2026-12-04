@@ -15,6 +15,7 @@ use roomshare_application::draft::DraftGuard;
 use roomshare_application::error::*;
 pub use roomshare_application::ids::SessionId;
 use roomshare_application::record::flow::{DraftScreen, Entry, RecordScreen};
+use roomshare_application::record::query::BalanceRow;
 use roomshare_application::record::*;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
@@ -1308,7 +1309,7 @@ pub fn validate_modal(v: &Value) -> UiResult<()> {
     Ok(())
 }
 
-pub fn balances(people: &[(Member, String)]) -> Value {
+pub fn balances(people: &[BalanceRow]) -> Value {
     embed_message(
         ja!("balance.title"),
         &ja!(
@@ -1318,14 +1319,16 @@ pub fn balances(people: &[(Member, String)]) -> Value {
             } else {
                 people
                     .iter()
-                    .map(|(m, amount)| {
+                    .map(|BalanceRow { member: m, amount }| {
                         ja!(
                             "balance.person",
-                            amount = emphasized(&grouped_number(amount)),
+                            amount = emphasized(&grouped_number(&yen(amount, true))),
                             name = crate::member_display::name(
                                 m.id(),
                                 m.name().as_str(),
-                                people.iter().map(|(m, _)| (m.id(), m.name().as_str()))
+                                people
+                                    .iter()
+                                    .map(|row| (row.member.id(), row.member.name().as_str()))
                             )
                         )
                     })

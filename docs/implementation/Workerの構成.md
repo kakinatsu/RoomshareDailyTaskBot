@@ -19,7 +19,7 @@ Web API、JWT・Cookie 認証、静的アセット配信は未実装。`/api/*` 
 | 場所（`crates/worker/src/discord/` 以下） | 担当 |
 |---|---|
 | `signature.rs` | 署名ヘッダー・公開鍵・時刻窓と受信した本文の元のバイト列を検証する。本文とヘッダーを読めても検証に通らなければ本文を返さない |
-| `interaction.rs` | 受付時刻を採取し、署名検証後に JSON・アプリ・Guild・操作者・操作元を確認する。機能別の受付へ渡し、立替・残高調整の処理も接続する。初期応答と本人向け画面更新の送信を担う |
+| `interaction.rs` | 受付時刻を採取し、署名検証後に JSON・アプリ・Guild・操作者・操作元を確認する。機能別の受付へ渡し、立替・残高調整の処理も接続する。残高一覧・会計履歴・記録詳細の読み取りは [`AccountingQueries`](../../crates/application/src/record/query.rs) を呼ぶ。初期応答と本人向け画面更新の送信を担う |
 | `task_http.rs`・`billing_http.rs`・`settlement_http.rs`・`member_http.rs`・`operation_http.rs` | 各機能の Discord 入力・応答と業務 API を接続する。業務層の Runtime・Frontend などの実装もここで接続する |
 | `client.rs` | Discord API の送信先、認証ヘッダー、タイムアウトとリダイレクト方針を統一する。投稿権限の確認に必要な情報も取得する |
 | `permissions.rs` | Discord のロールとチャンネル上書きから、投稿・履歴参照の権限を確認する |

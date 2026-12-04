@@ -13,6 +13,7 @@ use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordFamily;
+use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::EventSeq;
 use roomshare_persistence::record::ExpenseInputBody;
 use roomshare_presentation::error::Text;
@@ -149,15 +150,16 @@ fn 残高調整を100円から150円へ訂正して取り消すと_差分は正�
         assert_eq!(ui::receipt_label(&r), "A-1");
         assert_eq!(r.record().as_str(), "stable-adjustment");
     }
-    let view = roomshare_presentation::history::expense_detail_events(
-        &[
+    let detail = roomshare_application::record::query::RecordDetail::find(
+        vec![
             first.decoded().unwrap(),
             second.decoded().unwrap(),
             third.decoded().unwrap(),
         ],
-        "stable-adjustment",
+        RecordKey::parse("stable-adjustment").as_ref(),
     )
     .unwrap();
+    let view = roomshare_presentation::history::expense_detail(&detail, 0).unwrap();
     assert!(view["embeds"][0]["description"]
         .as_str()
         .unwrap()
