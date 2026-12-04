@@ -2,14 +2,29 @@ use super::*;
 
 #[test]
 fn 変動型の配分は均等と比率から作れ個別金額は専用のエラーになる() {
-    use crate::expense::SplitMethod;
+    use crate::expense::{ExpenseForm, ShareSplit, SplitMethod};
+    use crate::MemberId;
 
     for (input, expected) in [
-        (SplitMethod::Equal, Ok(VariableSplit::Equal)),
-        (SplitMethod::Ratio, Ok(VariableSplit::Ratio)),
-        (SplitMethod::Amounts, Err(VariableSplitError::Amounts)),
+        (SplitMethod::Share(ShareSplit::Equal), Ok(ShareSplit::Equal)),
+        (SplitMethod::Share(ShareSplit::Ratio), Ok(ShareSplit::Ratio)),
+        (
+            SplitMethod::Amounts,
+            Err(VariableSplitError::Amounts.into()),
+        ),
     ] {
-        assert_eq!(VariableSplit::try_from(input), expected);
+        let form = ExpenseForm {
+            title: "電気代".into(),
+            payer: "M-1".into(),
+            participants: vec!["M-1".into()],
+            split: Some(input),
+            ratios: [("M-1".into(), "1".into())].into(),
+            ..ExpenseForm::default()
+        };
+        assert_eq!(
+            form.validate_recurring(&[MemberId::parse("M-1").unwrap()]),
+            expected
+        );
     }
 }
 

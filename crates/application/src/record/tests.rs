@@ -1,6 +1,7 @@
 //! 記録の中身の規則の試験。
 use super::*;
 use crate::error::ConfirmationError;
+use roomshare_domain::expense::ShareSplit;
 
 fn id(s: &str) -> MemberId {
     MemberId::parse(s).unwrap()
@@ -26,7 +27,7 @@ fn expense(amount: &str, payer: &str, participants: &[&str]) -> RecordForm {
         amount: amount.into(),
         payer: payer.into(),
         participants: participants.iter().map(|s| s.to_string()).collect(),
-        split: Some(SplitMethod::Equal),
+        split: Some(SplitMethod::Share(ShareSplit::Equal)),
         ..ExpenseForm::default()
     })
 }
@@ -48,9 +49,15 @@ fn preview(input: &RecordForm) -> Preview {
 #[test]
 fn 確定した立替を訂正のフォームに戻すと_確かめた値が入力の文字になる() {
     for (split, ratios, amounts, expected_ratios, expected_amounts) in [
-        (SplitMethod::Equal, vec![], vec![], vec![], vec![]),
         (
-            SplitMethod::Ratio,
+            SplitMethod::Share(ShareSplit::Equal),
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+        ),
+        (
+            SplitMethod::Share(ShareSplit::Ratio),
             vec![("M-2", "0.50"), ("M-1", "2.500")],
             vec![],
             vec![("M-2", "0.5"), ("M-1", "2.5")],
@@ -151,7 +158,7 @@ fn 新しい立替は参加中の操作者が支払い_参加中の全員で負�
     };
     assert_eq!(f.payer, "M-3");
     assert_eq!(f.participants, ["M-1", "M-3"]);
-    assert_eq!(f.split, Some(SplitMethod::Equal));
+    assert_eq!(f.split, Some(SplitMethod::Share(ShareSplit::Equal)));
     // 参加していない人が操作しても、支払った人は空のまま（自分で選ぶ）。
     let RecordForm::Expense(f) =
         RecordForm::new_expense(&people, DiscordUserId::parse("2").unwrap())

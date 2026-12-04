@@ -13,7 +13,7 @@ error[E0451]: fields `schedule`, `title`, `description`, `payer`, `participants`
    |         ^^^^^ private field
 10 |         participants: vec![],
    |         ^^^^^^^^^^^^ private field
-11 |         split: VariableSplit::Equal,
+11 |         split: ShareSplit::Equal,
    |         ^^^^^ private field
 12 |         ratios: Default::default(),
    |         ^^^^^^ private field

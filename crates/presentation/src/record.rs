@@ -17,7 +17,7 @@ pub use roomshare_application::ids::SessionId;
 use roomshare_application::record::flow::{DraftScreen, Entry, RecordScreen};
 use roomshare_application::record::*;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
-use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordFamily, RecordNo};
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::MemberId;
@@ -230,16 +230,16 @@ pub(crate) fn amount_text(p: &Preview) -> String {
 
 fn split_choice(method: SplitMethod) -> &'static str {
     match method {
-        SplitMethod::Equal => "equal",
-        SplitMethod::Ratio => "ratio",
+        SplitMethod::Share(ShareSplit::Equal) => "equal",
+        SplitMethod::Share(ShareSplit::Ratio) => "ratio",
         SplitMethod::Amounts => "amounts",
     }
 }
 
 fn parse_split_choice(value: &str) -> Option<SplitMethod> {
     match value {
-        "equal" => Some(SplitMethod::Equal),
-        "ratio" => Some(SplitMethod::Ratio),
+        "equal" => Some(SplitMethod::Share(ShareSplit::Equal)),
+        "ratio" => Some(SplitMethod::Share(ShareSplit::Ratio)),
         "amounts" => Some(SplitMethod::Amounts),
         _ => None,
     }
@@ -247,9 +247,9 @@ fn parse_split_choice(value: &str) -> Option<SplitMethod> {
 
 fn split_label(split: Option<SplitMethod>) -> &'static str {
     match split {
-        Some(SplitMethod::Ratio) => ja!("expense.split.ratio"),
+        Some(SplitMethod::Share(ShareSplit::Ratio)) => ja!("expense.split.ratio"),
         Some(SplitMethod::Amounts) => ja!("expense.split.amounts"),
-        Some(SplitMethod::Equal) | None => ja!("expense.split.equal"),
+        Some(SplitMethod::Share(ShareSplit::Equal)) | None => ja!("expense.split.equal"),
     }
 }
 
@@ -330,7 +330,7 @@ pub fn input_summary(
                     )
                 })
                 .unwrap_or_else(|| id.clone());
-            let value = if form.split == Some(SplitMethod::Ratio) {
+            let value = if form.split == Some(SplitMethod::Share(ShareSplit::Ratio)) {
                 form.ratios.get(id)
             } else {
                 form.amounts.get(id)
@@ -631,9 +631,9 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
         .map(|method| {
             option(
                 match method {
-                    SplitMethod::Ratio => ja!("expense.split.ratio_option"),
+                    SplitMethod::Share(ShareSplit::Ratio) => ja!("expense.split.ratio_option"),
                     SplitMethod::Amounts => ja!("expense.split.amounts_option"),
-                    SplitMethod::Equal => ja!("expense.split.equal_option"),
+                    SplitMethod::Share(ShareSplit::Equal) => ja!("expense.split.equal_option"),
                 },
                 split_choice(*method),
                 form.split == Some(*method),
@@ -772,7 +772,7 @@ pub fn paged_embed_message(
 }
 
 fn ratio_suffix(form: &roomshare_domain::expense::Expense, id: &MemberId) -> String {
-    if form.terms().allocation().method() != SplitMethod::Ratio {
+    if form.terms().allocation().method() != SplitMethod::Share(ShareSplit::Ratio) {
         return String::new();
     }
     match form
@@ -1631,7 +1631,7 @@ fn allocation_label(p: &Preview, detailed: bool) -> String {
     };
     let allocation = expense.terms().allocation();
     match allocation.method() {
-        SplitMethod::Ratio if detailed => ja!(
+        SplitMethod::Share(ShareSplit::Ratio) if detailed => ja!(
             "change.ratio",
             values = p
                 .people()
@@ -1643,9 +1643,9 @@ fn allocation_label(p: &Preview, detailed: bool) -> String {
                 .collect::<Vec<_>>()
                 .join(":")
         ),
-        SplitMethod::Ratio => ja!("expense.split.ratio").into(),
+        SplitMethod::Share(ShareSplit::Ratio) => ja!("expense.split.ratio").into(),
         SplitMethod::Amounts => ja!("expense.split.amounts").into(),
-        SplitMethod::Equal => ja!("expense.split.equal").into(),
+        SplitMethod::Share(ShareSplit::Equal) => ja!("expense.split.equal").into(),
     }
 }
 

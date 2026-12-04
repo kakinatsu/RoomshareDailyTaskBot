@@ -6,6 +6,7 @@ use roomshare_application::billing::*;
 use roomshare_application::draft::ConfirmationId;
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
 use roomshare_application::record::{self, Delivery, Receipt, ReceiptKind, RecordForm};
+use roomshare_domain::expense::ShareSplit;
 use roomshare_domain::{
     ledger::{RecordKey, RecordNo},
     member::DiscordUserId,
@@ -34,7 +35,7 @@ fn rule(no: u64) -> BillingRule {
                 title: "電気代".into(),
                 payer: "M-1".into(),
                 participants: vec!["M-1".into()],
-                split: Some(SplitMethod::Equal),
+                split: Some(SplitMethod::Share(ShareSplit::Equal)),
                 ..Default::default()
             },
             interval: "1".into(),
@@ -296,7 +297,7 @@ fn 比率と個別金額には保存済みの表示名を使い同名だけidを
             roomshare_domain::member::Participation::Active,
         ));
         let mut i = input(BillingKind::Variable);
-        i.expense.split = Some(SplitMethod::Ratio);
+        i.expense.split = Some(SplitMethod::Share(ShareSplit::Ratio));
         i.expense.participants.push("M-2".into());
         i.expense.ratios = [("M-1".into(), "1".into()), ("M-2".into(), "2".into())].into();
         let r = BillingRule {

@@ -7,6 +7,7 @@ use super::*;
 use crate::draft::ConfirmationId;
 use crate::record::{calculate, ReceiptKind};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
+use roomshare_domain::expense::ShareSplit;
 use roomshare_domain::ledger::RecordNo;
 use roomshare_domain::revision::EventSeq;
 use roomshare_domain::MemberId;
@@ -136,7 +137,7 @@ impl FakeStore {
             amount: "1200".into(),
             payer: "M-1".into(),
             participants: vec!["M-1".into(), "M-2".into()],
-            split: Some(SplitMethod::Equal),
+            split: Some(SplitMethod::Share(ShareSplit::Equal)),
             ..ExpenseForm::default()
         });
         let preview = calculate(&input, &s.members).unwrap();
@@ -420,7 +421,7 @@ impl BillingFlowStore for FakeStore {
                 amount: "1200".into(),
                 payer: "M-1".into(),
                 participants: vec!["M-1".into(), "M-2".into()],
-                split: Some(SplitMethod::Equal),
+                split: Some(SplitMethod::Share(ShareSplit::Equal)),
                 ..ExpenseForm::default()
             });
             let preview = calculate(&input, &s.members).unwrap();
@@ -554,7 +555,7 @@ fn variable_rule(no: u64, members: &[Member]) -> BillingRule {
                 title: "電気代".into(),
                 payer: "M-1".into(),
                 participants: vec!["M-1".into(), "M-2".into()],
-                split: Some(SplitMethod::Equal),
+                split: Some(SplitMethod::Share(ShareSplit::Equal)),
                 ..ExpenseForm::default()
             },
             interval: "1".into(),
@@ -606,7 +607,7 @@ fn 固定型は予定と分担の入力を経て確認画面から作成し公�
             amount: "100000".into(),
             payer: "M-1".into(),
             participants: vec!["M-1".into(), "M-2".into()],
-            split: Some(SplitMethod::Equal),
+            split: Some(SplitMethod::Share(ShareSplit::Equal)),
             ..ExpenseForm::default()
         },
     ))
@@ -654,7 +655,7 @@ fn 比率を選んだときは数値入力の段階を挟んで確認へ進む()
             amount: "900".into(),
             payer: "M-1".into(),
             participants: vec!["M-1".into(), "M-2".into()],
-            split: Some(SplitMethod::Ratio),
+            split: Some(SplitMethod::Share(ShareSplit::Ratio)),
             ..ExpenseForm::default()
         },
     ))
@@ -788,7 +789,7 @@ fn 確認中に月をまたいで初回予定が前月以前になると作成�
             amount: "1000".into(),
             payer: "M-1".into(),
             participants: vec!["M-1".into(), "M-2".into()],
-            split: Some(SplitMethod::Equal),
+            split: Some(SplitMethod::Share(ShareSplit::Equal)),
             ..ExpenseForm::default()
         },
     ))
@@ -836,7 +837,7 @@ fn 作成確定時に名簿の版が変わっていたら候補変更として�
             amount: "1000".into(),
             payer: "M-1".into(),
             participants: vec!["M-1".into(), "M-2".into()],
-            split: Some(SplitMethod::Equal),
+            split: Some(SplitMethod::Share(ShareSplit::Equal)),
             ..ExpenseForm::default()
         },
     ))
@@ -884,7 +885,7 @@ fn 作成確定時の番号衝突は再試行し作成済みの再送は期限�
             amount: "1000".into(),
             payer: "M-1".into(),
             participants: vec!["M-1".into(), "M-2".into()],
-            split: Some(SplitMethod::Equal),
+            split: Some(SplitMethod::Share(ShareSplit::Equal)),
             ..ExpenseForm::default()
         },
     ))

@@ -9,7 +9,7 @@ mod common;
 use common::*;
 use roomshare_application::record::*;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::revision::EventSeq;
 use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
@@ -105,7 +105,7 @@ fn closed_record_notice_keeps_public_heading_first_and_confirmation_before_commi
 fn 保存から復元した比率訂正の投稿は_負担額と端数の増減と理由を保つ() {
     let old = input();
     let mut new = old.clone();
-    form_of(&mut new).split = Some(SplitMethod::Ratio);
+    form_of(&mut new).split = Some(SplitMethod::Share(ShareSplit::Ratio));
     form_of(&mut new).ratios = [("M-1".into(), "2".into()), ("M-2".into(), "3".into())].into();
     let r = receipt(old, new, false, "なんとなく");
     let r = roomshare_persistence::record::fixtures::ReceiptBody::encode(&r)
@@ -179,19 +179,19 @@ fn participant_replacement_uses_zero_for_added_and_removed_people_and_omits_unch
 }
 
 #[test]
-fn cancellation_has_one_line_for_cancelled_terms_and_keeps_reason_and_quoted_deltas() {
+fn 取消投稿は取消内容を一行にまとめ理由と各人の残高変化を示す() {
     let mut old = input();
-    form_of(&mut old).split = Some(SplitMethod::Ratio);
+    form_of(&mut old).split = Some(SplitMethod::Share(ShareSplit::Ratio));
     form_of(&mut old).ratios = [("M-1".into(), "2".into()), ("M-2".into(), "3".into())].into();
     let post = ui::change_post(&receipt(old.clone(), old, true, "誤登録"), actor("999")).unwrap();
     assert_eq!(text(&post),"取り消した内容：12,345円／利用者1が支払い\n理由：誤登録\n\n残高の変化\n> 利用者1：−7,407円\n> 利用者2：＋7,407円\n\n-# <@999> ・ <t:1795161600:f>");
 }
 
 #[test]
-fn ratio_value_changes_follow_the_displayed_member_order_and_preserve_text_outside_amounts() {
+fn 比率の変更は表示名の順に示し件名や理由の数字は桁区切りしない() {
     let mut old = input();
     form_of(&mut old).title = "2026年の日用品".into();
-    form_of(&mut old).split = Some(SplitMethod::Ratio);
+    form_of(&mut old).split = Some(SplitMethod::Share(ShareSplit::Ratio));
     form_of(&mut old).participants.reverse();
     form_of(&mut old).ratios = [("M-1".into(), "2".into()), ("M-2".into(), "3".into())].into();
     let mut new = old.clone();

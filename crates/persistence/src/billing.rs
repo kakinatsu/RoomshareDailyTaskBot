@@ -175,7 +175,7 @@ impl RuleRow {
     pub fn decode(&self, shares: &[RuleShare]) -> AppResult<BillingRule> {
         use crate::record::tables::{member, ordered};
         use roomshare_application::record::{self, Member};
-        use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+        use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
         let schedule = BillingSchedule {
             interval: IntervalMonths::new(self.interval_months).map_err(|_| invalid())?,
             first_month: BillingMonth::parse(&self.first_month).map_err(|_| invalid())?,
@@ -215,7 +215,7 @@ impl RuleRow {
                 ));
             }
             match form.split {
-                Some(SplitMethod::Ratio) => {
+                Some(SplitMethod::Share(ShareSplit::Ratio)) => {
                     form.ratios.insert(
                         id.as_str().into(),
                         crate::record::exact(
@@ -229,7 +229,7 @@ impl RuleRow {
                     form.amounts
                         .insert(id.as_str().into(), read(s.amount.as_ref())?.clone());
                 }
-                Some(SplitMethod::Equal) | None => {}
+                Some(SplitMethod::Share(ShareSplit::Equal)) | None => {}
             }
         }
         Ok(BillingRule {

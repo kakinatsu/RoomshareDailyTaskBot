@@ -9,7 +9,7 @@ mod common;
 use common::*;
 use roomshare_application::record::*;
 use roomshare_domain::change::ChangeIntent;
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::revision::EventSeq;
 use roomshare_presentation::amount::mixed;
 use roomshare_presentation::error::Text;
@@ -251,7 +251,7 @@ fn amend(old: &Event, seq: u64, amount: &str, cancel: bool) -> Event {
     let f = form_of(&mut input);
     f.amount = amount.into();
     f.payer = "M-2".into();
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = [("M-1".into(), "1".into()), ("M-2".into(), "2".into())].into();
     let intent = if cancel {
         ChangeIntent::Cancel
@@ -362,14 +362,14 @@ fn second_from(first: &Event) -> Event {
 }
 
 #[test]
-fn changed_participants_and_payer_outside_the_split_match_a_direct_registration() {
+fn 負担者を変更し支払者を対象外にしても直接登録と同じ残高になる() {
     let first = event(1, "M-1", "1001");
     let mut corrected = amend(&first, 2, "901", false);
     let mut receipt = corrected.receipt().unwrap();
     let mut input = receipt.preview.input();
     let f = form_of(&mut input);
     f.participants = vec!["M-3".into()];
-    f.split = Some(SplitMethod::Equal);
+    f.split = Some(SplitMethod::Share(ShareSplit::Equal));
     receipt.preview = calculate(&input, &members()).unwrap();
     let ReceiptKind::Changed { target, delta } = &mut receipt.kind else {
         unreachable!()

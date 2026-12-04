@@ -7,7 +7,7 @@ use roomshare_application::draft::RequestKey;
 use roomshare_application::ids::SessionId;
 use roomshare_application::record::{Drafts, Member, RecordForm};
 use roomshare_application::settlement::Plan;
-use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
@@ -36,7 +36,7 @@ fn tables() -> Tables {
                 amount: "1".into(),
                 payer: "M-1".into(),
                 participants: vec!["M-1".into(), "M-2".into()],
-                split: Some(SplitMethod::Equal),
+                split: Some(SplitMethod::Share(ShareSplit::Equal)),
                 ..ExpenseForm::default()
             }),
             None,

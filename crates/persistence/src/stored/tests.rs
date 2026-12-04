@@ -1,5 +1,6 @@
 use super::*;
 use proptest::prelude::*;
+use roomshare_domain::expense::ShareSplit;
 
 proptest! {
     #[test]
@@ -23,8 +24,8 @@ proptest! {
 #[test]
 fn 分け方と理由の選択肢と精算の状態は_保存の文字と往復しても同じ値に戻る() {
     for (value, code) in [
-        (SplitMethod::Equal, "equal"),
-        (SplitMethod::Ratio, "ratio"),
+        (SplitMethod::Share(ShareSplit::Equal), "equal"),
+        (SplitMethod::Share(ShareSplit::Ratio), "ratio"),
         (SplitMethod::Amounts, "amounts"),
     ] {
         assert_eq!((split(value), parse_split(code)), (code, Some(value)));

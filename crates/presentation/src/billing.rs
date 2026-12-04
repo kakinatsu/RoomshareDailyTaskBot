@@ -8,7 +8,7 @@ use roomshare_application::billing::flow::{BillingScreen, OccurrenceBlock, SkipS
 use roomshare_application::billing::*;
 use roomshare_application::record::{Definition, FormSession, RecordForm, Stage};
 use roomshare_domain::billing::*;
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use serde_json::{json, Value};
 
 pub fn occurrence_label(o: BillingOccurrence) -> UiResult<String> {
@@ -778,8 +778,10 @@ fn terms_details(terms: &BillingTerms) -> UiResult<String> {
                 .iter()
                 .map(|id| {
                     let allocation = match form.split {
-                        Some(SplitMethod::Equal) | None => ja!("expense.split.equal").into(),
-                        Some(SplitMethod::Ratio) => ja!(
+                        Some(SplitMethod::Share(ShareSplit::Equal)) | None => {
+                            ja!("expense.split.equal").into()
+                        }
+                        Some(SplitMethod::Share(ShareSplit::Ratio)) => ja!(
                             "billing.variable_ratio",
                             weight = form.ratios.get(id).cloned().unwrap_or_default()
                         ),
@@ -834,8 +836,8 @@ fn split_text(
             .unwrap_or_else(|| id.to_owned())
     };
     match form.split {
-        Some(SplitMethod::Equal) | None => ja!("expense.split.equal").into(),
-        Some(SplitMethod::Ratio) => format!(
+        Some(SplitMethod::Share(ShareSplit::Equal)) | None => ja!("expense.split.equal").into(),
+        Some(SplitMethod::Share(ShareSplit::Ratio)) => format!(
             "{} {}",
             ja!("expense.split.ratio"),
             form.participants
@@ -1453,7 +1455,7 @@ mod tests {
                 title: "𠮷".repeat(100),
                 payer: "M-1".into(),
                 participants: members.iter().map(|m| m.id().as_str().to_owned()).collect(),
-                split: Some(SplitMethod::Equal),
+                split: Some(SplitMethod::Share(ShareSplit::Equal)),
                 ..Default::default()
             },
             interval: "1".into(),
@@ -1505,7 +1507,7 @@ mod tests {
                 title: "電気代".into(),
                 payer: "M-1".into(),
                 participants: vec!["M-1".into()],
-                split: Some(SplitMethod::Equal),
+                split: Some(SplitMethod::Share(ShareSplit::Equal)),
                 ..Default::default()
             },
             interval: "1".into(),

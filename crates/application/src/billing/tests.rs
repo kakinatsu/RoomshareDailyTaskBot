@@ -1,4 +1,5 @@
 use super::*;
+use roomshare_domain::expense::ShareSplit;
 use roomshare_domain::member::{DisplayName, Participation};
 use roomshare_domain::MemberId;
 
@@ -15,7 +16,10 @@ fn 変動型設定は検証した配分と入力の比率を保持し設定額�
         first_run: FirstRunDate::parse("2026-11-25").unwrap(),
         interval: IntervalMonths::new(1).unwrap(),
     };
-    for split in [SplitMethod::Equal, SplitMethod::Ratio] {
+    for split in [
+        SplitMethod::Share(ShareSplit::Equal),
+        SplitMethod::Share(ShareSplit::Ratio),
+    ] {
         let expected = ExpenseForm {
             title: "電気代".into(),
             payer: "M-1".into(),

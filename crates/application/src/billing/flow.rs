@@ -18,7 +18,7 @@ use roomshare_domain::billing::{
     BillingError, BillingMonth, BillingOccurrence, BillingRuleNo, OccurrenceState,
     ScheduledOccurrence, VariableSplitError,
 };
-use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
@@ -770,10 +770,22 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
         }
         let mut input = session.input.clone();
         input.expense = form;
-        if let Some(split) = input.expense.split {
-            if !input.kind.allowed_splits().contains(&split) {
+        match (input.kind, input.expense.split) {
+            (BillingKind::Variable, Some(SplitMethod::Amounts)) => {
                 return Err(AppError::from(VariableSplitError::Amounts).into());
             }
+            (
+                BillingKind::Variable,
+                Some(SplitMethod::Share(ShareSplit::Equal | ShareSplit::Ratio)) | None,
+            )
+            | (
+                BillingKind::Fixed,
+                Some(
+                    SplitMethod::Share(ShareSplit::Equal | ShareSplit::Ratio)
+                    | SplitMethod::Amounts,
+                )
+                | None,
+            ) => {}
         }
         let stage = match RecordForm::Expense(input.expense.clone()).numbers_stage() {
             Stage::Ratio if session.stage == BillingStage::People => BillingStage::Ratio,
@@ -958,7 +970,11 @@ impl<S: BillingFlowStore, R: BillingRuntime, F: BillingFrontend> Billings<'_, S,
             input,
             definition: Definition::V2,
             stage: Stage::Basic,
-            allowed_splits: vec![SplitMethod::Equal, SplitMethod::Ratio, SplitMethod::Amounts],
+            allowed_splits: vec![
+                SplitMethod::Share(ShareSplit::Equal),
+                SplitMethod::Share(ShareSplit::Ratio),
+                SplitMethod::Amounts,
+            ],
             change: None,
         };
         self.frontend.check_amount_form(&session)?;

@@ -11,7 +11,7 @@ use crate::error::{AdjustmentError, AppError, ChangeError, DraftError, StorageEr
 use crate::ids::{ChannelId, GuildId, SessionId};
 use roomshare_domain::adjustment::{Adjustment, AdjustmentForm};
 use roomshare_domain::change::{After, ChangeIntent, ChangeReason, ReasonPreset};
-use roomshare_domain::expense::{Expense, ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{Expense, ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordFamily, RecordKey, RecordNo, RecordStep};
 use roomshare_domain::member::{DiscordUserId, DisplayName, Participation};
 use roomshare_domain::revision::EventSeq;
@@ -157,7 +157,7 @@ impl RecordForm {
                 .filter(|m| m.is_active())
                 .map(|m| m.id.as_str().into())
                 .collect(),
-            split: Some(SplitMethod::Equal),
+            split: Some(SplitMethod::Share(ShareSplit::Equal)),
             ..ExpenseForm::default()
         })
     }
@@ -182,7 +182,7 @@ impl RecordForm {
     pub fn split(&self) -> Option<SplitMethod> {
         match self {
             Self::Expense(form) | Self::Recurring(_, form) => form.split,
-            Self::Adjustment(_) => Some(SplitMethod::Equal),
+            Self::Adjustment(_) => Some(SplitMethod::Share(ShareSplit::Equal)),
         }
     }
 
@@ -191,9 +191,9 @@ impl RecordForm {
         match self {
             Self::Expense(f) | Self::Recurring(_, f) if !f.participants.is_empty() => match f.split
             {
-                Some(SplitMethod::Ratio) => Stage::Ratio,
+                Some(SplitMethod::Share(ShareSplit::Ratio)) => Stage::Ratio,
                 Some(SplitMethod::Amounts) => Stage::Amounts,
-                Some(SplitMethod::Equal) | None => Stage::Basic,
+                Some(SplitMethod::Share(ShareSplit::Equal)) | None => Stage::Basic,
             },
             Self::Expense(_) | Self::Recurring(_, _) | Self::Adjustment(_) => Stage::Basic,
         }

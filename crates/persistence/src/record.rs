@@ -9,7 +9,7 @@ use roomshare_application::record::{
 };
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::ChangeIntent;
-use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordFamily, RecordKey, RecordNo};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::{EventSeq, Revision};
@@ -244,7 +244,7 @@ impl From<&RecordForm> for ExpenseInputBody {
                 amount: a.form.amount.clone(),
                 payer: String::new(),
                 participants: vec![],
-                split: crate::stored::split(SplitMethod::Equal).into(),
+                split: crate::stored::split(SplitMethod::Share(ShareSplit::Equal)).into(),
                 ratios: BTreeMap::new(),
                 amounts: BTreeMap::new(),
             },
@@ -280,7 +280,7 @@ impl ExpenseInputBody {
             || !self.description.is_empty()
             || !self.payer.is_empty()
             || !self.participants.is_empty()
-            || self.split != crate::stored::split(SplitMethod::Equal)
+            || self.split != crate::stored::split(SplitMethod::Share(ShareSplit::Equal))
             || !self.ratios.is_empty()
             || !self.amounts.is_empty()
         {
@@ -568,7 +568,7 @@ struct SessionBody {
 }
 
 fn m1_splits() -> Vec<String> {
-    vec![crate::stored::split(SplitMethod::Equal).into()]
+    vec![crate::stored::split(SplitMethod::Share(ShareSplit::Equal)).into()]
 }
 
 pub fn session_json(s: &FormSession) -> AppResult<String> {

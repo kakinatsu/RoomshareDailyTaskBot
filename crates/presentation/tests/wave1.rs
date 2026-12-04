@@ -8,7 +8,7 @@ use roomshare_application::record::*;
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::billing::{BillingMonth, BillingOccurrence, BillingRuleNo, IntervalMonths};
 use roomshare_domain::change::ChangeIntent;
-use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordKey, RecordNo};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
@@ -36,7 +36,7 @@ fn input() -> RecordForm {
         amount: "1201".into(),
         payer: "M-1".into(),
         participants: vec!["M-1".into(), "M-2".into()],
-        split: Some(SplitMethod::Equal),
+        split: Some(SplitMethod::Share(ShareSplit::Equal)),
         ..ExpenseForm::default()
     })
 }
@@ -65,7 +65,11 @@ fn session(input: RecordForm, members: Vec<Member>) -> FormSession {
         members,
         input,
         stage: Stage::Basic,
-        allowed_splits: vec![SplitMethod::Equal, SplitMethod::Ratio, SplitMethod::Amounts],
+        allowed_splits: vec![
+            SplitMethod::Share(ShareSplit::Equal),
+            SplitMethod::Share(ShareSplit::Ratio),
+            SplitMethod::Amounts,
+        ],
         change: None,
     }
 }
@@ -205,7 +209,7 @@ fn 均等と個別金額は分け方を省き比率だけ各人の重みと対�
     let members = vec![member(1, "なつ", true), member(2, "たろう", true)];
     for (method, amounts, participants, suffix1, suffix2, share1, share2) in [
         (
-            SplitMethod::Equal,
+            SplitMethod::Share(ShareSplit::Equal),
             vec![],
             vec!["M-1", "M-2"],
             "",
@@ -223,7 +227,7 @@ fn 均等と個別金額は分け方を省き比率だけ各人の重みと対�
             "800円",
         ),
         (
-            SplitMethod::Ratio,
+            SplitMethod::Share(ShareSplit::Ratio),
             vec![],
             vec!["M-2"],
             " ／ 対象外",
@@ -479,7 +483,7 @@ fn 定期請求の期間は確認の凡例より前と公開投稿の先頭に�
             amount: "1201".into(),
             payer: "M-1".into(),
             participants: vec!["M-1".into(), "M-2".into()],
-            split: Some(SplitMethod::Equal),
+            split: Some(SplitMethod::Share(ShareSplit::Equal)),
             description: "買い出し".into(),
             ..ExpenseForm::default()
         };
