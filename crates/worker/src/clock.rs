@@ -10,3 +10,7 @@ pub(crate) fn now() -> u64 {
 pub(crate) fn instant(now: u64) -> AppResult<Timestamp> {
     Timestamp::from_unix_millis(now).ok_or_else(invalid_data)
 }
+
+pub(crate) fn timestamp(ms: u64) -> Timestamp {
+    Timestamp::from_unix_millis(ms).unwrap_or(Timestamp::from_signed_unix_millis(i64::MAX))
+}
