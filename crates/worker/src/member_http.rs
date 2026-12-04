@@ -1,12 +1,14 @@
 //! `/member`・`/member-join`・`/member-leave`・`/member-rename` の入口。
-use crate::application::{instant, now, AppResult};
-use crate::{discord, http, presentation as ui};
+use crate::clock::{instant, now};
+use crate::{discord, http};
 use roomshare_application::ids::{GuildId, InteractionId};
 use roomshare_application::member::{MemberDirectory, MemberRuntime, Members, ProfileUnavailable};
+use roomshare_application::record::AppResult;
 use roomshare_domain::member::{DiscordProfile, DiscordUserId};
 use roomshare_domain::time::Timestamp;
 use roomshare_persistence::member::d1::D1Members;
 use roomshare_presentation::member as view;
+use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
 use worker::*;
 

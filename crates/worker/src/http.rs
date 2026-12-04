@@ -1,23 +1,26 @@
-use crate::{
-    application::*,
-    discord,
-    error_text::{Problem, Text, UiResult},
-    presentation as ui,
-};
+use crate::{clock::now, discord};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{
     future::{select, Either},
     pin_mut,
 };
+use roomshare_application::draft::{DraftGuard, RequestKey};
+use roomshare_application::error::{invalid_data, AppError, StorageError};
 use roomshare_application::ids::{ChannelId, GuildId, IdUnavailable, SessionId};
-use roomshare_application::record::flow::{Frontend, Runtime};
+use roomshare_application::record::flow::{
+    Entry, Frontend, Opening, Records, Runtime, Scope, Submission,
+};
+use roomshare_application::record::*;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::Revision;
 use roomshare_domain::time::{Duration as Length, Timestamp};
 use roomshare_persistence::record::d1::D1Accounting;
+use roomshare_presentation::amount::mixed;
+use roomshare_presentation::error::{Problem, Text, UiResult};
+use roomshare_presentation::{history, record as ui};
 use serde_json::{json, Value};
 use std::time::Duration;
 use worker::*;
@@ -382,7 +385,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                     .strip_prefix("history:")
                     .and_then(|p| p.parse::<usize>().ok())
                 {
-                    ui::accounting_history_with_skips(
+                    history::accounting_history_with_skips(
                         &application.events().await?,
                         &application.billing_skips().await?,
                         page,
@@ -424,7 +427,11 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
                         .nth(1)
                         .and_then(|p| p.parse::<usize>().ok())
                         .unwrap_or(0);
-                    ui::expense_detail_events_page(&application.events().await?, record_id, page)
+                    history::expense_detail_events_page(
+                        &application.events().await?,
+                        record_id,
+                        page,
+                    )
                 } else {
                     Err(Problem::Ui(ja!("interaction.unsupported")))
                 }

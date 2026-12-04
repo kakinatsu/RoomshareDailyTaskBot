@@ -1,5 +1,5 @@
 use crate::{
-    application::now,
+    clock::now,
     discord,
     http::{callback, patch, snowflake, var},
 };

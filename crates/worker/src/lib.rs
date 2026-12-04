@@ -6,13 +6,12 @@
     )
 )]
 include!(concat!(env!("OUT_DIR"), "/ja.rs"));
-pub mod application;
 #[cfg(target_arch = "wasm32")]
 mod billing_http;
 #[cfg(target_arch = "wasm32")]
+mod clock;
+#[cfg(target_arch = "wasm32")]
 mod discord;
-pub mod error;
-pub mod error_text;
 #[cfg(target_arch = "wasm32")]
 mod http;
 #[cfg(target_arch = "wasm32")]
@@ -20,7 +19,6 @@ mod member_http;
 #[cfg(target_arch = "wasm32")]
 mod operation_http;
 pub mod permissions;
-pub mod presentation;
 #[cfg(target_arch = "wasm32")]
 mod random;
 #[cfg(target_arch = "wasm32")]
@@ -67,7 +65,7 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
             guild,
             context,
         );
-        let now = application::instant(application::now())?;
+        let now = clock::instant(clock::now())?;
         roomshare_application::billing::run_due(&store, now).await?;
         billing_http::deliver_rules(&store, &env).await?;
         billing_http::deliver_endings(&store, &env).await?;
@@ -75,7 +73,7 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
         for record in store.pending_recurring_records().await? {
             http::deliver_record(&store, &record, &env).await?;
         }
-        Ok::<(), crate::error_text::Problem>(())
+        Ok::<(), roomshare_presentation::error::Problem>(())
     }
     .await;
     if let Err(error) = result {

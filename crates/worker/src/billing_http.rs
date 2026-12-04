@@ -1,8 +1,7 @@
 //! 定期支払いのボタン・モーダル（`v1:b:`）の入口と公開配送。
-use crate::error_text::{Problem, UiResult};
 use crate::{
-    application::{instant, now, AppResult},
-    discord, http, presentation as ui,
+    clock::{instant, now},
+    discord, http,
 };
 use roomshare_application::billing::flow::{
     AmountOpening, AmountSubmission, BillingFrontend, BillingRuntime, BillingScope,
@@ -10,12 +9,14 @@ use roomshare_application::billing::flow::{
 };
 use roomshare_application::billing::*;
 use roomshare_application::ids::{ChannelId, IdUnavailable, MessageId, SessionId};
-use roomshare_application::record::{FormSession, RecordForm};
+use roomshare_application::record::{AppResult, FormSession, RecordForm};
 use roomshare_domain::billing::*;
 use roomshare_domain::time::Timestamp;
 use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::discord::{embed_message, COLOR_DANGER};
+use roomshare_presentation::error::{Problem, UiResult};
+use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
 use worker::*;
 

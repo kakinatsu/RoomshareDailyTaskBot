@@ -2,7 +2,7 @@
 //!
 //! ここは各層を組み合わせ、Discord への応答の時間の決まり（3 秒以内の応答、フォームは 2 秒以内に開く）を守る。
 use crate::{
-    application::now,
+    clock::now,
     discord,
     http::{callback, patch, var},
 };

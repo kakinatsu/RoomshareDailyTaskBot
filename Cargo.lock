@@ -776,10 +776,12 @@ dependencies = [
 name = "roomshare-presentation"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "num-rational",
  "num-traits",
  "roomshare-application",
  "roomshare-domain",
+ "roomshare-persistence",
  "serde",
  "serde_json",
 ]
@@ -789,12 +791,10 @@ name = "roomshare-worker"
 version = "0.10.0"
 dependencies = [
  "base64",
- "chrono",
  "ed25519-dalek",
  "futures-util",
  "hex",
  "num-bigint",
- "num-rational",
  "num-traits",
  "roomshare-application",
  "roomshare-domain",
