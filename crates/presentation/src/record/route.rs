@@ -1,4 +1,4 @@
-use roomshare_application::draft::{DraftGuard, RequestKey};
+use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
 use roomshare_application::ids::{InteractionId, SessionId};
 use roomshare_application::record::flow::Entry;
 use roomshare_application::record::Stage;
@@ -101,11 +101,11 @@ pub enum RecordRoute {
 pub enum BrowseRoute {
     Balances,
     History(usize),
-    Event(String, usize),
+    Event(Option<ConfirmationId>, usize),
     Preview(String, usize),
     CancelPick(SessionId),
     Replace(SessionId),
-    Detail(String, usize),
+    Detail(Option<RecordKey>, usize),
     Unsupported,
 }
 
@@ -122,7 +122,7 @@ impl BrowseRoute {
             .and_then(|s| s.rsplit_once(':'))
             .and_then(|(c, p)| p.parse().ok().map(|p| (c, p)))
         {
-            return Self::Event(cid.into(), page);
+            return Self::Event(ConfirmationId::restore(cid), page);
         }
         if let Some((cid, page)) = route
             .strip_prefix("preview:")
@@ -150,7 +150,7 @@ impl BrowseRoute {
                 .nth(1)
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(0);
-            return Self::Detail(record.into(), page);
+            return Self::Detail(RecordKey::parse(record), page);
         }
         Self::Unsupported
     }

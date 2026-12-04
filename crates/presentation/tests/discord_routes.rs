@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, reason = "試験の入力と期待値は検証済みの型で作る")]
 use roomshare_application::billing::flow::{DraftEditTarget, SkipSource};
 use roomshare_application::billing::BillingKind;
-use roomshare_application::draft::{DraftGuard, RequestKey};
+use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
 use roomshare_application::ids::{InteractionId, SessionId};
 use roomshare_application::record::flow::Entry;
 use roomshare_application::record::Stage;
@@ -34,7 +34,7 @@ fn 会計の表示と入力と確定は対象と版とページを保って解�
         (
             "v1:e:event:receipt:2".into(),
             3,
-            R::Browse(E::Event("receipt".into(), 2)),
+            R::Browse(E::Event(ConfirmationId::restore("receipt"), 2)),
         ),
         (
             "v1:e:preview:receipt:3".into(),
@@ -54,12 +54,12 @@ fn 会計の表示と入力と確定は対象と版とページを保って解�
         (
             format!("v1:e:detail:{SID}:7:text:2"),
             3,
-            R::Browse(E::Detail(SID.into(), 2)),
+            R::Browse(E::Detail(Some(key.clone()), 2)),
         ),
         (
             format!("v1:e:detail:{SID}"),
             3,
-            R::Browse(E::Detail(SID.into(), 0)),
+            R::Browse(E::Detail(Some(key.clone()), 0)),
         ),
         ("v1:r:new".into(), 3, R::Prepare(Entry::New)),
         ("v1:r:adjust".into(), 3, R::Prepare(Entry::Adjustment(None))),

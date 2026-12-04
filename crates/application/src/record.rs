@@ -891,6 +891,7 @@ pub fn adjustment_terms(form: &AdjustmentForm) -> AppResult<ManualBalanceAdjustm
 }
 
 pub mod flow;
+pub mod query;
 
 #[cfg(test)]
 mod tests;

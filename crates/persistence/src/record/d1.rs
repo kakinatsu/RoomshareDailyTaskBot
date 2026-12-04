@@ -5,6 +5,7 @@ use crate::ledger::{
 };
 use crate::record::tables::*;
 use crate::record::{self as stored, invalid, json, millis, parse, read};
+use roomshare_application::billing::BillingSkip;
 use roomshare_application::draft::{ConfirmationId, ConfirmationStatus, DraftGuard, RequestKey};
 use roomshare_application::error::{
     AppError, ChangeError, FormError, MembersError, SettlementError, StorageError,
@@ -12,6 +13,7 @@ use roomshare_application::error::{
 use roomshare_application::ids::{GuildId, SessionId};
 use roomshare_application::ledger::{self, Journal, LedgerEvent};
 use roomshare_application::record::flow::{History, Lookup, Operation, RecordStore};
+use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::{
     AppResult, Change, Confirmation, Delivery, Draft, Drafts, FormSession, Member, Preview,
     ReasonInput, Receipt, Reference, ReferenceTarget, Workspace,
@@ -20,7 +22,7 @@ use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
-use roomshare_domain::{BookId, ExactAmount};
+use roomshare_domain::BookId;
 use serde::{de::DeserializeOwned, Deserialize};
 use worker::wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement};
@@ -189,22 +191,6 @@ impl D1Accounting {
                     && e.confirmation() == id
             })
             .and_then(|e| e.receipt().cloned()))
-    }
-    pub async fn balances(&self) -> AppResult<Vec<(Member, ExactAmount)>> {
-        let members = RecordStore::members(self).await?;
-        let events = self.events().await?;
-        let values =
-            roomshare_application::settlement::checkpoint_balances(&self.book()?, &events)?;
-        Ok(members
-            .into_iter()
-            .map(|m| {
-                let v = values
-                    .get(m.id())
-                    .cloned()
-                    .unwrap_or_else(ExactAmount::zero);
-                (m, v)
-            })
-            .collect())
     }
     async fn active_row(&self) -> AppResult<DraftRow> {
         let row = self.sql("SELECT version,draft_id,revision,edited_at,form,change_record,change_previous_seq,change_intent,change_settled,confirmation FROM accounting_drafts WHERE guild=?1 AND actor=?2",&[self.g(),self.a()])?.first::<DraftRow>(None).await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.unwrap_or(DraftRow::encode(0,None,None)?);
@@ -503,6 +489,24 @@ impl History for Ledger {
     }
     fn head(&self, r: &RecordKey) -> Option<EventSeq> {
         ledger::head_of(&self.events, r)
+    }
+}
+
+impl AccountingReadStore for D1Accounting {
+    fn book(&self) -> AppResult<BookId> {
+        D1Accounting::book(self)
+    }
+
+    async fn members(&self) -> AppResult<Vec<Member>> {
+        RecordStore::members(self).await
+    }
+
+    async fn events(&self) -> AppResult<Vec<LedgerEvent>> {
+        D1Accounting::events(self).await
+    }
+
+    async fn billing_skips(&self) -> AppResult<Vec<BillingSkip>> {
+        D1Accounting::billing_skips(self).await
     }
 }
 
