@@ -22,7 +22,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::{Duration as Length, Timestamp};
 use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::error::{Problem, Text, UiResult};
-use roomshare_presentation::record::route::{BrowseRoute, DraftMutation, RecordRoute};
+use roomshare_presentation::record::route::{segment, BrowseRoute, DraftMutation, RecordRoute};
 use roomshare_presentation::{history, record as ui};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -30,12 +30,6 @@ use worker::*;
 
 fn millis(env: &Env, key: &str, default: u64) -> u64 {
     var(env, key).parse().unwrap_or(default)
-}
-fn segment(v: &str) -> bool {
-    !v.is_empty()
-        && v.len() <= 256
-        && v.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
 }
 enum OpenPayload {
     Modal(Value),

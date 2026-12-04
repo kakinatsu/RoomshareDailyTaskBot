@@ -58,12 +58,7 @@ impl SettlementRuntime for Runtime {
 
 async fn work(a: &D1Accounting, route: &str, env: &Env) -> UiResult<Value> {
     let delivery = Delivery { env };
-    let settlements = Settlements {
-        store: a,
-        runtime: &Runtime,
-        delivery: &delivery,
-        actor: a.actor(),
-    };
+    let settlements = Settlements::<_, _, _, Problem>::new(a, &Runtime, &delivery, a.actor());
     let screen = match SettlementRoute::parse(route)? {
         SettlementRoute::New => settlements.start().await?,
         SettlementRoute::Result(id, page) => settlements.result(&id, page).await?,

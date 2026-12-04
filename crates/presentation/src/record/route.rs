@@ -6,7 +6,8 @@ use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
 
-pub(crate) fn segment(v: &str) -> bool {
+/// Discord の識別子を URL やルートの一部としてそのまま使える形か。
+pub fn segment(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 256
         && v.bytes()

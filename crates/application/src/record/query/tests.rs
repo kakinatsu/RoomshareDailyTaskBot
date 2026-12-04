@@ -274,7 +274,7 @@ fn 確認の詳細は指定の受領を返し存在しない場合は受領の�
 }
 
 #[test]
-fn 台帳の読取失敗は識別子による明細未発見より先に返す() {
+fn 記録詳細では記録キーの形が不正でも台帳の読取失敗を先に返す() {
     let store = Store {
         members: vec![],
         events: Err(StorageError::ReadFailed.into()),
@@ -284,6 +284,15 @@ fn 台帳の読取失敗は識別子による明細未発見より先に返す()
         ready(queries.record_detail(None)),
         Err(StorageError::ReadFailed.into())
     );
+}
+
+#[test]
+fn 変更詳細では確認の識別子の形が不正でも台帳の読取失敗を先に返す() {
+    let store = Store {
+        members: vec![],
+        events: Err(StorageError::ReadFailed.into()),
+    };
+    let queries = AccountingQueries::new(&store);
     assert_eq!(
         ready(queries.change_detail(None)),
         Err(StorageError::ReadFailed.into())

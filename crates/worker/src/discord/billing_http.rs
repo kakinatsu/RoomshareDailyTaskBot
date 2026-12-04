@@ -20,9 +20,6 @@ use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
 use worker::*;
 
-fn unavailable() -> Problem {
-    Problem::Ui(ja!("draft.unavailable"))
-}
 struct Runtime;
 
 impl BillingRuntime for Runtime {
@@ -192,7 +189,7 @@ async fn work(
             let amount = view::texts(data, &["amount"])?
                 .into_iter()
                 .next()
-                .ok_or_else(unavailable)?;
+                .ok_or_else(view::unavailable)?;
             return match flow.prepare_amount_submit(&sid, amount).await? {
                 AmountSubmission::Blocked(block) => view::blocked(&block),
                 AmountSubmission::Ready(form) => {
@@ -211,13 +208,13 @@ async fn work(
         BillingRoute::EndPage(sid, page) => flow.end_page(&sid, page).await?,
         BillingRoute::PreviewPage(sid, page) => flow.preview_page(&sid, page).await?,
         BillingRoute::Resume(sid, target) => flow.resume_draft(&sid, target).await?,
-        BillingRoute::Open(_) | BillingRoute::AmountOpen(_) => return Err(unavailable()),
+        BillingRoute::Open(_) | BillingRoute::AmountOpen(_) => return Err(view::unavailable()),
         BillingRoute::Submit(sid) => {
             let session = flow.open_session(&sid).await?;
             match session.stage {
                 BillingStage::End(_) => {
                     let texts = view::texts(data, &["last_month"])?;
-                    let last = texts.first().ok_or_else(unavailable)?;
+                    let last = texts.first().ok_or_else(view::unavailable)?;
                     flow.submit_end_month(&sid, last).await?
                 }
                 BillingStage::Schedule => {
@@ -234,7 +231,7 @@ async fn work(
                     };
                     let [title, amount, interval, first_month, first_run] = values.as_slice()
                     else {
-                        return Err(unavailable());
+                        return Err(view::unavailable());
                     };
                     flow.submit_schedule(
                         &sid,
@@ -250,12 +247,12 @@ async fn work(
                 }
                 BillingStage::People | BillingStage::Ratio | BillingStage::Amounts => {
                     let RecordForm::Expense(form) = view::parse_people(&session, data)? else {
-                        return Err(unavailable());
+                        return Err(view::unavailable());
                     };
                     flow.submit_people(&sid, form).await?
                 }
                 BillingStage::Confirm | BillingStage::EndConfirm(..) => {
-                    return Err(unavailable());
+                    return Err(view::unavailable());
                 }
             }
         }

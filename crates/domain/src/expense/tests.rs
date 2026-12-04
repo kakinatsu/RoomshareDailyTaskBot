@@ -44,6 +44,31 @@ fn 変動型は設定額を持たないため検証用の1円で均等と比率�
 }
 
 #[test]
+fn 変動型の配分は均等と比率から作れ個別金額は専用のエラーになる() {
+    for (input, expected) in [
+        (SplitMethod::Share(ShareSplit::Equal), Ok(ShareSplit::Equal)),
+        (SplitMethod::Share(ShareSplit::Ratio), Ok(ShareSplit::Ratio)),
+        (
+            SplitMethod::Amounts,
+            Err(VariableSplitError::Amounts.into()),
+        ),
+    ] {
+        let form = ExpenseForm {
+            title: "電気代".into(),
+            payer: "M-1".into(),
+            participants: vec!["M-1".into()],
+            split: Some(input),
+            ratios: [("M-1".into(), "1".into())].into(),
+            ..ExpenseForm::default()
+        };
+        assert_eq!(
+            form.validate_recurring(&[MemberId::parse("M-1").unwrap()]),
+            expected
+        );
+    }
+}
+
+#[test]
 fn 変動型でも件名と人と比率の不正は拒み個別金額と未選択は区別する() {
     for (input, expected) in [
         (

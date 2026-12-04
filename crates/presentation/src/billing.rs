@@ -11,6 +11,10 @@ use roomshare_domain::billing::*;
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use serde_json::{json, Value};
 
+pub fn unavailable() -> Problem {
+    Problem::Ui(ja!("draft.unavailable"))
+}
+
 pub fn occurrence_label(o: BillingOccurrence) -> UiResult<String> {
     let period = occurrence_period(o)?;
     Ok(ja!("billing.occurrence", period = period, rule = o.rule))

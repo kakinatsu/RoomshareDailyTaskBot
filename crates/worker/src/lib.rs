@@ -2,7 +2,7 @@
     not(target_arch = "wasm32"),
     expect(
         unused_macros,
-        reason = "ja! は wasm だけで作る入口（Interaction・精算・会計メンバー）で使う"
+        reason = "ja! の参照は wasm32 向けにだけコンパイルされる"
     )
 )]
 include!(concat!(env!("OUT_DIR"), "/ja.rs"));

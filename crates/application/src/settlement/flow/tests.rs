@@ -243,6 +243,21 @@ impl From<AppError> for Problem {
     }
 }
 
+enum PostProblem {
+    ChannelDenied,
+    RenderFailed,
+    TokenUnavailable,
+}
+impl From<PostProblem> for Problem {
+    fn from(e: PostProblem) -> Self {
+        match e {
+            PostProblem::ChannelDenied => Self::App(AppError::Bot(BotError::InvalidSettings)),
+            PostProblem::RenderFailed => Self::NoRender,
+            PostProblem::TokenUnavailable => Self::NoToken,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Poster {
     no_channel: Cell<bool>,
@@ -252,23 +267,23 @@ struct Poster {
 }
 
 impl PostDelivery for Poster {
-    type Error = Problem;
+    type Error = PostProblem;
     type Post = String;
-    async fn check_posting(&self) -> Result<(), Problem> {
+    async fn check_posting(&self) -> Result<(), PostProblem> {
         if self.no_channel.get() {
-            return Err(AppError::Bot(BotError::InvalidSettings).into());
+            return Err(PostProblem::ChannelDenied);
         }
         Ok(())
     }
-    fn render(&self, s: &Settlement) -> Result<String, Problem> {
+    fn render(&self, s: &Settlement) -> Result<String, PostProblem> {
         if self.no_render.get() {
-            return Err(Problem::NoRender);
+            return Err(PostProblem::RenderFailed);
         }
         Ok(s.id.as_str().into())
     }
-    async fn send(&self, post: String) -> Result<Option<String>, Problem> {
+    async fn send(&self, post: String) -> Result<Option<String>, PostProblem> {
         if self.no_token.get() {
-            return Err(Problem::NoToken);
+            return Err(PostProblem::TokenUnavailable);
         }
         self.sent.borrow_mut().push(post);
         Ok(Some("message".into()))
@@ -296,13 +311,8 @@ impl World {
     fn with_expense() -> Self {
         Self::new(vec![expense(1, "1201", &[member(1), member(2)])])
     }
-    fn flow(&self) -> Settlements<'_, Memory, Clock, Poster> {
-        Settlements {
-            store: &self.store,
-            runtime: &self.clock,
-            delivery: &self.poster,
-            actor: self.store.actor,
-        }
+    fn flow(&self) -> Settlements<'_, Memory, Clock, Poster, Problem> {
+        Settlements::new(&self.store, &self.clock, &self.poster, self.store.actor)
     }
     fn start(&self) -> SessionId {
         match block_on(self.flow().start()).unwrap() {
