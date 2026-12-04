@@ -8,7 +8,7 @@ use crate::draft::ConfirmationStatus;
 use crate::error::AdjustmentError;
 use crate::record::{AdjustmentDraft, ReferenceTarget};
 use roomshare_domain::adjustment::AdjustmentForm;
-use roomshare_domain::expense::ExpenseForm;
+use roomshare_domain::expense::{ExpenseForm, ShareSplit};
 use roomshare_domain::ledger::RecordNo;
 use roomshare_domain::MemberId;
 use std::cell::{Cell, RefCell};
@@ -50,7 +50,7 @@ fn expense(amount: &str) -> RecordForm {
         amount: amount.into(),
         payer: "M-1".into(),
         participants: vec!["M-1".into(), "M-2".into()],
-        split: Some(SplitMethod::Equal),
+        split: Some(SplitMethod::Share(ShareSplit::Equal)),
         ..ExpenseForm::default()
     })
 }
@@ -483,7 +483,7 @@ fn 数値が足りない下書きは数値の段から続け_分け方が変わ�
     let s = w.ready(&Entry::New);
     let mut ratio = expense("100");
     if let RecordForm::Expense(f) = &mut ratio {
-        f.split = Some(SplitMethod::Ratio);
+        f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     }
     let screen = w.draft_screen(&s, ratio);
     assert!(screen.confirmation.is_err());

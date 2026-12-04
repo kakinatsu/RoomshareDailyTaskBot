@@ -1,20 +1,20 @@
 use roomshare_domain::change::ReasonPreset;
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::settlement::SettlementStatus;
 use roomshare_domain::{AccountingError, ExactAmount, PositiveYen};
 
 pub(crate) fn split(value: SplitMethod) -> &'static str {
     match value {
-        SplitMethod::Equal => "equal",
-        SplitMethod::Ratio => "ratio",
+        SplitMethod::Share(ShareSplit::Equal) => "equal",
+        SplitMethod::Share(ShareSplit::Ratio) => "ratio",
         SplitMethod::Amounts => "amounts",
     }
 }
 
 pub(crate) fn parse_split(value: &str) -> Option<SplitMethod> {
     match value {
-        "equal" => Some(SplitMethod::Equal),
-        "ratio" => Some(SplitMethod::Ratio),
+        "equal" => Some(SplitMethod::Share(ShareSplit::Equal)),
+        "ratio" => Some(SplitMethod::Share(ShareSplit::Ratio)),
         "amounts" => Some(SplitMethod::Amounts),
         _ => None,
     }

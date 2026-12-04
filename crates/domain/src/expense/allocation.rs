@@ -1,5 +1,6 @@
 //! 立替の支払と配分の条件（均等・割合・金額）と、一人ずつの負担額の正確な計算。
 
+use crate::expense::ShareSplit;
 use crate::value::{member_rows, parse_yen_input};
 use crate::{AccountingError, ExactAmount, MemberId, PositiveYen};
 use num_bigint::BigInt;
@@ -20,8 +21,8 @@ enum Allocation {
 impl AllocationSpec {
     pub fn method(&self) -> super::SplitMethod {
         match &self.0 {
-            Allocation::Equal(_) => super::SplitMethod::Equal,
-            Allocation::Ratio(_) => super::SplitMethod::Ratio,
+            Allocation::Equal(_) => super::SplitMethod::Share(ShareSplit::Equal),
+            Allocation::Ratio(_) => super::SplitMethod::Share(ShareSplit::Ratio),
             Allocation::Amounts(_) => super::SplitMethod::Amounts,
         }
     }

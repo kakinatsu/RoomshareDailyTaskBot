@@ -2,6 +2,7 @@ use super::tables::*;
 use super::*;
 use roomshare_application::record::{AdjustmentDraft, Drafts};
 use roomshare_domain::change::ReasonPreset;
+use roomshare_domain::expense::ShareSplit;
 fn key(s: &str) -> RequestKey {
     RequestKey::parse(s).unwrap()
 }
@@ -73,7 +74,7 @@ fn input() -> RecordForm {
         amount: "1000".into(),
         payer: "M-1".into(),
         participants: vec!["M-1".into(), "M-2".into(), "M-3".into()],
-        split: Some(SplitMethod::Ratio),
+        split: Some(SplitMethod::Share(ShareSplit::Ratio)),
         ratios: [
             ("M-1".into(), "1".into()),
             ("M-2".into(), "2".into()),
@@ -131,7 +132,10 @@ fn session(guard: DraftGuard) -> FormSession {
         members: members(),
         input: input(),
         stage: Stage::Ratio,
-        allowed_splits: vec![SplitMethod::Equal, SplitMethod::Ratio],
+        allowed_splits: vec![
+            SplitMethod::Share(ShareSplit::Equal),
+            SplitMethod::Share(ShareSplit::Ratio),
+        ],
         change: Some(change(false)),
     }
 }
@@ -154,7 +158,11 @@ fn 分け方を選ぶ前の入力は_空文字で保存し未定義の文字は�
 #[test]
 fn 負担者の入力順と支払者を含む表示順は_別々に読み戻せる() {
     for payer in ["M-3", "M-1"] {
-        for method in [SplitMethod::Equal, SplitMethod::Ratio, SplitMethod::Amounts] {
+        for method in [
+            SplitMethod::Share(ShareSplit::Equal),
+            SplitMethod::Share(ShareSplit::Ratio),
+            SplitMethod::Amounts,
+        ] {
             let f = RecordForm::Expense(ExpenseForm {
                 title: "牛乳".into(),
                 description: "説明".into(),

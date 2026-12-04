@@ -15,7 +15,7 @@ use crate::error::{
 };
 use crate::ids::{ChannelId, GuildId, IdUnavailable, SessionId};
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordFamily, RecordKey};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
@@ -315,7 +315,7 @@ impl<'a, S: RecordStore, R: Runtime, F: Frontend> Records<'a, S, R, F> {
                     .filter(|d| d.guard() == g)
                     .ok_or(AppError::Draft(DraftError::Unavailable))?;
                 let split = match stage {
-                    Stage::Ratio => Some(SplitMethod::Ratio),
+                    Stage::Ratio => Some(SplitMethod::Share(ShareSplit::Ratio)),
                     Stage::Amounts => Some(SplitMethod::Amounts),
                     Stage::Basic
                     | Stage::Details
@@ -359,7 +359,11 @@ impl<'a, S: RecordStore, R: Runtime, F: Frontend> Records<'a, S, R, F> {
             members: members.into(),
             input,
             stage,
-            allowed_splits: vec![SplitMethod::Equal, SplitMethod::Ratio, SplitMethod::Amounts],
+            allowed_splits: vec![
+                SplitMethod::Share(ShareSplit::Equal),
+                SplitMethod::Share(ShareSplit::Ratio),
+                SplitMethod::Amounts,
+            ],
         };
         match stage {
             Stage::Replace => {}

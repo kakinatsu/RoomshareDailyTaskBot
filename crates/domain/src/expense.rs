@@ -2,7 +2,7 @@ mod allocation;
 
 pub use allocation::{AllocationSpec, ExpenseTerms};
 
-use crate::billing::{VariableSplit, VariableSplitError};
+use crate::billing::VariableSplitError;
 use crate::{ExactAmount, MemberId, PositiveYen};
 use std::collections::BTreeMap;
 
@@ -13,10 +13,20 @@ pub const DESCRIPTION_MAX_CHARS: usize = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SplitMethod {
-    Equal,
-    Ratio,
+    Share(ShareSplit),
     /// 一人ずつ金額を決める。
     Amounts,
+}
+
+/// 総額が未定でも決められる配分。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShareSplit {
+    Equal,
+    Ratio,
+}
+
+impl ShareSplit {
+    pub const ALL: [Self; 2] = [Self::Equal, Self::Ratio];
 }
 
 /// 立替の入力のどこが規則に合わないか。最初に見つかった1つを返す。
@@ -144,8 +154,11 @@ impl ExpenseForm {
     pub fn validate_recurring(
         &self,
         members: &[MemberId],
-    ) -> Result<VariableSplit, ExpenseInputError> {
-        let split = VariableSplit::try_from(self.split.ok_or(TermsError::Split)?)?;
+    ) -> Result<ShareSplit, ExpenseInputError> {
+        let split = match self.split.ok_or(TermsError::Split)? {
+            SplitMethod::Share(split) => split,
+            SplitMethod::Amounts => return Err(VariableSplitError::Amounts.into()),
+        };
         let mut form = self.clone();
         form.amount = "1".into();
         form.validate(members).map(|_| split)
@@ -168,8 +181,8 @@ impl ExpenseForm {
             .collect::<Result<_, _>>()
             .map_err(|_| TermsError::Malformed)?;
         let spec = match self.split.ok_or(TermsError::Split)? {
-            SplitMethod::Equal => AllocationSpec::equal(ids.clone()),
-            SplitMethod::Ratio => AllocationSpec::ratio(Self::rows(
+            SplitMethod::Share(ShareSplit::Equal) => AllocationSpec::equal(ids.clone()),
+            SplitMethod::Share(ShareSplit::Ratio) => AllocationSpec::ratio(Self::rows(
                 &ids,
                 &self.ratios,
                 ExactAmount::parse_ratio_input,

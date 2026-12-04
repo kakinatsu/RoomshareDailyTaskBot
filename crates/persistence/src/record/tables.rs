@@ -7,7 +7,7 @@ use roomshare_application::record::{
 };
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::ChangeIntent;
-use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordFamily, RecordKey};
 use roomshare_domain::revision::Revision;
 use roomshare_domain::MemberId;
@@ -187,12 +187,12 @@ impl ExpenseRow {
             let id = member(s.member)?.as_str().to_owned();
             form.participants.push(id.clone());
             match method {
-                SplitMethod::Equal => {
+                SplitMethod::Share(ShareSplit::Equal) => {
                     if s.weight_n.is_some() || s.weight_d.is_some() || s.amount.is_some() {
                         return Err(invalid());
                     }
                 }
-                SplitMethod::Ratio => {
+                SplitMethod::Share(ShareSplit::Ratio) => {
                     if s.amount.is_some() {
                         return Err(invalid());
                     }

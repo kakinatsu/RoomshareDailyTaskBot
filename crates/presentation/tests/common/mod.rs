@@ -5,7 +5,7 @@ use roomshare_application::ledger::{self, LedgerEvent};
 use roomshare_application::record::*;
 use roomshare_application::settlement::{self, Plan};
 use roomshare_domain::expense::ExpenseForm;
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordKey, RecordNo};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
@@ -55,7 +55,7 @@ pub fn expense(f: impl FnOnce(&mut ExpenseForm)) -> RecordForm {
         amount: "1000".into(),
         payer: "M-1".into(),
         participants: vec!["M-1".into(), "M-2".into(), "M-3".into()],
-        split: Some(SplitMethod::Equal),
+        split: Some(SplitMethod::Share(ShareSplit::Equal)),
         ..ExpenseForm::default()
     };
     f(&mut form);

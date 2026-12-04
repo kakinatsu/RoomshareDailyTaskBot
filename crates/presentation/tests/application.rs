@@ -12,7 +12,7 @@ use roomshare_application::error::{AppError, ConfirmationError};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
 use roomshare_application::record::*;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
 use roomshare_persistence::record::fixtures::ReceiptBody;
@@ -50,7 +50,11 @@ fn session(members: Vec<Member>, input: RecordForm, stage: Stage) -> FormSession
         members,
         input,
         stage,
-        allowed_splits: vec![SplitMethod::Equal, SplitMethod::Ratio, SplitMethod::Amounts],
+        allowed_splits: vec![
+            SplitMethod::Share(ShareSplit::Equal),
+            SplitMethod::Share(ShareSplit::Ratio),
+            SplitMethod::Amounts,
+        ],
         change: None,
     }
 }
@@ -206,7 +210,7 @@ fn 比率の末尾の0は確認と公開投稿で省き_負担額と増減は丸
     let input = expense(|f| {
         f.amount = "1".into();
         f.participants = vec!["M-1".into(), "M-2".into()];
-        f.split = Some(SplitMethod::Ratio);
+        f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
         f.ratios = [("M-1".into(), "0.50".into()), ("M-2".into(), "1.00".into())].into();
     });
     let preview = calculate(&input, &members()).unwrap();
@@ -246,7 +250,7 @@ fn 訂正フォームの準備を保存しても_入力画面と訂正内容の�
         (
             expense(|f| {
                 f.amount = "1201".into();
-                f.split = Some(SplitMethod::Ratio);
+                f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
                 f.ratios = [
                     ("M-1".into(), "0.5".into()),
                     ("M-2".into(), "1".into()),
@@ -310,10 +314,10 @@ fn 訂正フォームの準備を保存しても_入力画面と訂正内容の�
     }
 }
 #[test]
-fn existing_exact_calculator_handles_ratios_zero_and_amount_mismatch() {
+fn 比率を正確に計算し個別金額の零円を許し不正な配分を拒む() {
     let mut i = input();
     let f = form_of(&mut i);
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = [
         ("M-1".into(), "0.5".into()),
         ("M-2".into(), "1".into()),
@@ -495,13 +499,13 @@ fn discard_replace_and_confirm_have_one_winner_in_each_order() {
 }
 
 #[test]
-fn five_numeric_labels_fit_and_m1_session_keeps_its_original_split_candidates() {
+fn 五人分の数値欄を表示し旧版の準備では均等だけを候補に残す() {
     let mut m = members();
     m.extend((4..=5).map(|i| member(i, &"😀".repeat(32))));
     let mut i = input();
     let f = form_of(&mut i);
     f.participants = m.iter().map(|m| m.id().as_str().into()).collect();
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     let mut s = session(m, i, Stage::Ratio);
     s.guard = Some(guard("draft", 1));
     let form = ui::modal(&s).unwrap();
@@ -519,7 +523,7 @@ fn five_numeric_labels_fit_and_m1_session_keeps_its_original_split_candidates() 
     old.as_object_mut().unwrap().remove("allowed_splits");
     let old = roomshare_persistence::record::session_from_json(&old.to_string(), s.guild, s.actor)
         .unwrap();
-    assert_eq!(old.allowed_splits, [SplitMethod::Equal]);
+    assert_eq!(old.allowed_splits, [SplitMethod::Share(ShareSplit::Equal)]);
     let modal = ui::modal(&old).unwrap();
     assert_eq!(
         modal["components"][4]["component"]["options"]
@@ -531,14 +535,14 @@ fn five_numeric_labels_fit_and_m1_session_keeps_its_original_split_candidates() 
 }
 
 #[test]
-fn long_exact_fractions_use_embeds_without_truncating_a_persons_amounts() {
+fn 長い分数は埋め込みに表示し全員の負担額と増減を省略しない() {
     let mut people = members();
     people.extend((4..=5).map(|i| member(i, &format!("利用者{i}"))));
     let mut i = input();
     let f = form_of(&mut i);
     f.amount = "9".repeat(100);
     f.participants = people.iter().map(|m| m.id().as_str().into()).collect();
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = people
         .iter()
         .enumerate()
@@ -636,7 +640,7 @@ fn 公開投稿は整数部だけ桁区切りにし分子分母は区切らず�
     let f = form_of(&mut i);
     f.amount = "1001".into();
     f.participants = vec!["M-1".into(), "M-2".into()];
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = [("M-1".into(), "1".into()), ("M-2".into(), "1002".into())].into();
     let r = receipt(calculate(&i, &members()).unwrap(), 1000, Delivery::Sent);
     let post = ui::public_post(&r, actor("1")).unwrap();
@@ -658,7 +662,7 @@ fn 確認は桁区切りの負担額を示し修正と破棄を別行にする()
     let c = state.prepare(draft.guard(), &members(), at(2)).unwrap();
     let mut s = session(members(), input(), Stage::Basic);
     s.guard = Some(draft.guard().clone());
-    s.allowed_splits = vec![SplitMethod::Equal];
+    s.allowed_splits = vec![SplitMethod::Share(ShareSplit::Equal)];
     let form = ui::modal(&s).unwrap();
     assert_eq!(
         form["components"][2]["component"]["options"][0]["label"],
@@ -688,7 +692,7 @@ fn 訂正確認の全ページは詳細と理由を修正行に保ち最終ペ�
     f.description = "説".repeat(1000);
     f.amount = "9".repeat(100);
     f.participants = people.iter().map(|m| m.id().as_str().into()).collect();
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = [
         ("M-1".into(), "9".repeat(100)),
         ("M-2".into(), format!("0.{}1", "0".repeat(98))),
@@ -747,7 +751,7 @@ fn 訂正確認の全ページは詳細と理由を修正行に保ち最終ペ�
     let mut s = session(people, new, Stage::Basic);
     s.change = Some(change.clone());
     s.guard = Some(g.clone());
-    s.allowed_splits = vec![SplitMethod::Ratio];
+    s.allowed_splits = vec![SplitMethod::Share(ShareSplit::Ratio)];
     let mut all = String::new();
     let mut page = 0;
     loop {

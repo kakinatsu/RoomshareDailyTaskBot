@@ -11,7 +11,7 @@ use roomshare_application::error::invalid_data;
 use roomshare_application::record::*;
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordFamily;
 use roomshare_domain::revision::EventSeq;
 use roomshare_persistence::record::ExpenseInputBody;
@@ -252,7 +252,7 @@ fn validates_inputs_and_keeps_large_integer_effects_exact() {
 }
 
 #[test]
-fn correction_form_only_accepts_amount_and_adjustment_reason_and_keeps_origin() {
+fn 残高調整の訂正フォームは金額と調整理由だけを受け取り元の対象を保つ() {
     let first = event(1, None, input("100"), false);
     let second = event(2, Some(&first), input("150"), false);
     let s = FormSession {
@@ -266,7 +266,7 @@ fn correction_form_only_accepts_amount_and_adjustment_reason_and_keeps_origin() 
         members: members(),
         input: input("150"),
         stage: Stage::Basic,
-        allowed_splits: vec![SplitMethod::Equal],
+        allowed_splits: vec![SplitMethod::Share(ShareSplit::Equal)],
         change: second.receipt().unwrap().change().cloned(),
     };
     let modal = ui::modal(&s).unwrap();

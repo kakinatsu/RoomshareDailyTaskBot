@@ -7,7 +7,7 @@ use super::*;
 use crate::draft::{ConfirmationId, DraftGuard, RequestKey};
 use crate::error::BotError;
 use crate::record::{calculate, Delivery, Receipt, ReceiptKind, RecordForm};
-use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordKey, RecordNo};
 use roomshare_domain::revision::{EventSeq, Revision};
 use roomshare_domain::settlement::SettlementStatus;
@@ -52,7 +52,7 @@ fn expense(seq: u64, amount: &str, members: &[Member]) -> LedgerEvent {
         amount: amount.into(),
         payer: "M-1".into(),
         participants: vec!["M-1".into(), "M-2".into()],
-        split: Some(SplitMethod::Equal),
+        split: Some(SplitMethod::Share(ShareSplit::Equal)),
         ..ExpenseForm::default()
     });
     let receipt = Receipt {

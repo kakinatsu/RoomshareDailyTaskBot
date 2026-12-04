@@ -15,7 +15,7 @@ use roomshare_application::record::*;
 use roomshare_application::settlement::flow::PostStatus;
 use roomshare_application::settlement::{Plan, Settlement};
 use roomshare_domain::change::ChangeIntent;
-use roomshare_domain::expense::SplitMethod;
+use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
 use roomshare_domain::{ExactAmount, SettlementId};
@@ -45,9 +45,9 @@ fn expense(
         f.payer = payer.into();
         f.participants = participants.iter().map(|s| s.to_string()).collect();
         f.split = Some(if weights.is_empty() {
-            SplitMethod::Equal
+            SplitMethod::Share(ShareSplit::Equal)
         } else {
-            SplitMethod::Ratio
+            SplitMethod::Share(ShareSplit::Ratio)
         });
         f.ratios = participants
             .iter()

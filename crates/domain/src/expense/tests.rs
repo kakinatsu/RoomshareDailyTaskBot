@@ -1,4 +1,5 @@
 use super::*;
+use crate::expense::ShareSplit;
 
 fn m(n: u64) -> MemberId {
     MemberId::parse(&format!("M-{n}")).unwrap()
@@ -14,7 +15,7 @@ fn form() -> ExpenseForm {
         amount: "1000".into(),
         payer: "M-1".into(),
         participants: vec!["M-1".into(), "M-2".into(), "M-3".into()],
-        split: Some(SplitMethod::Equal),
+        split: Some(SplitMethod::Share(ShareSplit::Equal)),
         ..ExpenseForm::default()
     }
 }
@@ -25,11 +26,9 @@ fn terms_err(e: TermsError) -> Result<Expense, ExpenseInputError> {
 
 #[test]
 fn 変動型は設定額を持たないため検証用の1円で均等と比率の人と配分を確かめる() {
-    use crate::billing::VariableSplit;
-
     for (split, expected) in [
-        (SplitMethod::Equal, Ok(VariableSplit::Equal)),
-        (SplitMethod::Ratio, Ok(VariableSplit::Ratio)),
+        (SplitMethod::Share(ShareSplit::Equal), Ok(ShareSplit::Equal)),
+        (SplitMethod::Share(ShareSplit::Ratio), Ok(ShareSplit::Ratio)),
     ] {
         let mut input = form();
         input.amount.clear();
@@ -70,7 +69,7 @@ fn 変動型でも件名と人と比率の不正は拒み個別金額と未選�
         ),
         (
             ExpenseForm {
-                split: Some(SplitMethod::Ratio),
+                split: Some(SplitMethod::Share(ShareSplit::Ratio)),
                 ..form()
             },
             Err(TermsError::Ratios.into()),
@@ -144,7 +143,7 @@ fn 並びは候補の順() {
 #[test]
 fn 比率と金額で分ける() {
     let mut f = form();
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = [("M-1", "0.5"), ("M-2", "1"), ("M-3", "1.5")]
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .into();
@@ -256,7 +255,7 @@ fn 誤りは説明_件名_候補_分け方_合計の順に一つだけ返す() {
     };
     assert_eq!(f.validate(&members()), terms_err(TermsError::Split));
     let f = ExpenseForm {
-        split: Some(SplitMethod::Equal),
+        split: Some(SplitMethod::Share(ShareSplit::Equal)),
         ..f
     };
     assert_eq!(f.validate(&members()), terms_err(TermsError::Participants));
@@ -283,7 +282,7 @@ fn 訂正の内容が同じかを比べる() {
     assert_eq!(f.is_unchanged_from(&before), Ok(false));
     // 比率 1:1:1 は均等と同じ負担でも、分け方が違うので変更あり。
     let mut f = form();
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = [("M-1", "1"), ("M-2", "1"), ("M-3", "1")]
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .into();
@@ -310,7 +309,7 @@ fn delta_sum(f: &ExpenseForm) -> ExactAmount {
 fn 増減を全員分足すと0になる() {
     let mut f = form();
     assert!(delta_sum(&f).is_zero());
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = rows(&[("M-1", "1"), ("M-2", "2"), ("M-3", "4")]);
     assert!(delta_sum(&f).is_zero());
     f.payer = "M-2".into();
@@ -323,7 +322,7 @@ fn 比率や金額でも負担しない支払者は負担0で並ぶ() {
     let mut f = form();
     f.payer = "M-3".into();
     f.participants = vec!["M-1".into(), "M-2".into()];
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.ratios = rows(&[("M-1", "1"), ("M-2", "3")]);
     assert_eq!(
         lines(&f),
@@ -369,7 +368,7 @@ fn 形の誤った人のidは候補の確認のあとで拒む() {
 #[test]
 fn 条件の誤りは比率_人の選び方_合計_支払者_一致の順() {
     let mut f = form();
-    f.split = Some(SplitMethod::Ratio);
+    f.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     f.participants = vec!["M-1".into(), "M-1".into()];
     f.ratios = rows(&[("M-1", "x")]);
     f.amount = "0".into();
@@ -398,7 +397,7 @@ fn 訂正の比べ方の細部() {
     assert_eq!(f.is_unchanged_from(&before), Ok(false));
     // 比率は読んだあとの値で比べる。
     let mut before = form();
-    before.split = Some(SplitMethod::Ratio);
+    before.split = Some(SplitMethod::Share(ShareSplit::Ratio));
     before.ratios = rows(&[("M-1", "1"), ("M-2", "1"), ("M-3", "2")]);
     let mut f = before.clone();
     f.ratios = rows(&[("M-1", "1.0"), ("M-2", "1"), ("M-3", "2.00")]);

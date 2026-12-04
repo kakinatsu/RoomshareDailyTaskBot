@@ -6,7 +6,7 @@ use crate::ids::{ChannelId, GuildId, SessionId};
 use crate::ledger::{Journal, LedgerEvent};
 use crate::record::{self, AppResult, Delivery, Member, Preview, Receipt, ReceiptKind, RecordForm};
 use roomshare_domain::billing::*;
-use roomshare_domain::expense::{ExpenseForm, SplitMethod};
+use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
@@ -22,12 +22,10 @@ pub enum BillingKind {
 
 impl BillingKind {
     pub fn allowed_splits(self) -> Vec<SplitMethod> {
+        let shares = ShareSplit::ALL.into_iter().map(SplitMethod::Share);
         match self {
-            Self::Fixed => vec![SplitMethod::Equal, SplitMethod::Ratio, SplitMethod::Amounts],
-            Self::Variable => VariableSplit::ALL
-                .into_iter()
-                .map(SplitMethod::from)
-                .collect(),
+            Self::Fixed => shares.chain([SplitMethod::Amounts]).collect(),
+            Self::Variable => shares.collect(),
         }
     }
 }
@@ -118,7 +116,7 @@ pub struct VariableTerms {
     description: String,
     payer: String,
     participants: Vec<String>,
-    split: VariableSplit,
+    split: ShareSplit,
     ratios: BTreeMap<String, String>,
     people: Vec<crate::record::Person>,
 }
@@ -155,7 +153,7 @@ impl VariableTerms {
             description: self.description.clone(),
             payer: self.payer.clone(),
             participants: self.participants.clone(),
-            split: Some(self.split.into()),
+            split: Some(SplitMethod::Share(self.split)),
             ratios: self.ratios.clone(),
             ..ExpenseForm::default()
         }

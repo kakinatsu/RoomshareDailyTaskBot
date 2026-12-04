@@ -1,43 +1,11 @@
-use crate::expense::SplitMethod;
 use crate::time::Timestamp;
 use chrono::{Datelike, FixedOffset, Months, NaiveDate, TimeZone};
 use std::fmt;
 use std::num::NonZeroU64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VariableSplit {
-    Equal,
-    Ratio,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VariableSplitError {
     Amounts,
-}
-
-impl VariableSplit {
-    pub const ALL: [Self; 2] = [Self::Equal, Self::Ratio];
-}
-
-impl TryFrom<SplitMethod> for VariableSplit {
-    type Error = VariableSplitError;
-
-    fn try_from(value: SplitMethod) -> Result<Self, Self::Error> {
-        match value {
-            SplitMethod::Equal => Ok(Self::Equal),
-            SplitMethod::Ratio => Ok(Self::Ratio),
-            SplitMethod::Amounts => Err(VariableSplitError::Amounts),
-        }
-    }
-}
-
-impl From<VariableSplit> for SplitMethod {
-    fn from(value: VariableSplit) -> Self {
-        match value {
-            VariableSplit::Equal => Self::Equal,
-            VariableSplit::Ratio => Self::Ratio,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

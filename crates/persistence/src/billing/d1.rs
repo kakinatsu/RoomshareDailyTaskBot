@@ -20,6 +20,7 @@ use roomshare_application::ids::{ChannelId, MessageId};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::flow::RecordStore;
 use roomshare_application::record::{Delivery, FormSession};
+use roomshare_domain::expense::ShareSplit;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
 use roomshare_domain::time::Timestamp;
@@ -489,14 +490,14 @@ impl BillingFlowStore for D1Accounting {
                 .as_str()
                 .to_owned();
             let weight = match form.split {
-                Some(roomshare_domain::expense::SplitMethod::Ratio) => Some(
+                Some(roomshare_domain::expense::SplitMethod::Share(ShareSplit::Ratio)) => Some(
                     roomshare_domain::ExactAmount::parse_ratio_input(read(
                         form.ratios.get(id.as_str()),
                     )?)
                     .map_err(|_| invalid())?,
                 ),
                 Some(
-                    roomshare_domain::expense::SplitMethod::Equal
+                    roomshare_domain::expense::SplitMethod::Share(ShareSplit::Equal)
                     | roomshare_domain::expense::SplitMethod::Amounts,
                 )
                 | None => None,
@@ -517,8 +518,8 @@ impl BillingFlowStore for D1Accounting {
                     .to_string(),
                 ),
                 Some(
-                    roomshare_domain::expense::SplitMethod::Equal
-                    | roomshare_domain::expense::SplitMethod::Ratio,
+                    roomshare_domain::expense::SplitMethod::Share(ShareSplit::Equal)
+                    | roomshare_domain::expense::SplitMethod::Share(ShareSplit::Ratio),
                 )
                 | None => None,
             };
