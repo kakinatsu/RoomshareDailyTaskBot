@@ -10,7 +10,7 @@ use roomshare_application::draft::{ConfirmationId, ConfirmationStatus, DraftGuar
 use roomshare_application::error::{
     AppError, ChangeError, FormError, MembersError, SettlementError, StorageError,
 };
-use roomshare_application::ids::{GuildId, MessageId, SessionId};
+use roomshare_application::ids::{GuildId, SessionId};
 use roomshare_application::ledger::{self, Journal, LedgerEvent};
 use roomshare_application::record::delivery::{PostOutcome, PublicPost, RecordPostStore};
 use roomshare_application::record::flow::{History, Lookup, Operation, RecordStore};
@@ -153,10 +153,9 @@ impl D1Accounting {
     pub(crate) async fn persist_event_delivery(
         &self,
         id: &str,
-        outcome: PostOutcome,
+        status: &'static str,
         message: Option<&str>,
     ) -> AppResult<()> {
-        let status = super::post_outcome_code(outcome);
         self.sql("UPDATE ledger_posts SET status=?1,message_id=?2 WHERE guild=?3 AND seq=(SELECT seq FROM ledger_events WHERE guild=?3 AND confirmation=?4) AND status='sending'",&[status.into(),null(message),self.g(),id.into()])?.run().await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?;
         Ok(())
     }
@@ -478,18 +477,10 @@ impl RecordPostStore for D1Accounting {
     async fn claim_event(&self, id: &ConfirmationId, record: &RecordKey) -> AppResult<bool> {
         Ok(self.sql("UPDATE ledger_posts SET status='sending' WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND record=?3) AND status='pending' AND NOT EXISTS(SELECT 1 FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE p.guild=?1 AND e.record=?3 AND p.seq<ledger_posts.seq AND p.status!='sent') RETURNING seq",&[self.g(),id.as_str().into(),record.as_str().into()])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
     }
-    async fn event_delivered(
-        &self,
-        id: &ConfirmationId,
-        outcome: PostOutcome,
-        message: Option<MessageId>,
-    ) -> AppResult<()> {
-        self.persist_event_delivery(
-            id.as_str(),
-            outcome,
-            message.map(|value| value.to_string()).as_deref(),
-        )
-        .await
+    async fn event_delivered(&self, id: &ConfirmationId, outcome: PostOutcome) -> AppResult<()> {
+        let (status, message) = super::post_outcome_fields(outcome);
+        self.persist_event_delivery(id.as_str(), status, message.as_deref())
+            .await
     }
 }
 

@@ -52,6 +52,10 @@ snowflake_id!(
     InteractionId
 );
 snowflake_id!(MessageId);
+snowflake_id!(
+    /// 公開先が成功以外の応答に含めた ID。公開済みの投稿を指すものとしては扱わない。
+    FailureResponseId
+);
 
 /// URL で使える Base64（パディングなし）の文字。
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -122,6 +126,26 @@ mod tests {
         );
         for bad in ["", "0", "0123", "12a", "18446744073709551616", "-1", " 1"] {
             assert_eq!(ChannelId::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn 拒否応答の識別子は投稿識別子と同じ形式だけを保持する() {
+        for (value, expected) in [
+            ("123", Some("123")),
+            ("18446744073709551615", Some("18446744073709551615")),
+            ("", None),
+            ("0", None),
+            ("0123", None),
+            ("18446744073709551616", None),
+        ] {
+            assert_eq!(
+                FailureResponseId::parse(value)
+                    .map(|id| id.to_string())
+                    .as_deref(),
+                expected,
+                "{value:?}"
+            );
         }
     }
 

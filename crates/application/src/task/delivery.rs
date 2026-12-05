@@ -21,7 +21,7 @@ pub struct PostState {
 
 #[expect(async_fn_in_trait, reason = "保存先の非同期処理に Send を要求しない")]
 pub trait TaskPostStore {
-    /// 公開投稿の状態。行がなければ `None`。
+    /// このタスクの公開投稿の状態がまだなければ `None`。
     async fn post(&self, task: &TaskId) -> Result<Option<PostState>, StoreError>;
     /// 公開投稿の鍵を取る。ほかの整理が持っていれば `false`。
     async fn claim(
@@ -38,13 +38,16 @@ pub trait TaskPostStore {
         now: Timestamp,
     ) -> Result<bool, StoreError>;
     async fn release(&self, task: &TaskId, token: &SessionId) -> Result<(), StoreError>;
+    /// 投稿した応答で受け取ったか、応答を失って探し直したメッセージを記録する。
     async fn record_message(
         &self,
         task: &TaskId,
         token: &SessionId,
         message: MessageId,
     ) -> Result<(), StoreError>;
+    /// 削除の結果、投稿がないと確認できたら、メッセージと公開済みの版を忘れる。
     async fn forget_deleted(&self, task: &TaskId, token: &SessionId) -> Result<(), StoreError>;
+    /// 投稿が見当たらなければメッセージを忘れる。公開済みの版は残す。
     async fn forget_missing(&self, task: &TaskId, token: &SessionId) -> Result<(), StoreError>;
     /// 送る前に試行を保存し、応答を失ったときも投稿を探し直せるようにする。
     async fn begin_post(
@@ -55,6 +58,7 @@ pub trait TaskPostStore {
         channel: ChannelId,
         now: Timestamp,
     ) -> Result<(), StoreError>;
+    /// 投稿が断られて届いていないと分かったときだけ、不明の状態を解く。
     async fn post_refused(&self, task: &TaskId, token: &SessionId) -> Result<(), StoreError>;
     /// 投稿後にタスクが変わっていれば、整理待ちのまま残す。
     async fn published(

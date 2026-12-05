@@ -255,6 +255,40 @@ impl RuleRow {
     }
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+fn billing_post_outcome_fields(
+    outcome: roomshare_application::billing::delivery::BillingPostOutcome,
+) -> (&'static str, Option<String>) {
+    use roomshare_application::billing::delivery::BillingPostOutcome;
+    match outcome {
+        BillingPostOutcome::Sent { message_id } => ("sent", message_id.map(|id| id.to_string())),
+        BillingPostOutcome::Failed { response_id } => {
+            ("failed", response_id.map(|id| id.to_string()))
+        }
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn billing_request_post(
+    delivery: roomshare_application::record::Delivery,
+    id: Option<&str>,
+) -> AppResult<roomshare_application::billing::BillingRequestPost> {
+    use roomshare_application::billing::BillingRequestPost;
+    use roomshare_application::ids::{FailureResponseId, MessageId};
+    use roomshare_application::record::Delivery;
+    match delivery {
+        Delivery::Sent => Ok(BillingRequestPost::Published {
+            message_id: id.map(|id| read(MessageId::parse(id))).transpose()?,
+        }),
+        Delivery::Pending | Delivery::Sending | Delivery::Failed => {
+            if let Some(id) = id {
+                read(FailureResponseId::parse(id))?;
+            }
+            Ok(BillingRequestPost::Unpublished)
+        }
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub mod d1;
 
@@ -272,5 +306,68 @@ fn parse_kind(text: &str) -> AppResult<BillingKind> {
         "fixed" => Ok(BillingKind::Fixed),
         "variable" => Ok(BillingKind::Variable),
         _ => Err(invalid()),
+    }
+}
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::{billing_post_outcome_fields, billing_request_post, invalid};
+    use roomshare_application::billing::{delivery::BillingPostOutcome, BillingRequestPost};
+    use roomshare_application::ids::{FailureResponseId, MessageId};
+    use roomshare_application::record::Delivery;
+
+    #[test]
+    fn 登録依頼の拒否応答の識別子を公開済みの投稿として読み戻さない() {
+        for (delivery, id, expected) in [
+            (
+                Delivery::Failed,
+                Some("123"),
+                Ok(BillingRequestPost::Unpublished),
+            ),
+            (Delivery::Failed, Some("invalid"), Err(invalid())),
+            (
+                Delivery::Sent,
+                Some("123"),
+                Ok(BillingRequestPost::Published {
+                    message_id: MessageId::parse("123"),
+                }),
+            ),
+            (
+                Delivery::Sent,
+                None,
+                Ok(BillingRequestPost::Published { message_id: None }),
+            ),
+        ] {
+            assert_eq!(billing_request_post(delivery, id), expected);
+        }
+    }
+
+    #[test]
+    fn 定期支払いの登録通知と登録依頼は拒否応答の識別子を失敗として保存する() {
+        for (outcome, status, id) in [
+            (
+                BillingPostOutcome::Sent {
+                    message_id: MessageId::parse("123"),
+                },
+                "sent",
+                Some("123"),
+            ),
+            (BillingPostOutcome::Sent { message_id: None }, "sent", None),
+            (
+                BillingPostOutcome::Failed {
+                    response_id: FailureResponseId::parse("456"),
+                },
+                "failed",
+                Some("456"),
+            ),
+            (
+                BillingPostOutcome::Failed { response_id: None },
+                "failed",
+                None,
+            ),
+        ] {
+            let (stored_status, stored_id) = billing_post_outcome_fields(outcome);
+            assert_eq!((stored_status, stored_id.as_deref()), (status, id));
+        }
     }
 }

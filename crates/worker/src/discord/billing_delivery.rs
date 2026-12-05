@@ -1,18 +1,18 @@
 use crate::{configuration::var, discord::client};
 use roomshare_application::billing::{
     delivery::{
-        BillingPostStore, BillingRequestOutcome, BillingRequestPhase, BillingRequestStore,
-        BillingResultView,
+        BillingPostOutcome, BillingPostStore, BillingRequestOutcome, BillingRequestPhase,
+        BillingRequestStore, BillingResultDelivery, BillingResultView,
     },
     flow::PostDelivery,
-    BillingStore,
+    BillingRequestPost, BillingStore,
 };
-use roomshare_application::ids::{ChannelId, GuildId, MessageId};
+use roomshare_application::ids::{ChannelId, FailureResponseId, GuildId, MessageId};
 use roomshare_application::record::{delivery::PostOutcome, query::AccountingReadStore};
 use roomshare_domain::billing::OccurrenceState;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::error::{Problem, UiResult};
-use serde_json::json;
+use serde_json::{json, Value};
 use worker::{Env, Method};
 
 pub(crate) struct Delivery<'a, S> {
@@ -40,11 +40,16 @@ impl<S: BillingStore + BillingPostStore + BillingRequestStore + AccountingReadSt
     }
 }
 
-fn post_outcome(status: u16) -> PostOutcome {
+fn billing_post_outcome(status: u16, response: &Value) -> BillingPostOutcome {
+    let id = response["id"].as_str();
     if (200..300).contains(&status) {
-        PostOutcome::Sent
+        BillingPostOutcome::Sent {
+            message_id: id.and_then(MessageId::parse),
+        }
     } else {
-        PostOutcome::Failed
+        BillingPostOutcome::Failed {
+            response_id: id.and_then(FailureResponseId::parse),
+        }
     }
 }
 
@@ -88,11 +93,7 @@ pub(crate) async fn deliver_rules(
         .await;
         if let Ok((status, body)) = result {
             store
-                .billing_post_delivered(
-                    rule.no,
-                    post_outcome(status),
-                    body["id"].as_str().and_then(MessageId::parse),
-                )
+                .billing_post_delivered(rule.no, billing_post_outcome(status, &body))
                 .await?;
         }
     }
@@ -150,16 +151,15 @@ pub(crate) async fn deliver_endings(
         )
         .await;
         if let Ok((status, response)) = result {
-            let outcome = post_outcome(status);
+            let outcome = if (200..300).contains(&status) {
+                PostOutcome::Sent {
+                    message_id: response["id"].as_str().and_then(MessageId::parse),
+                }
+            } else {
+                PostOutcome::Failed
+            };
             store
-                .billing_ending_post_delivered(
-                    post.rule,
-                    outcome,
-                    match outcome {
-                        PostOutcome::Sent => response["id"].as_str().and_then(MessageId::parse),
-                        PostOutcome::Failed => None,
-                    },
-                )
+                .billing_ending_post_delivered(post.rule, outcome)
                 .await?;
         }
     }
@@ -185,12 +185,9 @@ pub(crate) async fn deliver_requests(
             .find(|r| r.no == row.occurrence.rule)
             .ok_or_else(view::unavailable)?;
         let o = row.occurrence;
-        let phase = if row.delivery == roomshare_application::record::Delivery::Sent {
-            BillingRequestPhase::UpdateResult
-        } else {
-            BillingRequestPhase::Publish
-        };
-        if phase == BillingRequestPhase::Publish && rule.ending.is_some_and(|last| o.month > last) {
+        if row.post == BillingRequestPost::Unpublished
+            && rule.ending.is_some_and(|last| o.month > last)
+        {
             continue;
         }
         let (state, key) = store.request_state(o.rule, o.month).await?;
@@ -239,14 +236,22 @@ pub(crate) async fn deliver_requests(
             };
             (view::request_result(rule, o, resolution)?, result_view)
         };
-        let (method, endpoint) = match phase {
-            BillingRequestPhase::Publish => (Method::Post, format!("channels/{channel}/messages")),
-            BillingRequestPhase::UpdateResult => {
+        let (phase, method, endpoint) = match row.post {
+            BillingRequestPost::Unpublished => (
+                BillingRequestPhase::Publish,
+                Method::Post,
+                format!("channels/{channel}/messages"),
+            ),
+            BillingRequestPost::Published { message_id } => {
                 body["allowed_mentions"] = json!({"parse":[]});
-                let Some(id) = row.message_id else {
+                let Some(id) = message_id else {
                     continue;
                 };
-                (Method::Patch, format!("channels/{channel}/messages/{id}"))
+                (
+                    BillingRequestPhase::UpdateResult,
+                    Method::Patch,
+                    format!("channels/{channel}/messages/{id}"),
+                )
             }
         };
         if !store.claim_billing_request(o, phase).await? {
@@ -255,15 +260,18 @@ pub(crate) async fn deliver_requests(
         if let Ok((status, response)) =
             client::json_request(method, &endpoint, &token, Some(&body)).await
         {
-            let outcome = post_outcome(status);
             let delivered = match phase {
-                BillingRequestPhase::Publish => BillingRequestOutcome::Published(
-                    outcome,
-                    response["id"].as_str().and_then(MessageId::parse),
-                ),
-                BillingRequestPhase::UpdateResult => {
-                    BillingRequestOutcome::ResultUpdated(outcome, result_view)
+                BillingRequestPhase::Publish => {
+                    BillingRequestOutcome::Publish(billing_post_outcome(status, &response))
                 }
+                BillingRequestPhase::UpdateResult => BillingRequestOutcome::UpdateResult {
+                    delivery: if (200..300).contains(&status) {
+                        BillingResultDelivery::Updated
+                    } else {
+                        BillingResultDelivery::Failed
+                    },
+                    view: result_view,
+                },
             };
             store.billing_request_sent(o, delivered).await?;
         }

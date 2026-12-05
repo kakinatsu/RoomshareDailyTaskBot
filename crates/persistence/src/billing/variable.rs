@@ -1,6 +1,7 @@
 use super::*;
 use roomshare_application::billing::delivery::{
-    BillingRequestOutcome, BillingRequestPhase, BillingRequestStore, BillingResultView,
+    BillingRequestOutcome, BillingRequestPhase, BillingRequestStore, BillingResultDelivery,
+    BillingResultView,
 };
 use roomshare_application::billing::flow::{
     ConfirmSkipOutcome, ConfirmSkipRequest, SkipConfirmation, SkipSource,
@@ -26,11 +27,10 @@ impl RequestRow {
                 month: BillingMonth::parse(&self.month).map_err(|_| invalid())?,
                 interval: IntervalMonths::new(self.interval_months).map_err(|_| invalid())?,
             },
-            delivery: crate::record::delivery(&self.status)?,
-            message_id: self
-                .message_id
-                .map(|id| read(roomshare_application::ids::MessageId::parse(&id)))
-                .transpose()?,
+            post: crate::billing::billing_request_post(
+                crate::record::delivery(&self.status)?,
+                self.message_id.as_deref(),
+            )?,
         })
     }
 }
@@ -303,24 +303,33 @@ impl BillingRequestStore for D1Accounting {
         o: BillingOccurrence,
         outcome: BillingRequestOutcome,
     ) -> AppResult<()> {
-        let (query, outcome, value) = match outcome {
-            BillingRequestOutcome::ResultUpdated(outcome, view) => (
-                // 登録のPATCH中に取消と請求なしが確定したら、古い配送結果で完了にせず再整理する。
-                "UPDATE billing_requests SET result_status=CASE WHEN EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3)=?5 THEN ?4 ELSE 'pending' END WHERE guild=?1 AND rule=?2 AND month=?3",
-                outcome,
-                number(u64::from(view == BillingResultView::NoCharge))?,
-            ),
-            BillingRequestOutcome::Published(outcome, message) => (
-                "UPDATE billing_requests SET status=?4,message_id=?5 WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sending'",
-                outcome,
-                null(message.map(|value| value.to_string())),
-            ),
+        let (query, status, value) = match outcome {
+            BillingRequestOutcome::UpdateResult { delivery, view } => {
+                let status = match delivery {
+                    BillingResultDelivery::Updated => "sent",
+                    BillingResultDelivery::Failed => "failed",
+                };
+                (
+                    // 登録のPATCH中に取消と請求なしが確定したら、古い配送結果で完了にせず再整理する。
+                    "UPDATE billing_requests SET result_status=CASE WHEN EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3)=?5 THEN ?4 ELSE 'pending' END WHERE guild=?1 AND rule=?2 AND month=?3",
+                    status,
+                    number(u64::from(view == BillingResultView::NoCharge))?,
+                )
+            }
+            BillingRequestOutcome::Publish(outcome) => {
+                let (status, message) = crate::billing::billing_post_outcome_fields(outcome);
+                (
+                    "UPDATE billing_requests SET status=?4,message_id=?5 WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sending'",
+                    status,
+                    null(message),
+                )
+            }
         };
         let args = [
             self.g(),
             number(o.rule.get())?,
             o.month.to_string().into(),
-            crate::record::post_outcome_code(outcome).into(),
+            status.into(),
             value,
         ];
         self.sql(query, &args)?.run().await.map_err(|_| unknown())?;

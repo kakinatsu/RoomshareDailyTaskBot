@@ -1,0 +1,7 @@
+error[E0559]: variant `BillingRequestOutcome::UpdateResult` has no field named `message_id`
+  --> tests/compile_fail/result_update_with_message_id.rs:10:9
+   |
+10 |         message_id: MessageId::parse("123"),
+   |         ^^^^^^^^^^ `BillingRequestOutcome::UpdateResult` does not have this field
+   |
+   = note: all struct fields are already assigned

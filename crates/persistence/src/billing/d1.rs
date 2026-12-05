@@ -5,7 +5,7 @@ use crate::d1::number;
 use crate::record::d1::D1Accounting;
 use crate::record::tables::{DraftRow, ExpenseRow};
 use crate::record::{json, millis, parse};
-use roomshare_application::billing::delivery::BillingPostStore;
+use roomshare_application::billing::delivery::{BillingPostOutcome, BillingPostStore};
 use roomshare_application::billing::flow::{
     BillingFlowStore, BillingRoster, ConfirmSkipOutcome, ConfirmSkipRequest, CreateBillingRequest,
     CreateRuleOutcome, DiscardBillingRequest, DiscardOutcome, DraftSlot, EndBillingRequest,
@@ -117,10 +117,10 @@ impl BillingPostStore for D1Accounting {
     async fn billing_post_delivered(
         &self,
         no: BillingRuleNo,
-        outcome: PostOutcome,
-        message: Option<MessageId>,
+        outcome: BillingPostOutcome,
     ) -> AppResult<()> {
-        self.sql("UPDATE billing_rule_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",&[self.g(),number(no.get())?,crate::record::post_outcome_code(outcome).into(),null(message.map(|value| value.to_string()))])?.run().await.map_err(|_|unknown())?;
+        let (status, message) = super::billing_post_outcome_fields(outcome);
+        self.sql("UPDATE billing_rule_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",&[self.g(),number(no.get())?,status.into(),null(message)])?.run().await.map_err(|_|unknown())?;
         Ok(())
     }
     async fn pending_billing_ending_posts(&self) -> AppResult<Vec<BillingEndingPost>> {
@@ -166,15 +166,15 @@ impl BillingPostStore for D1Accounting {
         &self,
         no: BillingRuleNo,
         outcome: PostOutcome,
-        message: Option<MessageId>,
     ) -> AppResult<()> {
+        let (status, message) = crate::record::post_outcome_fields(outcome);
         self.sql(
             "UPDATE billing_rule_ending_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",
             &[
                 self.g(),
                 number(no.get())?,
-                crate::record::post_outcome_code(outcome).into(),
-                null(message.map(|value| value.to_string())),
+                status.into(),
+                null(message),
             ],
         )?
         .run()

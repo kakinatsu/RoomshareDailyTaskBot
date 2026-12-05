@@ -128,23 +128,22 @@ pub(crate) async fn deliver_record(
             Some(&payload),
         )
         .await;
-        let (outcome, message) = match &result {
-            Ok((status, body)) if (200..300).contains(status) => (
-                PostOutcome::Sent,
-                body["id"].as_str().and_then(MessageId::parse),
-            ),
+        let outcome = match &result {
+            Ok((status, body)) if (200..300).contains(status) => PostOutcome::Sent {
+                message_id: body["id"].as_str().and_then(MessageId::parse),
+            },
             // A transport failure may have delivered: keep 'sending', never blindly retry.
             Err(_error) => return Ok(()),
-            Ok((_status, _body)) => (PostOutcome::Failed, None),
+            Ok((_status, _body)) => PostOutcome::Failed,
         };
-        store
-            .event_delivered(&row.confirmation, outcome, message)
-            .await?;
-        if outcome == PostOutcome::Failed {
-            return Ok(());
-        }
-        if index == 0 {
-            parent = ParentPost::sent(message);
+        store.event_delivered(&row.confirmation, outcome).await?;
+        match outcome {
+            PostOutcome::Sent { message_id } => {
+                if index == 0 {
+                    parent = ParentPost::sent(message_id);
+                }
+            }
+            PostOutcome::Failed => return Ok(()),
         }
     }
     crate::discord::billing_delivery::deliver_requests(store, env).await?;
