@@ -29,6 +29,21 @@ impl PostDelivery for Delivery<'_> {
     }
 }
 
+enum ParentPost {
+    NotSent,
+    SentWithId(String),
+    SentWithoutId,
+}
+
+impl ParentPost {
+    fn sent(id: Option<&str>) -> Self {
+        match id {
+            Some(id) => Self::SentWithId(id.to_owned()),
+            None => Self::SentWithoutId,
+        }
+    }
+}
+
 pub(crate) async fn deliver_record(
     application: &D1Accounting,
     record_id: &str,
@@ -44,72 +59,31 @@ pub(crate) async fn deliver_record(
         .to_string();
     let events = application.events().await?;
     let rows = application.deliveries(record_id).await?;
-    let mut parent: Option<String> = None;
+    let mut parent = ParentPost::NotSent;
     for (index, row) in rows.iter().enumerate() {
         let e = events
             .iter()
             .find(|e| e.seq().get() == row.event_seq)
             .ok_or(Problem::App(AppError::Storage(StorageError::InvalidData)))?;
-        if index == 0 {
-            parent = row.message_id.clone();
-            if row.delivery == DeliveryStatus::Sent && parent.is_none() {
-                // Before 0004 the message ID was not persisted. Discover only a matching Bot post.
-                let mut before = String::new();
-                for _ in 0..10 {
-                    let path = format!("channels/{channel}/messages?limit=100{before}");
-                    let Ok((200, body)) =
-                        client::json_request(Method::Get, &path, &token, None).await
-                    else {
-                        return Ok(());
-                    };
-                    let Some(messages) = body.as_array() else {
-                        return Ok(());
-                    };
-                    for m in messages {
-                        if m["author"]["id"] == var(env, "DISCORD_APPLICATION_ID")
-                            && m["author"]["bot"] == true
-                            && m["components"].as_array().is_some_and(|rs| {
-                                let buttons = rs
-                                    .iter()
-                                    .filter_map(|r| r["components"].as_array())
-                                    .flatten()
-                                    .collect::<Vec<_>>();
-                                buttons.len() == 1
-                                    && buttons[0]["custom_id"] == format!("v1:e:detail:{record_id}")
-                            })
-                        {
-                            if let Some(id) = m["id"].as_str().filter(|s| snowflake(s)) {
-                                parent = Some(id.into());
-                                break;
-                            }
-                        }
-                    }
-                    if parent.is_some() || messages.len() < 100 {
-                        break;
-                    }
-                    let Some(last) = messages
-                        .last()
-                        .and_then(|m| m["id"].as_str())
-                        .filter(|s| snowflake(s))
-                    else {
-                        break;
-                    };
-                    before = format!("&before={last}");
+        match row.delivery {
+            DeliveryStatus::Sent => {
+                if index == 0 {
+                    parent = ParentPost::sent(row.message_id.as_deref());
                 }
-                if let Some(id) = &parent {
-                    application.remember_parent(&row.confirmation, id).await?;
-                }
+                continue;
             }
+            DeliveryStatus::Pending => {}
+            DeliveryStatus::Sending | DeliveryStatus::Failed => return Ok(()),
         }
-        if row.delivery == DeliveryStatus::Sent {
-            continue;
-        }
-        if row.delivery != DeliveryStatus::Pending {
-            return Ok(());
-        }
-        if index > 0 && parent.is_none() {
-            return Ok(());
-        }
+        let reply_to = if index == 0 {
+            None
+        } else {
+            match &parent {
+                ParentPost::NotSent => return Ok(()),
+                ParentPost::SentWithId(id) => Some(id),
+                ParentPost::SentWithoutId => None,
+            }
+        };
         let r = e.receipt().ok_or(Problem::App(invalid_data()))?;
         // Render before claiming: a rendering failure must leave the delivery pending.
         let mut payload = if index == 0 {
@@ -117,7 +91,7 @@ pub(crate) async fn deliver_record(
         } else {
             ui::change_post(r, e.actor())?
         };
-        if let (true, Some(id)) = (index > 0, parent.as_ref()) {
+        if let Some(id) = reply_to {
             let result = client::json_request(
                 Method::Get,
                 &format!("channels/{channel}/messages/{id}"),
@@ -126,12 +100,13 @@ pub(crate) async fn deliver_record(
             )
             .await;
             match result {
-                Ok((404, _)) => {} // Confirmed deletion: independent related notice retains E-number.
-                Ok((200, _)) => {
+                Ok((404, _body)) => {}
+                Ok((200, _body)) => {
                     payload["message_reference"] = json!({"message_id":id,"channel_id":channel,"guild_id":application.guild().to_string(),"fail_if_not_exists":true});
                     payload["allowed_mentions"]["replied_user"] = json!(false);
                 }
-                _ => return Ok(()),
+                Ok((_status, _body)) => return Ok(()),
+                Err(_error) => return Ok(()),
             }
         }
         if !application
@@ -152,8 +127,8 @@ pub(crate) async fn deliver_record(
                 (true, body["id"].as_str().filter(|s| snowflake(s)))
             }
             // A transport failure may have delivered: keep 'sending', never blindly retry.
-            Err(_) => return Ok(()),
-            _ => (false, None),
+            Err(_error) => return Ok(()),
+            Ok((_status, _body)) => (false, None),
         };
         application
             .event_delivered(&row.confirmation, sent, message)
@@ -162,7 +137,7 @@ pub(crate) async fn deliver_record(
             return Ok(());
         }
         if index == 0 {
-            parent = message.map(str::to_owned);
+            parent = ParentPost::sent(message);
         }
     }
     crate::discord::billing_delivery::deliver_requests(application, env).await?;

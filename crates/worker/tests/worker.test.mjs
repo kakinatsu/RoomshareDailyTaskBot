@@ -658,25 +658,95 @@ test('Issue 79 amount correction keeps individual amounts and reason until re-en
   assert.equal(JSON.parse((await c.rows())[1].body).change.reason,'返金');
 });
 
-test('Issue 79 missing parent waits, confirmed deletion falls back, and transient access never assumes deletion',async t=>{
-  for(const mode of ['pending','deleted','forbidden','legacy']) {
-    const f=await fixture(t,mode==='pending'?{TEST_ACCOUNTING_LOST_REPLY:'1'}:{}),c=changeFlow(f),first=await c.register();
-    const parentId=[...f.messages.keys()][0];
-    if(mode==='deleted')f.messages.delete(parentId);
-    if(mode==='forbidden')f.fault.getStatus=403;
-    if(mode==='legacy'){
-      await f.db.prepare('UPDATE ledger_posts SET message_id=NULL WHERE seq=1').run();
-      const reply=structuredClone(f.messages.get(parentId));reply.id='499999999999999999';reply.components[0].components.push({type:2,label:'変更の詳細',custom_id:'v1:e:event:old-change:0'});f.messages.set(reply.id,reply);
+test('親投稿が未送信なら訂正より先に配送し新しい親投稿へ返信する',async t=>{
+  const f=await fixture(t,{TEST_ACCOUNTING_LOST_REPLY:'1'}),c=changeFlow(f),first=await c.register();
+  const edit=await f.fill(await c.start(first.record_id),{amount:'900'});
+  await c.act(button(edit.screen,'この内容で訂正'));
+  assert.equal((await c.rows()).length,2);
+  assert.equal(f.posts.length,2);
+  assert.match(messageText(f.posts[1]),/訂正：牛乳/);
+  assert.equal(f.posts[1].message_reference.message_id,[...f.messages.keys()][0]);
+  await observation(f,'accounting-reply');
+});
+
+test('親投稿の削除が確認できたら訂正は返信ではない関連投稿にする',async t=>{
+  const f=await fixture(t),c=changeFlow(f),first=await c.register();
+  const parentId=[...f.messages.keys()][0];
+  f.messages.delete(parentId);
+  const edit=await f.fill(await c.start(first.record_id),{amount:'900'});
+  await c.act(button(edit.screen,'この内容で訂正'));
+  assert.equal((await c.rows()).length,2);
+  assert.equal(f.posts.length,2);
+  assert.match(messageText(f.posts[1]),/訂正：牛乳/);
+  assert.equal(f.posts[1].message_reference,undefined);
+});
+
+test('親投稿の確認が権限不足なら訂正を未配送に保ち権限が戻れば返信する',async t=>{
+  const f=await fixture(t),c=changeFlow(f),first=await c.register();
+  const parentId=[...f.messages.keys()][0];
+  f.fault.getStatus=403;
+  const edit=await f.fill(await c.start(first.record_id),{amount:'900'});
+  const confirm=button(edit.screen,'この内容で訂正');
+  await c.act(confirm);
+  assert.equal((await c.rows()).length,2);
+  assert.equal(f.posts.length,1);
+  assert.deepEqual(await f.db.prepare('SELECT status FROM ledger_posts WHERE seq=2').first(),{status:'pending'});
+  f.fault.getStatus=undefined;
+  await c.act(confirm);
+  assert.equal((await c.rows()).length,2);
+  assert.equal(f.posts.length,2);
+  assert.equal(f.posts[1].message_reference.message_id,parentId);
+});
+
+test('親投稿が送信中のままなら再確認しても親の再送や訂正の配送をしない',async t=>{
+  const f=await fixture(t),c=changeFlow(f),first=await c.register();
+  await f.db.prepare("UPDATE ledger_posts SET status='sending',message_id=NULL WHERE seq=1").run();
+  const edit=await f.fill(await c.start(first.record_id),{amount:'900'});
+  const confirm=button(edit.screen,'この内容で訂正');
+  const firstResult=await c.act(confirm);
+  assert.deepEqual(await c.act(confirm),firstResult);
+  assert.equal((await c.rows()).length,2);
+  assert.equal(f.posts.length,1);
+  const statuses=await f.db.prepare('SELECT status,message_id FROM ledger_posts ORDER BY seq').all();
+  assert.deepEqual(statuses.results,[{status:'sending',message_id:null},{status:'pending',message_id:null}]);
+});
+
+test('送信済みの親投稿に保存済みのIDがなければ履歴を取得せず独立した訂正を投稿する',async t=>{
+  const f=await fixture(t),c=changeFlow(f),first=await c.register();
+  await f.db.prepare('UPDATE ledger_posts SET message_id=NULL WHERE seq=1').run();
+  const edit=await f.fill(await c.start(first.record_id),{amount:'900'});
+  await c.act(button(edit.screen,'この内容で訂正'));
+  assert.equal((await c.rows()).length,2);
+  assert.equal(f.posts.length,2);
+  assert.match(messageText(f.posts[1]),/訂正：牛乳/);
+  assert.equal(f.posts[1].message_reference,undefined);
+  assert.deepEqual(await f.db.prepare('SELECT status,message_id FROM ledger_posts WHERE seq=1').first(),{status:'sent',message_id:null});
+  const messagesPath=`/api/v10/channels/${accounting}/messages`;
+  assert.deepEqual(f.requests.filter(r=>r.method==='GET'&&(r.path===messagesPath||r.path.startsWith(messagesPath+'/'))),[]);
+});
+
+test('新規投稿が成功し応答にIDがない場合も後続の訂正を独立して投稿する',async t=>{
+  const messagesPath=`/api/v10/channels/${accounting}/messages`;
+  let previousPosts=0;
+  const f=await fixture(t,{},{
+    discord(request,Response){
+      if(request.method==='POST'&&new URL(request.url).pathname===messagesPath){
+        previousPosts+=1;
+        if(previousPosts===1)return new Response('{}',{status:200});
+      }
     }
-    const edit=await f.fill(await c.start(first.record_id),{amount:'900'});await c.act(button(edit.screen,'この内容で訂正'));
-    assert.equal((await c.rows()).length,2);
-    if(mode==='forbidden'){
-      assert.equal(f.posts.length,1);assert.equal((await f.db.prepare('SELECT status AS delivery FROM ledger_posts WHERE seq=2').first()).delivery,'pending');
-      f.fault.getStatus=undefined;await c.act(button(edit.screen,'この内容で訂正'));assert.equal(f.posts.length,2);assert.equal(f.posts[1].message_reference.message_id,parentId);
-    }
-    else {const post=f.posts.at(-1);assert.match(messageText(post),/訂正：牛乳/);assert.equal(post.message_reference?.message_id,mode==='deleted'?undefined:mode==='pending'?[...f.messages.keys()][0]:parentId);}
-    if(mode==='pending')await observation(f,'accounting-reply');
-  }
+  });
+  const c=changeFlow(f),first=await c.register();
+  assert.deepEqual(await f.db.prepare('SELECT status,message_id FROM ledger_posts WHERE seq=1').first(),{status:'sent',message_id:null});
+  const edit=await f.fill(await c.start(first.record_id),{amount:'900'});
+  await c.act(button(edit.screen,'この内容で訂正'));
+  assert.equal((await c.rows()).length,2);
+  assert.equal(previousPosts,2);
+  assert.equal(f.posts.length,1);
+  assert.match(messageText(f.posts[0]),/訂正：牛乳/);
+  assert.equal(f.posts[0].message_reference,undefined);
+  assert.deepEqual(await f.db.prepare('SELECT status FROM ledger_posts WHERE seq=2').first(),{status:'sent'});
+  assert.deepEqual(f.requests.filter(r=>r.method==='GET'&&(r.path===messagesPath||r.path.startsWith(messagesPath+'/'))),[]);
 });
 
 

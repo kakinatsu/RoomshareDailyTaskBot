@@ -177,10 +177,6 @@ impl D1Accounting {
         self.sql("UPDATE ledger_posts SET status=?1,message_id=?2 WHERE guild=?3 AND seq=(SELECT seq FROM ledger_events WHERE guild=?3 AND confirmation=?4) AND status='sending'",&[(if sent {"sent"} else {"failed"}).into(),null(message),self.g(),id.into()])?.run().await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?;
         Ok(())
     }
-    pub async fn remember_parent(&self, id: &str, message: &str) -> AppResult<()> {
-        self.sql("UPDATE ledger_posts SET message_id=?1 WHERE guild=?2 AND seq=(SELECT seq FROM ledger_events WHERE guild=?2 AND confirmation=?3) AND message_id IS NULL",&[message.into(),self.g(),id.into()])?.run().await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?;
-        Ok(())
-    }
     async fn read_receipt(&self, id: &str) -> AppResult<Option<Receipt>> {
         Ok(self
             .events()
