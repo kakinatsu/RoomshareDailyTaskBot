@@ -100,7 +100,7 @@ pub(crate) async fn deliver_record(
             )
             .await;
             match result {
-                Ok((404, _body)) => {} // Confirmed deletion: independent related notice retains E-number.
+                Ok((404, _body)) => {}
                 Ok((200, _body)) => {
                     payload["message_reference"] = json!({"message_id":id,"channel_id":channel,"guild_id":application.guild().to_string(),"fail_if_not_exists":true});
                     payload["allowed_mentions"]["replied_user"] = json!(false);
