@@ -4,10 +4,12 @@ use crate::{
 };
 use roomshare_application::billing::{delivery::BillingRequestStore, BillingStore};
 use roomshare_application::error::{invalid_data, AppError, StorageError};
-use roomshare_application::ids::GuildId;
+use roomshare_application::ids::{GuildId, MessageId};
 use roomshare_application::record::Delivery as DeliveryStatus;
 use roomshare_application::record::{
-    delivery::RecordPostStore, flow::PostDelivery, query::AccountingReadStore,
+    delivery::{PostOutcome, RecordPostStore},
+    flow::PostDelivery,
+    query::AccountingReadStore,
 };
 use roomshare_domain::ledger::RecordKey;
 use roomshare_presentation::error::{Problem, UiResult};
@@ -31,20 +33,20 @@ impl<S: RecordPostStore + AccountingReadStore + BillingStore + BillingRequestSto
     }
 
     async fn publish(&self, record: &RecordKey) -> UiResult<()> {
-        deliver_record(self.store, self.guild, record.as_str(), self.env).await
+        deliver_record(self.store, self.guild, record, self.env).await
     }
 }
 
 enum ParentPost {
     NotSent,
-    SentWithId(String),
+    SentWithId(MessageId),
     SentWithoutId,
 }
 
 impl ParentPost {
-    fn sent(id: Option<&str>) -> Self {
+    fn sent(id: Option<MessageId>) -> Self {
         match id {
-            Some(id) => Self::SentWithId(id.to_owned()),
+            Some(id) => Self::SentWithId(id),
             None => Self::SentWithoutId,
         }
     }
@@ -53,7 +55,7 @@ impl ParentPost {
 pub(crate) async fn deliver_record(
     store: &(impl RecordPostStore + AccountingReadStore + BillingStore + BillingRequestStore),
     guild: GuildId,
-    record_id: &str,
+    record_id: &RecordKey,
     env: &Env,
 ) -> UiResult<()> {
     let channel = var(env, "ACCOUNTING_CHANNEL_ID");
@@ -70,12 +72,12 @@ pub(crate) async fn deliver_record(
     for (index, row) in rows.iter().enumerate() {
         let e = events
             .iter()
-            .find(|e| e.seq().get() == row.event_seq)
+            .find(|e| e.seq() == row.event_seq)
             .ok_or(Problem::App(AppError::Storage(StorageError::InvalidData)))?;
         match row.delivery {
             DeliveryStatus::Sent => {
                 if index == 0 {
-                    parent = ParentPost::sent(row.message_id.as_deref());
+                    parent = ParentPost::sent(row.message_id);
                 }
                 continue;
             }
@@ -109,7 +111,7 @@ pub(crate) async fn deliver_record(
             match result {
                 Ok((404, _body)) => {}
                 Ok((200, _body)) => {
-                    payload["message_reference"] = json!({"message_id":id,"channel_id":channel,"guild_id":guild.to_string(),"fail_if_not_exists":true});
+                    payload["message_reference"] = json!({"message_id":id.to_string(),"channel_id":channel,"guild_id":guild.to_string(),"fail_if_not_exists":true});
                     payload["allowed_mentions"]["replied_user"] = json!(false);
                 }
                 Ok((_status, _body)) => return Ok(()),
@@ -126,18 +128,19 @@ pub(crate) async fn deliver_record(
             Some(&payload),
         )
         .await;
-        let (sent, message) = match &result {
-            Ok((status, body)) if (200..300).contains(status) => {
-                (true, body["id"].as_str().filter(|s| snowflake(s)))
-            }
+        let (outcome, message) = match &result {
+            Ok((status, body)) if (200..300).contains(status) => (
+                PostOutcome::Sent,
+                body["id"].as_str().and_then(MessageId::parse),
+            ),
             // A transport failure may have delivered: keep 'sending', never blindly retry.
             Err(_error) => return Ok(()),
-            Ok((_status, _body)) => (false, None),
+            Ok((_status, _body)) => (PostOutcome::Failed, None),
         };
         store
-            .event_delivered(&row.confirmation, sent, message)
+            .event_delivered(&row.confirmation, outcome, message)
             .await?;
-        if !sent {
+        if outcome == PostOutcome::Failed {
             return Ok(());
         }
         if index == 0 {

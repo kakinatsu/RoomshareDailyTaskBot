@@ -1,5 +1,7 @@
 use super::*;
-use roomshare_application::billing::delivery::BillingRequestStore;
+use roomshare_application::billing::delivery::{
+    BillingRequestOutcome, BillingRequestPhase, BillingRequestStore, BillingResultView,
+};
 use roomshare_application::billing::flow::{
     ConfirmSkipOutcome, ConfirmSkipRequest, SkipConfirmation, SkipSource,
 };
@@ -277,11 +279,14 @@ impl BillingRequestStore for D1Accounting {
     async fn billing_requests(&self) -> AppResult<Vec<BillingRequest>> {
         self.billing_rows::<RequestRow>("SELECT billing_requests.rule,billing_requests.month,billing_requests.status,billing_requests.message_id,r.interval_months FROM billing_requests JOIN billing_rules r ON r.guild=billing_requests.guild AND r.no=billing_requests.rule WHERE billing_requests.guild=?1 AND (status IN ('pending','failed') OR (status='sent' AND result_status!='sent' AND (EXISTS(SELECT 1 FROM billing_skips s WHERE s.guild=billing_requests.guild AND s.rule=billing_requests.rule AND s.month=billing_requests.month) OR EXISTS(SELECT 1 FROM billing_occurrence_records r WHERE r.guild=billing_requests.guild AND r.rule=billing_requests.rule AND r.month=billing_requests.month)))) ORDER BY rule,month").await?.into_iter().map(RequestRow::decode).collect()
     }
-    async fn claim_billing_request(&self, o: BillingOccurrence, result: bool) -> AppResult<bool> {
-        let query = if result {
-            "UPDATE billing_requests SET result_status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sent' AND result_status IN ('pending','sending','failed') RETURNING rule"
-        } else {
-            "UPDATE billing_requests SET status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status IN ('pending','failed') RETURNING rule"
+    async fn claim_billing_request(
+        &self,
+        o: BillingOccurrence,
+        phase: BillingRequestPhase,
+    ) -> AppResult<bool> {
+        let query = match phase {
+            BillingRequestPhase::UpdateResult => "UPDATE billing_requests SET result_status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sent' AND result_status IN ('pending','sending','failed') RETURNING rule",
+            BillingRequestPhase::Publish => "UPDATE billing_requests SET status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status IN ('pending','failed') RETURNING rule",
         };
         Ok(self
             .sql(
@@ -296,28 +301,28 @@ impl BillingRequestStore for D1Accounting {
     async fn billing_request_sent(
         &self,
         o: BillingOccurrence,
-        result: bool,
-        sent: bool,
-        message: Option<&str>,
-        skipped: bool,
+        outcome: BillingRequestOutcome,
     ) -> AppResult<()> {
-        let query = if result {
-            // 登録のPATCH中に取消と請求なしが確定したら、古い配送結果で完了にせず再整理する。
-            "UPDATE billing_requests SET result_status=CASE WHEN EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3)=?5 THEN ?4 ELSE 'pending' END WHERE guild=?1 AND rule=?2 AND month=?3"
-        } else {
-            "UPDATE billing_requests SET status=?4,message_id=?5 WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sending'"
+        let (query, outcome, value) = match outcome {
+            BillingRequestOutcome::ResultUpdated(outcome, view) => (
+                // 登録のPATCH中に取消と請求なしが確定したら、古い配送結果で完了にせず再整理する。
+                "UPDATE billing_requests SET result_status=CASE WHEN EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3)=?5 THEN ?4 ELSE 'pending' END WHERE guild=?1 AND rule=?2 AND month=?3",
+                outcome,
+                number(u64::from(view == BillingResultView::NoCharge))?,
+            ),
+            BillingRequestOutcome::Published(outcome, message) => (
+                "UPDATE billing_requests SET status=?4,message_id=?5 WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sending'",
+                outcome,
+                null(message.map(|value| value.to_string())),
+            ),
         };
-        let mut args = vec![
+        let args = [
             self.g(),
             number(o.rule.get())?,
             o.month.to_string().into(),
-            (if sent { "sent" } else { "failed" }).into(),
+            crate::record::post_outcome_code(outcome).into(),
+            value,
         ];
-        if result {
-            args.push(number(u64::from(skipped))?);
-        } else {
-            args.push(message.map(Into::into).unwrap_or(JsValue::NULL));
-        }
         self.sql(query, &args)?.run().await.map_err(|_| unknown())?;
         Ok(())
     }

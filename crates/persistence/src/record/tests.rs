@@ -293,3 +293,50 @@ fn 公開の投稿の状態を読む() {
         AppError::Storage(StorageError::InvalidData)
     );
 }
+
+#[test]
+fn 公開投稿の保存行から確認と台帳番号とメッセージ識別子を復元する() {
+    use roomshare_application::draft::ConfirmationId;
+    use roomshare_application::ids::MessageId;
+    use roomshare_application::record::delivery::PublicPost;
+
+    for (confirmation, seq, message_id) in [
+        ("draft-1-0", 1, Some("42")),
+        ("billing:1:2026-12", 2, None),
+        ("123", 3, Some("43")),
+    ] {
+        let row = PublicPostRow {
+            confirmation: confirmation.into(),
+            seq,
+            status: "sent".into(),
+            message_id: message_id.map(str::to_owned),
+        };
+        let expected = PublicPost {
+            confirmation: ConfirmationId::restore(confirmation).unwrap(),
+            event_seq: EventSeq::new(seq).unwrap(),
+            delivery: Delivery::Sent,
+            message_id: message_id.map(|value| MessageId::parse(value).unwrap()),
+        };
+        assert_eq!(row.decode(), Ok(expected));
+    }
+}
+
+#[test]
+fn 公開投稿の保存行に不正な識別子があれば不正な保存内容として扱う() {
+    for (confirmation, seq, message_id) in [
+        ("", 1, Some("42")),
+        ("draft-1-0", 0, Some("42")),
+        ("draft-1-0", 1, Some("042")),
+    ] {
+        assert_eq!(
+            PublicPostRow {
+                confirmation: confirmation.into(),
+                seq,
+                status: "sent".into(),
+                message_id: message_id.map(str::to_owned),
+            }
+            .decode(),
+            Err(invalid()),
+        );
+    }
+}

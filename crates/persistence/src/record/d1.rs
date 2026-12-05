@@ -10,9 +10,9 @@ use roomshare_application::draft::{ConfirmationId, ConfirmationStatus, DraftGuar
 use roomshare_application::error::{
     AppError, ChangeError, FormError, MembersError, SettlementError, StorageError,
 };
-use roomshare_application::ids::{GuildId, SessionId};
+use roomshare_application::ids::{GuildId, MessageId, SessionId};
 use roomshare_application::ledger::{self, Journal, LedgerEvent};
-use roomshare_application::record::delivery::{PublicPost, RecordPostStore};
+use roomshare_application::record::delivery::{PostOutcome, PublicPost, RecordPostStore};
 use roomshare_application::record::flow::{History, Lookup, Operation, RecordStore};
 use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::{
@@ -149,6 +149,16 @@ impl D1Accounting {
     }
     pub async fn events(&self) -> AppResult<Vec<LedgerEvent>> {
         self.decode(&self.tables().await?)
+    }
+    pub(crate) async fn persist_event_delivery(
+        &self,
+        id: &str,
+        outcome: PostOutcome,
+        message: Option<&str>,
+    ) -> AppResult<()> {
+        let status = super::post_outcome_code(outcome);
+        self.sql("UPDATE ledger_posts SET status=?1,message_id=?2 WHERE guild=?3 AND seq=(SELECT seq FROM ledger_events WHERE guild=?3 AND confirmation=?4) AND status='sending'",&[status.into(),null(message),self.g(),id.into()])?.run().await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?;
+        Ok(())
     }
     async fn read_receipt(&self, id: &str) -> AppResult<Option<Receipt>> {
         Ok(self
@@ -462,22 +472,24 @@ impl History for Ledger {
 }
 
 impl RecordPostStore for D1Accounting {
-    async fn deliveries(&self, record: &str) -> AppResult<Vec<PublicPost>> {
-        #[derive(Deserialize)]
-        struct Row {
-            confirmation: String,
-            seq: u64,
-            status: String,
-            message_id: Option<String>,
-        }
-        self.sql("SELECT e.confirmation,p.seq,p.status,p.message_id FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.guild=?1 AND e.record=?2 ORDER BY p.seq",&[self.g(),record.into()])?.all().await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.results::<Row>().map_err(|_|invalid())?.into_iter().map(|r|Ok(PublicPost {confirmation:r.confirmation,event_seq:r.seq,delivery:stored::delivery(&r.status)?,message_id:r.message_id})).collect()
+    async fn deliveries(&self, record: &RecordKey) -> AppResult<Vec<PublicPost>> {
+        self.sql("SELECT e.confirmation,p.seq,p.status,p.message_id FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.guild=?1 AND e.record=?2 ORDER BY p.seq",&[self.g(),record.as_str().into()])?.all().await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.results::<PublicPostRow>().map_err(|_|invalid())?.into_iter().map(PublicPostRow::decode).collect()
     }
-    async fn claim_event(&self, id: &str, record: &str) -> AppResult<bool> {
-        Ok(self.sql("UPDATE ledger_posts SET status='sending' WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND record=?3) AND status='pending' AND NOT EXISTS(SELECT 1 FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE p.guild=?1 AND e.record=?3 AND p.seq<ledger_posts.seq AND p.status!='sent') RETURNING seq",&[self.g(),id.into(),record.into()])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
+    async fn claim_event(&self, id: &ConfirmationId, record: &RecordKey) -> AppResult<bool> {
+        Ok(self.sql("UPDATE ledger_posts SET status='sending' WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND record=?3) AND status='pending' AND NOT EXISTS(SELECT 1 FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE p.guild=?1 AND e.record=?3 AND p.seq<ledger_posts.seq AND p.status!='sent') RETURNING seq",&[self.g(),id.as_str().into(),record.as_str().into()])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
     }
-    async fn event_delivered(&self, id: &str, sent: bool, message: Option<&str>) -> AppResult<()> {
-        self.sql("UPDATE ledger_posts SET status=?1,message_id=?2 WHERE guild=?3 AND seq=(SELECT seq FROM ledger_events WHERE guild=?3 AND confirmation=?4) AND status='sending'",&[(if sent {"sent"} else {"failed"}).into(),null(message),self.g(),id.into()])?.run().await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?;
-        Ok(())
+    async fn event_delivered(
+        &self,
+        id: &ConfirmationId,
+        outcome: PostOutcome,
+        message: Option<MessageId>,
+    ) -> AppResult<()> {
+        self.persist_event_delivery(
+            id.as_str(),
+            outcome,
+            message.map(|value| value.to_string()).as_deref(),
+        )
+        .await
     }
 }
 

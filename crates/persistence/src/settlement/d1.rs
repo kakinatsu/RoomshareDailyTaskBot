@@ -5,7 +5,7 @@ use crate::record::{invalid, millis, read};
 use roomshare_application::error::{AppError, SettlementError, StorageError};
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::{Journal, LedgerEvent};
-use roomshare_application::record::{delivery::RecordPostStore, AppResult};
+use roomshare_application::record::{delivery::PostOutcome, AppResult};
 use roomshare_application::settlement::flow::{
     PlanMembers, PostStatus, SavedPlan, SettlementStore,
 };
@@ -175,7 +175,12 @@ impl SettlementStore for D1Accounting {
         Ok(self.sql("UPDATE ledger_posts SET status='sending' WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND kind='settlement_confirmed') AND status='pending' RETURNING seq",&[self.g(),id.as_str().into()])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
     }
     async fn posted(&self, id: &SessionId, message: Option<&str>) -> AppResult<()> {
-        self.event_delivered(id.as_str(), message.is_some(), message)
+        let outcome = if message.is_some() {
+            PostOutcome::Sent
+        } else {
+            PostOutcome::Failed
+        };
+        self.persist_event_delivery(id.as_str(), outcome, message)
             .await
     }
 }
