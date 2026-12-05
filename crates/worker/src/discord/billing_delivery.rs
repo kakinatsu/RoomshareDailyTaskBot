@@ -1,19 +1,26 @@
 use crate::{configuration::var, discord::client};
-use roomshare_application::billing::{flow::PostDelivery, BillingStore};
-use roomshare_application::ids::{ChannelId, MessageId};
+use roomshare_application::billing::{
+    delivery::{BillingPostStore, BillingRequestStore},
+    flow::PostDelivery,
+    BillingStore,
+};
+use roomshare_application::ids::{ChannelId, GuildId, MessageId};
+use roomshare_application::record::query::AccountingReadStore;
 use roomshare_domain::billing::OccurrenceState;
-use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::error::{Problem, UiResult};
 use serde_json::json;
 use worker::{Env, Method};
 
-pub(crate) struct Delivery<'a> {
-    pub(crate) store: &'a D1Accounting,
+pub(crate) struct Delivery<'a, S> {
+    pub(crate) store: &'a S,
+    pub(crate) guild: GuildId,
     pub(crate) env: &'a Env,
 }
 
-impl PostDelivery for Delivery<'_> {
+impl<S: BillingStore + BillingPostStore + BillingRequestStore + AccountingReadStore> PostDelivery
+    for Delivery<'_, S>
+{
     type Error = Problem;
 
     async fn check_posting(&self) -> UiResult<()> {
@@ -23,7 +30,7 @@ impl PostDelivery for Delivery<'_> {
         deliver_rules(self.store, self.env).await
     }
     async fn deliver_endings(&self) -> UiResult<()> {
-        deliver_endings(self.store, self.env).await
+        deliver_endings(self.store, self.guild, self.env).await
     }
     async fn deliver_requests(&self) -> UiResult<()> {
         deliver_requests(self.store, self.env).await
@@ -42,7 +49,10 @@ fn delivery_settings(env: &Env) -> UiResult<(String, String)> {
     Ok((channel, token))
 }
 
-pub(crate) async fn deliver_rules(store: &D1Accounting, env: &Env) -> UiResult<()> {
+pub(crate) async fn deliver_rules(
+    store: &(impl BillingStore + BillingPostStore),
+    env: &Env,
+) -> UiResult<()> {
     let (channel, token) = delivery_settings(env)?;
     let pending = store.pending_billing_posts().await?;
     if pending.is_empty() {
@@ -80,7 +90,11 @@ pub(crate) async fn deliver_rules(store: &D1Accounting, env: &Env) -> UiResult<(
     Ok(())
 }
 
-pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult<()> {
+pub(crate) async fn deliver_endings(
+    store: &(impl BillingStore + BillingPostStore),
+    guild: GuildId,
+    env: &Env,
+) -> UiResult<()> {
     let pending = store.pending_billing_ending_posts().await?;
     if pending.is_empty() {
         return Ok(());
@@ -108,7 +122,7 @@ pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult
                     body["message_reference"] = json!({
                         "message_id": parent.to_string(),
                         "channel_id": channel,
-                        "guild_id": store.guild().to_string(),
+                        "guild_id": guild.to_string(),
                         "fail_if_not_exists": true
                     });
                     body["allowed_mentions"]["replied_user"] = json!(false);
@@ -145,7 +159,10 @@ pub(crate) async fn deliver_endings(store: &D1Accounting, env: &Env) -> UiResult
     Ok(())
 }
 
-pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResult<()> {
+pub(crate) async fn deliver_requests(
+    store: &(impl BillingStore + BillingRequestStore + AccountingReadStore),
+    env: &Env,
+) -> UiResult<()> {
     let pending = store.billing_requests().await?;
     if pending.is_empty() {
         return Ok(());
@@ -165,12 +182,12 @@ pub(crate) async fn deliver_requests(store: &D1Accounting, env: &Env) -> UiResul
         if !result && rule.ending.is_some_and(|last| o.month > last) {
             continue;
         }
-        let (state, key) = store.billing_state(o.rule, o.month).await?;
+        let (state, key) = store.request_state(o.rule, o.month).await?;
         let mut skipped = false;
         let mut body = if state == OccurrenceState::Pending {
             let roster = match &roster {
                 Some(roster) => roster,
-                None => roster.insert(store.billing_roster().await?.1),
+                None => roster.insert(store.request_members().await?),
             };
             view::request(rule, o, roster)?
         } else {

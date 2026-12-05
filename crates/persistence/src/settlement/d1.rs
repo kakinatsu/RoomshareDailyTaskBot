@@ -5,7 +5,7 @@ use crate::record::{invalid, millis, read};
 use roomshare_application::error::{AppError, SettlementError, StorageError};
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::{Journal, LedgerEvent};
-use roomshare_application::record::AppResult;
+use roomshare_application::record::{delivery::RecordPostStore, AppResult};
 use roomshare_application::settlement::flow::{
     PlanMembers, PostStatus, SavedPlan, SettlementStore,
 };

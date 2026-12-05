@@ -6,9 +6,9 @@ use crate::{
 };
 use roomshare_application::ids::SessionId;
 use roomshare_application::record::AppResult;
-use roomshare_application::settlement::flow::{SettlementRuntime, Settlements};
+use roomshare_application::settlement::flow::{SettlementRuntime, SettlementStore, Settlements};
+use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
-use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use roomshare_presentation::settlement as view;
@@ -17,15 +17,16 @@ use serde_json::{json, Value};
 use worker::*;
 
 pub(crate) async fn respond(
-    application: D1Accounting,
+    store: impl SettlementStore + 'static,
     route: &str,
     env: Env,
     ctx: Context,
-    app: String,
+    actor: DiscordUserId,
     token: String,
     owned: bool,
 ) -> Result<Response> {
     let route = route.to_string();
+    let app = crate::configuration::var(&env, "DISCORD_APPLICATION_ID");
     // Public L06 details may be opened by any guild participant. Mutations need an owned screen.
     if !owned && !view::route::is_public(&route) {
         return Response::from_json(&interaction::callback(
@@ -35,7 +36,7 @@ pub(crate) async fn respond(
     }
     let initial = interaction::callback(if owned { 6 } else { 5 }, json!({}));
     ctx.wait_until(async move {
-        let screen = work(&application, &route, &env)
+        let screen = work(&store, actor, &route, &env)
             .await
             .unwrap_or_else(|e| view::problem_screen(&route, e.text()));
         interaction::patch(&app, &token, &screen, now().saturating_add(10000)).await;
@@ -56,9 +57,14 @@ impl SettlementRuntime for Runtime {
     }
 }
 
-async fn work(a: &D1Accounting, route: &str, env: &Env) -> UiResult<Value> {
+async fn work(
+    store: &impl SettlementStore,
+    actor: DiscordUserId,
+    route: &str,
+    env: &Env,
+) -> UiResult<Value> {
     let delivery = Delivery { env };
-    let settlements = Settlements::<_, _, _, Problem>::new(a, &Runtime, &delivery, a.actor());
+    let settlements = Settlements::<_, _, _, Problem>::new(store, &Runtime, &delivery, actor);
     let screen = match SettlementRoute::parse(route)? {
         SettlementRoute::New => settlements.start().await?,
         SettlementRoute::Result(id, page) => settlements.result(&id, page).await?,
@@ -70,5 +76,5 @@ async fn work(a: &D1Accounting, route: &str, env: &Env) -> UiResult<Value> {
             .await?
             .ok_or(Problem::Ui(ja!("interaction.unsupported")))?,
     };
-    view::screen(&a.book()?, &screen)
+    view::screen(&store.book()?, &screen)
 }

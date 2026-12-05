@@ -2,22 +2,28 @@ use crate::{
     configuration::var,
     discord::client::{self, snowflake},
 };
+use roomshare_application::billing::{delivery::BillingRequestStore, BillingStore};
 use roomshare_application::error::{invalid_data, AppError, StorageError};
-use roomshare_application::record::flow::PostDelivery;
+use roomshare_application::ids::GuildId;
 use roomshare_application::record::Delivery as DeliveryStatus;
+use roomshare_application::record::{
+    delivery::RecordPostStore, flow::PostDelivery, query::AccountingReadStore,
+};
 use roomshare_domain::ledger::RecordKey;
-use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use serde_json::json;
 use worker::{Env, Method};
 
-pub(crate) struct Delivery<'a> {
-    pub(crate) store: &'a D1Accounting,
+pub(crate) struct Delivery<'a, S> {
+    pub(crate) store: &'a S,
+    pub(crate) guild: GuildId,
     pub(crate) env: &'a Env,
 }
 
-impl PostDelivery for Delivery<'_> {
+impl<S: RecordPostStore + AccountingReadStore + BillingStore + BillingRequestStore> PostDelivery
+    for Delivery<'_, S>
+{
     type Error = Problem;
 
     async fn check_publishing(&self) -> UiResult<()> {
@@ -25,7 +31,7 @@ impl PostDelivery for Delivery<'_> {
     }
 
     async fn publish(&self, record: &RecordKey) -> UiResult<()> {
-        deliver_record(self.store, record.as_str(), self.env).await
+        deliver_record(self.store, self.guild, record.as_str(), self.env).await
     }
 }
 
@@ -45,7 +51,8 @@ impl ParentPost {
 }
 
 pub(crate) async fn deliver_record(
-    application: &D1Accounting,
+    store: &(impl RecordPostStore + AccountingReadStore + BillingStore + BillingRequestStore),
+    guild: GuildId,
     record_id: &str,
     env: &Env,
 ) -> UiResult<()> {
@@ -57,8 +64,8 @@ pub(crate) async fn deliver_record(
         .secret("DISCORD_BOT_TOKEN")
         .map_err(|_| Problem::Ui(ja!("delivery.invalid_bot_settings")))?
         .to_string();
-    let events = application.events().await?;
-    let rows = application.deliveries(record_id).await?;
+    let events = store.events().await?;
+    let rows = store.deliveries(record_id).await?;
     let mut parent = ParentPost::NotSent;
     for (index, row) in rows.iter().enumerate() {
         let e = events
@@ -102,17 +109,14 @@ pub(crate) async fn deliver_record(
             match result {
                 Ok((404, _body)) => {}
                 Ok((200, _body)) => {
-                    payload["message_reference"] = json!({"message_id":id,"channel_id":channel,"guild_id":application.guild().to_string(),"fail_if_not_exists":true});
+                    payload["message_reference"] = json!({"message_id":id,"channel_id":channel,"guild_id":guild.to_string(),"fail_if_not_exists":true});
                     payload["allowed_mentions"]["replied_user"] = json!(false);
                 }
                 Ok((_status, _body)) => return Ok(()),
                 Err(_error) => return Ok(()),
             }
         }
-        if !application
-            .claim_event(&row.confirmation, record_id)
-            .await?
-        {
+        if !store.claim_event(&row.confirmation, record_id).await? {
             return Ok(());
         }
         let result = client::json_request(
@@ -130,7 +134,7 @@ pub(crate) async fn deliver_record(
             Err(_error) => return Ok(()),
             Ok((_status, _body)) => (false, None),
         };
-        application
+        store
             .event_delivered(&row.confirmation, sent, message)
             .await?;
         if !sent {
@@ -140,6 +144,6 @@ pub(crate) async fn deliver_record(
             parent = ParentPost::sent(message);
         }
     }
-    crate::discord::billing_delivery::deliver_requests(application, env).await?;
+    crate::discord::billing_delivery::deliver_requests(store, env).await?;
     Ok(())
 }

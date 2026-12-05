@@ -1,6 +1,9 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import check_guardrails as guardrails
 
@@ -149,6 +152,52 @@ class ProductionAttributeTest(unittest.TestCase):
             self.assertTrue(any("helper.rs:1" in e and ("X" + "XX") in e for e in errors))
             self.assertTrue(any("helper.rs:2" in e and "inner #![allow(...)]" in e for e in errors))
             self.assertTrue(any("helper.rs:2" in e and "'todo'" in e for e in errors))
+
+
+
+class WorkerPersistenceTest(unittest.TestCase):
+    def test_配線以外では参照の書き方にかかわらず検査が失敗する(self):
+        path = "crates/worker/src/discord/nested.rs"
+        message = f"{path}:3: roomshare_persistence is only allowed in crates/worker/src/wiring.rs"
+        prefix = "/* 配線の例\n   roomshare_persistence */\n"
+        cases = [
+            "use roomshare_persistence::{record, task};",
+            "fn store() -> ::roomshare_persistence::task::Store {}",
+            "extern crate roomshare_persistence as db;",
+            "use r#roomshare_persistence /* comment */ ::task as db;",
+            "macro_rules! adapter { () => { roomshare_persistence::task::Store } }",
+        ]
+        for code in cases:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / path
+                source.parent.mkdir(parents=True)
+                source.write_text(prefix + code, encoding="utf-8")
+                output = StringIO()
+                with patch.object(guardrails, "ROOT", root), redirect_stdout(output):
+                    result = guardrails.main()
+                self.assertEqual((result, output.getvalue()), (1, f"error: {message}\n"))
+
+    def test_配線での参照と他ファイルでの説明や文字列は許可する(self):
+        cases = [
+            ("crates/worker/src/wiring.rs", "use roomshare_persistence::task;"),
+            ("crates/worker/tests/example.rs", "use roomshare_persistence::task;"),
+            ("crates/persistence/src/lib.rs", "extern crate self as roomshare_persistence;"),
+            ("crates/worker/src/discord/interaction.rs", "// roomshare_persistence::task"),
+            ("crates/worker/src/discord/interaction.rs", 'const DOC: &str = r#"roomshare_persistence"#;'),
+            ("crates/worker/src/discord/interaction.rs", "fn roomshare_persistence_status() {}"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path, code in cases:
+                source = root / path
+                source.parent.mkdir(parents=True, exist_ok=True)
+                with source.open("a", encoding="utf-8") as f:
+                    f.write(code + "\n")
+            output = StringIO()
+            with patch.object(guardrails, "ROOT", root), redirect_stdout(output):
+                result = guardrails.main()
+            self.assertEqual((result, output.getvalue()), (0, "Guardrails check passed.\n"))
 
 
 if __name__ == "__main__":

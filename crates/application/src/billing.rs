@@ -1,3 +1,4 @@
+pub mod delivery;
 pub mod flow;
 
 use crate::draft::{ConfirmationId, DraftGuard};

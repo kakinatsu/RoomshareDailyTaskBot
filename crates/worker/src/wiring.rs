@@ -1,29 +1,73 @@
 use crate::configuration::var;
+use roomshare_application::billing::{
+    delivery::{BillingPostStore, BillingRequestStore},
+    flow::BillingFlowStore,
+    BillingStore,
+};
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::GuildId;
-use roomshare_application::record::AppResult;
+use roomshare_application::member::MemberStore;
+use roomshare_application::record::{
+    delivery::RecordPostStore, flow::RecordStore, query::AccountingReadStore, AppResult,
+};
+use roomshare_application::settlement::flow::SettlementStore;
+use roomshare_application::task::{delivery::TaskPostStore, TaskStore};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_persistence::{
     member::d1::D1Members, record::d1::D1Accounting, task::d1::D1TaskStore,
 };
 use worker::{Env, Result};
 
-pub(crate) fn accounting(env: &Env, guild: GuildId, actor: DiscordUserId) -> Result<D1Accounting> {
+pub(crate) trait AccountingStore:
+    AccountingReadStore
+    + RecordStore
+    + RecordPostStore
+    + BillingStore
+    + BillingFlowStore
+    + BillingPostStore
+    + BillingRequestStore
+    + SettlementStore
+{
+}
+
+impl<T> AccountingStore for T where
+    T: AccountingReadStore
+        + RecordStore
+        + RecordPostStore
+        + BillingStore
+        + BillingFlowStore
+        + BillingPostStore
+        + BillingRequestStore
+        + SettlementStore
+{
+}
+
+pub(crate) fn accounting(
+    env: &Env,
+    guild: GuildId,
+    actor: DiscordUserId,
+) -> Result<impl AccountingStore> {
     Ok(D1Accounting::new(env.d1("FAKE_DB")?, guild, actor))
 }
 
-pub(crate) fn members(env: &Env, guild: GuildId) -> Result<D1Members> {
+pub(crate) fn members(env: &Env, guild: GuildId) -> Result<impl MemberStore> {
     Ok(D1Members::new(env.d1("FAKE_DB")?, guild))
 }
 
-pub(crate) fn tasks(env: &Env, guild: GuildId, actor: DiscordUserId) -> Result<D1TaskStore> {
+pub(crate) fn tasks(
+    env: &Env,
+    guild: GuildId,
+    actor: DiscordUserId,
+) -> Result<impl TaskStore + TaskPostStore> {
     Ok(D1TaskStore::new(env.d1("FAKE_DB")?, guild, actor))
 }
 
-pub(crate) fn recurring_accounting(env: &Env) -> AppResult<D1Accounting> {
+pub(crate) fn recurring_accounting(env: &Env) -> AppResult<(impl AccountingStore, GuildId)> {
     let guild = GuildId::parse(&var(env, "DISCORD_GUILD_ID")).ok_or_else(invalid_data)?;
     // 定時処理の保存は Actor::Recurring を使う。アダプターの利用者コンテキストは公開投稿の読み出しにだけ必要。
     let context =
         DiscordUserId::parse(&var(env, "DISCORD_APPLICATION_ID")).ok_or_else(invalid_data)?;
-    accounting(env, guild, context).map_err(|_| invalid_data())
+    accounting(env, guild, context)
+        .map(|store| (store, guild))
+        .map_err(|_| invalid_data())
 }

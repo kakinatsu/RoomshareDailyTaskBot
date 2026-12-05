@@ -3,24 +3,26 @@ use crate::{
     configuration::var,
     discord::client::{self, snowflake},
     discord::record_delivery,
+    wiring::AccountingStore,
 };
 use futures_util::{
     future::{select, Either},
     pin_mut,
 };
+use roomshare_application::billing::{delivery::BillingRequestStore, BillingStore};
 use roomshare_application::draft::{DraftGuard, RequestKey};
 use roomshare_application::error::AppError;
 use roomshare_application::ids::{ChannelId, GuildId, IdUnavailable, SessionId};
+use roomshare_application::record::delivery::RecordPostStore;
 use roomshare_application::record::flow::{
-    Entry, Frontend, Opening, Records, Runtime, Scope, Submission,
+    Entry, Frontend, Opening, RecordStore, Records, Runtime, Scope, Submission,
 };
-use roomshare_application::record::query::AccountingQueries;
+use roomshare_application::record::query::{AccountingQueries, AccountingReadStore};
 use roomshare_application::record::*;
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::{Duration as Length, Timestamp};
-use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::error::{Problem, Text, UiResult};
 use roomshare_presentation::record::route::{segment, BrowseRoute, DraftMutation, RecordRoute};
 use roomshare_presentation::{history, record as ui};
@@ -158,11 +160,25 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         }
     }
     let application = crate::wiring::accounting(&env, guild_id, actor_id)?;
+    let scope = Scope {
+        guild: guild_id,
+        actor: actor_id,
+        channel: channel_id,
+    };
     if id.starts_with("v1:b:") {
-        return crate::discord::billing_http::respond(application, v, env, ctx, is_owned).await;
+        return crate::discord::billing_http::respond(
+            application,
+            v,
+            env,
+            ctx,
+            is_owned,
+            guild_id,
+            actor_id,
+        )
+        .await;
     }
     if ui::route::intercept_billing_draft(id) {
-        match crate::discord::billing_http::intercept_draft(&application, &env, channel_id).await {
+        match crate::discord::billing_http::intercept_draft(&application, &env, scope).await {
             Ok(Some(screen)) => return Response::from_json(&callback(update_kind, screen)),
             Ok(None) => {}
             Err(error) => {
@@ -176,21 +192,13 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             route,
             env,
             ctx,
-            app,
+            actor_id,
             token,
             is_owned,
         )
         .await;
     }
-    let context = RecordContext::new(
-        application,
-        &env,
-        Scope {
-            guild: guild_id,
-            actor: actor_id,
-            channel: channel_id,
-        },
-    );
+    let context = RecordContext::new(application, &env, scope);
     let route = RecordRoute::parse(id, kind);
     if let RecordRoute::Browse(route) = route {
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));
@@ -419,18 +427,18 @@ impl Frontend for RecordFrontend {
     }
 }
 
-type RecordFlow<'a> =
-    Records<'a, D1Accounting, RecordRuntime, RecordFrontend, record_delivery::Delivery<'a>>;
+type RecordFlow<'a, S> =
+    Records<'a, S, RecordRuntime, RecordFrontend, record_delivery::Delivery<'a, S>>;
 
 /// 1 回の依頼で使う、立替・残高調整の手順の部品。
-struct RecordContext {
-    store: D1Accounting,
+struct RecordContext<S> {
+    store: S,
     runtime: RecordRuntime,
     scope: Scope,
 }
 
-impl RecordContext {
-    fn new(store: D1Accounting, env: &Env, scope: Scope) -> Self {
+impl<S: AccountingStore> RecordContext<S> {
+    fn new(store: S, env: &Env, scope: Scope) -> Self {
         Self {
             store,
             runtime: RecordRuntime { env: env.clone() },
@@ -438,14 +446,15 @@ impl RecordContext {
         }
     }
 
-    fn delivery(&self) -> record_delivery::Delivery<'_> {
+    fn delivery(&self) -> record_delivery::Delivery<'_, S> {
         record_delivery::Delivery {
             store: &self.store,
+            guild: self.scope.guild,
             env: &self.runtime.env,
         }
     }
 
-    fn records<'a>(&'a self, delivery: &'a record_delivery::Delivery<'a>) -> RecordFlow<'a> {
+    fn records<'a>(&'a self, delivery: &'a record_delivery::Delivery<'a, S>) -> RecordFlow<'a, S> {
         Records::new(
             &self.store,
             &self.runtime,
@@ -458,7 +467,7 @@ impl RecordContext {
 
 fn schedule_prepare(
     ctx: &Context,
-    context: RecordContext,
+    context: RecordContext<impl AccountingStore + 'static>,
     app: String,
     token: String,
     entry: Entry,
@@ -483,7 +492,13 @@ fn schedule_prepare(
 }
 
 /// フォームの送信。準備を確かめてから値を読み、手順に渡す。
-async fn submit(records: &RecordFlow<'_>, sid: &SessionId, data: &Value) -> UiResult<Value> {
+async fn submit<
+    S: RecordStore + RecordPostStore + AccountingReadStore + BillingStore + BillingRequestStore,
+>(
+    records: &RecordFlow<'_, S>,
+    sid: &SessionId,
+    data: &Value,
+) -> UiResult<Value> {
     let s = records.submitted_form(sid).await?;
     let input = ui::parse(&s, data)?;
     let reason = match s.stage {
@@ -494,25 +509,23 @@ async fn submit(records: &RecordFlow<'_>, sid: &SessionId, data: &Value) -> UiRe
 }
 
 pub(crate) async fn submit_billing(
-    store: &D1Accounting,
+    store: &(impl RecordStore
+          + RecordPostStore
+          + AccountingReadStore
+          + BillingStore
+          + BillingRequestStore),
     env: &Env,
-    channel: ChannelId,
+    scope: Scope,
     sid: &SessionId,
     input: RecordForm,
 ) -> UiResult<Value> {
     let runtime = RecordRuntime { env: env.clone() };
-    let delivery = record_delivery::Delivery { store, env };
-    let records = Records::new(
+    let delivery = record_delivery::Delivery {
         store,
-        &runtime,
-        &RecordFrontend,
-        &delivery,
-        Scope {
-            guild: store.guild(),
-            actor: store.actor(),
-            channel,
-        },
-    );
+        env,
+        guild: scope.guild,
+    };
+    let records = Records::new(store, &runtime, &RecordFrontend, &delivery, scope);
     let session = records.submitted_form(sid).await?;
     ui::screen(
         records

@@ -3,16 +3,18 @@ use crate::{
     clock::{instant, now},
     configuration::var,
     discord::{billing_delivery::Delivery, interaction},
+    wiring::AccountingStore,
 };
 use roomshare_application::billing::flow::{
     AmountOpening, AmountSubmission, BillingFrontend, BillingRuntime, BillingScope,
     BillingSessionKind, Billings, ScheduleInput,
 };
 use roomshare_application::billing::*;
-use roomshare_application::ids::{ChannelId, IdUnavailable, SessionId};
+use roomshare_application::ids::{ChannelId, GuildId, IdUnavailable, SessionId};
+use roomshare_application::record::flow::Scope;
 use roomshare_application::record::{AppResult, FormSession, RecordForm};
+use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
-use roomshare_persistence::record::d1::D1Accounting;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::billing::route::BillingRoute;
 use roomshare_presentation::error::{Problem, UiResult};
@@ -64,58 +66,74 @@ impl BillingFrontend for Frontend {
     }
 }
 
-fn billings<'a>(
-    store: &'a D1Accounting,
-    delivery: &'a Delivery<'a>,
-    channel: ChannelId,
-) -> Billings<'a, D1Accounting, Runtime, Frontend, Delivery<'a>> {
+fn billings<'a, S>(
+    store: &'a S,
+    delivery: &'a Delivery<'a, S>,
+    scope: BillingScope,
+) -> Billings<'a, S, Runtime, Frontend, Delivery<'a, S>> {
     Billings {
         store,
         runtime: &Runtime,
         frontend: &Frontend,
         delivery,
-        scope: BillingScope {
-            guild: store.guild(),
-            actor: store.actor(),
-            channel,
-        },
+        scope,
     }
 }
 
 pub(crate) async fn intercept_draft(
-    store: &D1Accounting,
+    store: &impl AccountingStore,
     env: &Env,
-    channel: ChannelId,
+    scope: Scope,
 ) -> UiResult<Option<Value>> {
-    let delivery = Delivery { store, env };
-    billings(store, &delivery, channel)
-        .intercept_draft()
-        .await?
-        .as_ref()
-        .map(view::screen)
-        .transpose()
+    let delivery = Delivery {
+        store,
+        env,
+        guild: scope.guild,
+    };
+    billings(
+        store,
+        &delivery,
+        BillingScope {
+            guild: scope.guild,
+            actor: scope.actor,
+            channel: scope.channel,
+        },
+    )
+    .intercept_draft()
+    .await?
+    .as_ref()
+    .map(view::screen)
+    .transpose()
 }
 
 pub(crate) async fn respond(
-    store: D1Accounting,
+    store: impl AccountingStore + 'static,
     v: Value,
     env: Env,
     ctx: Context,
     owned: bool,
+    guild: GuildId,
+    actor: DiscordUserId,
 ) -> Result<Response> {
     let route = v["data"]["custom_id"].as_str().unwrap_or("").to_string();
     let Some(channel) = v["channel_id"].as_str().and_then(ChannelId::parse) else {
         return Response::error("Invalid channel", 400);
+    };
+    let scope = BillingScope {
+        guild,
+        actor,
+        channel,
     };
     let data = v["data"].clone();
     let kind = v["type"].as_u64().unwrap_or(0);
     if let Ok(BillingRoute::AmountOpen(sid)) = BillingRoute::parse(&route, kind) {
         let delivery = Delivery {
             store: &store,
+            guild,
             env: &env,
         };
         let result = async {
-            match billings(&store, &delivery, channel)
+            match billings(&store, &delivery, scope)
                 .open_amount(&sid?)
                 .await?
             {
@@ -135,10 +153,11 @@ pub(crate) async fn respond(
     if let Ok(BillingRoute::Open(sid)) = BillingRoute::parse(&route, kind) {
         let delivery = Delivery {
             store: &store,
+            guild,
             env: &env,
         };
         let result = async {
-            let s = billings(&store, &delivery, channel)
+            let s = billings(&store, &delivery, scope)
                 .open_session(&sid?)
                 .await?;
             view::modal(&s)
@@ -158,7 +177,7 @@ pub(crate) async fn respond(
     let app = var(&env, "DISCORD_APPLICATION_ID");
     let token = v["token"].as_str().unwrap_or("").to_string();
     ctx.wait_until(async move {
-        let screen = work(&store, &route, kind, &data, channel, &env)
+        let screen = work(&store, &route, kind, &data, scope, &env)
             .await
             .unwrap_or_else(|e| view::problem_screen(&route, e.text()));
         interaction::patch(&app, &token, &screen, now().saturating_add(10000)).await;
@@ -167,15 +186,19 @@ pub(crate) async fn respond(
 }
 
 async fn work(
-    store: &D1Accounting,
+    store: &impl AccountingStore,
     route: &str,
     kind: u64,
     data: &Value,
-    channel: ChannelId,
+    scope: BillingScope,
     env: &Env,
 ) -> UiResult<Value> {
-    let delivery = Delivery { store, env };
-    let flow = billings(store, &delivery, channel);
+    let delivery = Delivery {
+        store,
+        env,
+        guild: scope.guild,
+    };
+    let flow = billings(store, &delivery, scope);
     let screen = match BillingRoute::parse(route, kind)? {
         BillingRoute::Quit => roomshare_application::billing::flow::BillingScreen::QuitSkip,
         BillingRoute::List(page) => flow.list(page).await?,
@@ -193,7 +216,18 @@ async fn work(
             return match flow.prepare_amount_submit(&sid, amount).await? {
                 AmountSubmission::Blocked(block) => view::blocked(&block),
                 AmountSubmission::Ready(form) => {
-                    interaction::submit_billing(store, env, channel, &sid, form).await
+                    interaction::submit_billing(
+                        store,
+                        env,
+                        Scope {
+                            guild: scope.guild,
+                            actor: scope.actor,
+                            channel: scope.channel,
+                        },
+                        &sid,
+                        form,
+                    )
+                    .await
                 }
             };
         }

@@ -1,8 +1,9 @@
 use super::{
     form_from_json, form_json, kind_code, settlement_codes, AssigneeRow, CommandRow, EventRow,
-    KeyRow, OperationRow, PostRow, PostState, Stored, TaskRow,
+    KeyRow, OperationRow, PostRow, Stored, TaskRow,
 };
 use roomshare_application::ids::{ChannelId, GuildId, MessageId, SessionId};
+use roomshare_application::task::delivery::{PostState, TaskPostStore};
 use roomshare_application::task::{
     Operation, OperationKey, Page, RecordSeq, Settlement, StoreError, TaskForm, TaskRecord,
     TaskRequest, TaskStore, PAGE_SIZE,
@@ -189,9 +190,10 @@ impl D1TaskStore {
         self.write("INSERT OR IGNORE INTO task_operations(guild,source,source_id,undo,actor,task,action,expected_revision,input,reason,created_at,status,confirmation) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
             &[self.guild(), c.key.source.into(), c.key.source_id.into(), number(u64::from(c.key.undo))?, c.actor.into(), c.task.into(), c.action.into(), c.expected_revision.map(number).transpose()?.unwrap_or(JsValue::NULL), c.input.map(Into::into).unwrap_or(JsValue::NULL), c.reason.map(Into::into).unwrap_or(JsValue::NULL), millis(now)?, if confirmation.is_some() { "awaiting" } else { "pending" }.into(), confirmation.map(|id| id.as_str().into()).unwrap_or(JsValue::NULL)])
     }
+}
 
-    /// 公開投稿の状態。行がなければ `None`。
-    pub async fn post(&self, task: &TaskId) -> Stored<Option<PostState>> {
+impl TaskPostStore for D1TaskStore {
+    async fn post(&self, task: &TaskId) -> Stored<Option<PostState>> {
         self.sql(
             "SELECT * FROM task_posts WHERE guild=?1 AND task=?2",
             &[self.guild(), task.as_str().into()],
@@ -203,8 +205,7 @@ impl D1TaskStore {
         .transpose()
     }
 
-    /// 公開投稿の鍵を取る。ほかの整理が持っていれば `false`。
-    pub async fn claim(&self, task: &TaskId, token: &SessionId, now: Timestamp) -> Stored<bool> {
+    async fn claim(&self, task: &TaskId, token: &SessionId, now: Timestamp) -> Stored<bool> {
         let until = number(
             now.as_unix_millis()
                 .ok_or(StoreError::Invalid)?
@@ -221,8 +222,7 @@ impl D1TaskStore {
             .is_some())
     }
 
-    /// 鍵の期限を延ばす。もう持っていなければ `Ok(false)`。
-    pub async fn renew(&self, task: &TaskId, token: &SessionId, now: Timestamp) -> Stored<bool> {
+    async fn renew(&self, task: &TaskId, token: &SessionId, now: Timestamp) -> Stored<bool> {
         let until = number(
             now.as_unix_millis()
                 .ok_or(StoreError::Invalid)?
@@ -239,7 +239,7 @@ impl D1TaskStore {
             .is_some())
     }
 
-    pub async fn release(&self, task: &TaskId, token: &SessionId) -> Stored<()> {
+    async fn release(&self, task: &TaskId, token: &SessionId) -> Stored<()> {
         let statement = self.write(
             "UPDATE task_posts SET lock_token=NULL,lock_until=NULL WHERE guild=?1 AND task=?2 AND lock_token=?3",
             &[self.guild(), task.as_str().into(), token.as_str().into()],
@@ -247,8 +247,7 @@ impl D1TaskStore {
         self.run(statement, StoreError::WriteFailed).await
     }
 
-    /// 投稿のメッセージ ID を残す（送った投稿の応答を受けたか、見つけ直した）。
-    pub async fn record_message(
+    async fn record_message(
         &self,
         task: &TaskId,
         token: &SessionId,
@@ -261,8 +260,7 @@ impl D1TaskStore {
         self.run(statement, StoreError::WriteFailed).await
     }
 
-    /// 投稿を消したので、次は新しく投稿する。
-    pub async fn forget_deleted(&self, task: &TaskId, token: &SessionId) -> Stored<()> {
+    async fn forget_deleted(&self, task: &TaskId, token: &SessionId) -> Stored<()> {
         let statement = self.write(
             "UPDATE task_posts SET message=NULL,published_revision=NULL,attempt=NULL WHERE guild=?1 AND task=?2 AND lock_token=?3",
             &[self.guild(), task.as_str().into(), token.as_str().into()],
@@ -270,8 +268,7 @@ impl D1TaskStore {
         self.run(statement, StoreError::WriteFailed).await
     }
 
-    /// 投稿が見つからなかったので、次は新しく投稿する。
-    pub async fn forget_missing(&self, task: &TaskId, token: &SessionId) -> Stored<()> {
+    async fn forget_missing(&self, task: &TaskId, token: &SessionId) -> Stored<()> {
         let statement = self.write(
             "UPDATE task_posts SET message=NULL,attempt=NULL WHERE guild=?1 AND task=?2 AND lock_token=?3",
             &[self.guild(), task.as_str().into(), token.as_str().into()],
@@ -279,8 +276,7 @@ impl D1TaskStore {
         self.run(statement, StoreError::WriteFailed).await
     }
 
-    /// 投稿を送る前に、送ることを残す（応答が失われても、目印 `attempt` で見つけ直せるように）。
-    pub async fn begin_post(
+    async fn begin_post(
         &self,
         task: &TaskId,
         token: &SessionId,
@@ -295,8 +291,7 @@ impl D1TaskStore {
         self.run(statement, StoreError::WriteFailed).await
     }
 
-    /// 投稿を断られた（届いていない）。
-    pub async fn post_refused(&self, task: &TaskId, token: &SessionId) -> Stored<()> {
+    async fn post_refused(&self, task: &TaskId, token: &SessionId) -> Stored<()> {
         let statement = self.write(
             "UPDATE task_posts SET uncertain=0 WHERE guild=?1 AND task=?2 AND lock_token=?3",
             &[self.guild(), task.as_str().into(), token.as_str().into()],
@@ -304,13 +299,7 @@ impl D1TaskStore {
         self.run(statement, StoreError::WriteFailed).await
     }
 
-    /// 投稿に `revision` の版を出した。その後にタスクが変わっていれば、整理待ちのまま残す。
-    pub async fn published(
-        &self,
-        task: &TaskId,
-        token: &SessionId,
-        revision: Revision,
-    ) -> Stored<()> {
+    async fn published(&self, task: &TaskId, token: &SessionId, revision: Revision) -> Stored<()> {
         let statement = self.write(
             "UPDATE task_posts SET published_revision=?1,dirty=CASE WHEN (SELECT revision FROM tasks WHERE guild=?2 AND id=?3)=?1 THEN 0 ELSE 1 END WHERE guild=?2 AND task=?3 AND lock_token=?4",
             &[number(revision.get())?, self.guild(), task.as_str().into(), token.as_str().into()],

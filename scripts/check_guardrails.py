@@ -16,6 +16,7 @@ Checks:
    attributes, and must not suppress critical panic/float/slice lints
    (`unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`,
    `float_arithmetic`, `string_slice`).
+4. Under Worker src/, only wiring.rs may reference the persistence crate.
 """
 
 from pathlib import Path, PurePosixPath
@@ -214,7 +215,7 @@ def _strip_comments_and_strings(text):
     while i < n:
         skipped = _skip_rust_trivia(text, i)
         if skipped is not None:
-            out.append(" ")
+            out.append(" " + "\n" * text.count("\n", i, skipped))
             i = skipped
         else:
             out.append(text[i])
@@ -358,6 +359,24 @@ def production_attribute_violations(path_str, text):
         i += 1
 
 
+
+WORKER_WIRING = PurePosixPath("crates/worker/src/wiring.rs")
+PERSISTENCE_CRATE = re.compile(r"\broomshare_persistence\b")
+
+
+def worker_persistence_violations(path_str, text):
+    """Yield source references outside the single Worker adapter composition module."""
+    path = PurePosixPath(str(path_str).replace("\\", "/"))
+    if path.parts[:3] != WORKER_WIRING.parts[:3] or path == WORKER_WIRING:
+        return
+    for lineno, line in enumerate(_strip_comments_and_strings(text).splitlines(), 1):
+        if PERSISTENCE_CRATE.search(line):
+            yield (
+                path.as_posix(),
+                lineno,
+                "roomshare_persistence is only allowed in crates/worker/src/wiring.rs",
+            )
+
 def iter_repo_files(root):
     """Yield relative POSIX paths and full Path objects under crates/ and scripts/."""
     if (root / ".git").exists():
@@ -421,6 +440,8 @@ def check_repository(root=ROOT):
             errors.append(f"{path_str}:{lineno}: forbidden marker '{marker}'")
         if full_path.suffix.lower() == ".rs":
             for path_str, lineno, msg in production_attribute_violations(rel_path, text):
+                errors.append(f"{path_str}:{lineno}: {msg}")
+            for path_str, lineno, msg in worker_persistence_violations(rel_path, text):
                 errors.append(f"{path_str}:{lineno}: {msg}")
 
     return errors
