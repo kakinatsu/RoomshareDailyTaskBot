@@ -409,8 +409,15 @@ impl BillingRule {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BillingRequest {
     pub occurrence: BillingOccurrence,
-    pub delivery: Delivery,
-    pub message_id: Option<crate::ids::MessageId>,
+    pub post: BillingRequestPost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BillingRequestPost {
+    Unpublished,
+    Published {
+        message_id: Option<crate::ids::MessageId>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -340,3 +340,24 @@ fn 公開投稿の保存行に不正な識別子があれば不正な保存内�
         );
     }
 }
+
+#[test]
+fn 記録と終了通知の失敗にはメッセージ識別子を保存しない() {
+    use roomshare_application::ids::MessageId;
+    use roomshare_application::record::delivery::PostOutcome;
+
+    for (outcome, status, id) in [
+        (
+            PostOutcome::Sent {
+                message_id: MessageId::parse("123"),
+            },
+            "sent",
+            Some("123"),
+        ),
+        (PostOutcome::Sent { message_id: None }, "sent", None),
+        (PostOutcome::Failed, "failed", None),
+    ] {
+        let (stored_status, stored_id) = super::post_outcome_fields(outcome);
+        assert_eq!((stored_status, stored_id.as_deref()), (status, id));
+    }
+}
