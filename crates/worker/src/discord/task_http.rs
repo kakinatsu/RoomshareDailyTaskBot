@@ -12,10 +12,11 @@ use futures_util::{
     pin_mut,
 };
 use roomshare_application::ids::{ChannelId, GuildId, InteractionId, MessageId, SessionId};
-use roomshare_application::task::{FormScope, Runtime, TaskProblem, Tasks};
+use roomshare_application::task::{
+    delivery::TaskPostStore, FormScope, Runtime, TaskProblem, TaskStore, Tasks,
+};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::{Duration as Length, Timestamp};
-use roomshare_persistence::task::d1::D1TaskStore;
 use roomshare_presentation::task::{self as ui, TaskRoute};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -47,7 +48,7 @@ impl Runtime for WorkerRuntime<'_> {
     }
 }
 
-type Handler<'a> = Tasks<'a, D1TaskStore, WorkerRuntime<'a>, Delivery<'a>>;
+type Handler<'a, S> = Tasks<'a, S, WorkerRuntime<'a>, Delivery<'a, S>>;
 
 pub(crate) async fn respond(
     v: Value,
@@ -112,7 +113,7 @@ pub(crate) async fn respond(
             store: &store,
             env: &env,
         };
-        let tasks: Handler = Tasks::new(&store, &runtime, &delivery, scope);
+        let tasks = Tasks::new(&store, &runtime, &delivery, scope);
         let work = tasks.form(&sid);
         let timer = Delay::from(Duration::from_millis(
             (started.saturating_add(2000)).saturating_sub(now()),
@@ -148,15 +149,15 @@ pub(crate) async fn respond(
             store: &store,
             env: &env,
         };
-        let tasks: Handler = Tasks::new(&store, &runtime, &delivery, scope);
+        let tasks = Tasks::new(&store, &runtime, &delivery, scope);
         let screen = work(&tasks, &route, kind == 5, &data, interaction).await;
         patch(&app, &token, &screen, now().saturating_add(10_000)).await;
     });
     Response::from_json(&initial)
 }
 
-async fn work(
-    tasks: &Handler<'_>,
+async fn work<S: TaskStore + TaskPostStore>(
+    tasks: &Handler<'_, S>,
     route: &str,
     modal: bool,
     data: &Value,

@@ -8,9 +8,11 @@
 |---|---|
 | `lib.rs` | Workers の Fetch・Scheduled イベントを受け取り、それぞれ `router`・`cron` へ渡す |
 | `router.rs` | パスとメソッドで振り分ける。`GET /health` は固定応答、`POST /interactions` は Discord 受付、その他は 404 |
-| `wiring.rs` | `FAKE_DB` から会計・会計メンバー・タスクの D1 アダプターを作る。定時処理では設定値から Guild と読み取り用の利用者コンテキストも組み立てる |
+| `wiring.rs` | `FAKE_DB` から会計・会計メンバー・タスクの D1 アダプターを作り、アプリ層の保存先 trait だけを公開する。定時処理では設定値から Guild と読み取り用の利用者コンテキストも組み立てる |
 | `cron.rs` | 定期支払いの業務処理を呼び、設定・終了通知・登録依頼・自動登録した立替の順に Discord へ配送する。失敗はログと Scheduled イベントの失敗として返す |
 | `clock.rs`・`random.rs`・`configuration.rs` | 実行環境の時計、乱数、設定値の読み出し |
+
+Discord の入口・配送・定時処理はアプリ層の保存先 trait を使う。配送では立替・残高調整の配送状態、定期支払いの公開投稿と登録依頼、タスク投稿の鍵と状態を、それぞれのポートを通して読み書きする。`roomshare_persistence` を参照するのは `wiring.rs` だけで、ローカルと CI のガードレール検査で確認する。
 
 Web API、JWT・Cookie 認証、静的アセット配信は未実装。`/api/*` やアセット用のパスも現在は 404 を返す。将来の入口は `router.rs` で振り分け、Discord 固有の処理は経由させない。
 

@@ -890,6 +890,7 @@ pub fn adjustment_terms(form: &AdjustmentForm) -> AppResult<ManualBalanceAdjustm
     Ok(validate_adjustment(form)?.terms().clone())
 }
 
+pub mod delivery;
 pub mod flow;
 pub mod query;
 

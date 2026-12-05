@@ -5,6 +5,7 @@ use crate::d1::number;
 use crate::record::d1::D1Accounting;
 use crate::record::tables::{DraftRow, ExpenseRow};
 use crate::record::{json, millis, parse};
+use roomshare_application::billing::delivery::BillingPostStore;
 use roomshare_application::billing::flow::{
     BillingFlowStore, BillingRoster, ConfirmSkipOutcome, ConfirmSkipRequest, CreateBillingRequest,
     CreateRuleOutcome, DiscardBillingRequest, DiscardOutcome, DraftSlot, EndBillingRequest,
@@ -19,7 +20,7 @@ use roomshare_application::error::{AppError, DraftError, StorageError};
 use roomshare_application::ids::{ChannelId, MessageId};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::flow::RecordStore;
-use roomshare_application::record::{Delivery, FormSession};
+use roomshare_application::record::{delivery::PostOutcome, Delivery, FormSession};
 use roomshare_domain::expense::ShareSplit;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
@@ -38,27 +39,6 @@ fn null(value: Option<String>) -> JsValue {
 }
 
 impl D1Accounting {
-    pub async fn pending_billing_posts(&self) -> AppResult<Vec<BillingRuleNo>> {
-        #[derive(Deserialize)]
-        struct Row {
-            rule: u64,
-        }
-        self.billing_rows::<Row>(
-            "SELECT rule FROM billing_rule_posts WHERE guild=?1 AND status='pending' ORDER BY rule",
-        )
-        .await?
-        .into_iter()
-        .map(|r| read(BillingRuleNo::new(r.rule)))
-        .collect()
-    }
-    pub async fn pending_recurring_records(&self) -> AppResult<Vec<String>> {
-        #[derive(Deserialize)]
-        struct Row {
-            record: String,
-        }
-        Ok(self.billing_rows::<Row>("SELECT DISTINCT r.record FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record JOIN ledger_posts p ON p.guild=e.guild AND p.seq=e.seq WHERE r.guild=?1 AND p.status='pending' ORDER BY r.record")
-            .await?.into_iter().map(|r| r.record).collect())
-    }
     async fn billing_post_status(&self, no: BillingRuleNo) -> AppResult<Delivery> {
         let status = self
             .sql(
@@ -71,19 +51,79 @@ impl D1Accounting {
             .ok_or_else(invalid)?;
         crate::record::delivery(&status)
     }
-    pub async fn claim_billing_post(&self, no: BillingRuleNo) -> AppResult<bool> {
+    async fn billing_rows<T: DeserializeOwned>(&self, query: &str) -> AppResult<Vec<T>> {
+        self.sql(query, &[self.g()])?
+            .all()
+            .await
+            .map_err(|_| AppError::Storage(StorageError::ReadFailed))?
+            .results()
+            .map_err(|_| invalid())
+    }
+    async fn billing_roster(&self) -> AppResult<(u64, Vec<roomshare_application::record::Member>)> {
+        let r = crate::member::d1::roster(&self.db, &self.guild).await?;
+        Ok((r.version, crate::member::accounting(&r.roster)))
+    }
+    async fn billing_slot(&self) -> AppResult<Option<DraftRow>> {
+        self.sql("SELECT version,draft_id,revision,edited_at,form,change_record,change_previous_seq,change_intent,change_settled,confirmation FROM accounting_drafts WHERE guild=?1 AND actor=?2", &[self.g(), self.a()])?.first(None).await.map_err(|_| AppError::Storage(StorageError::ReadFailed))
+    }
+    fn billing_guard(&self, guard: &DraftGuard, now: Timestamp) -> AppResult<D1PreparedStatement> {
+        self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM accounting_drafts WHERE guild=?1 AND actor=?2 AND draft_id=?3 AND revision=?4 AND edited_at>?5-86400000))", &[self.g(),self.a(),guard.draft().as_str().into(),number(guard.revision().get())?,number(millis(now)?)?])
+    }
+    fn clear_billing(&self) -> AppResult<D1PreparedStatement> {
+        self.sql("UPDATE accounting_drafts SET version=version+1,draft_id=NULL,revision=NULL,edited_at=NULL,form=NULL,change_record=NULL,change_previous_seq=NULL,change_intent=NULL,change_settled=NULL,confirmation=NULL WHERE guild=?1 AND actor=?2", &[self.g(),self.a()])
+    }
+    pub(crate) fn expense_statements(
+        &self,
+        id: &str,
+        preview: &roomshare_application::record::Preview,
+    ) -> AppResult<Vec<D1PreparedStatement>> {
+        let (e, people, shares) = ExpenseRow::encode(id, preview)?;
+        let mut batch = vec![self.sql("INSERT INTO expense_versions(guild,confirmation,title,description,amount,payer,payer_name,split) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",&[self.g(),id.into(),e.title.into(),e.description.into(),e.amount.into(),number(e.payer)?,e.payer_name.into(),e.split.into()])?];
+        for p in people {
+            batch.push(self.sql("INSERT INTO expense_people(guild,confirmation,member,position,name) VALUES(?1,?2,?3,?4,?5)",&[self.g(),id.into(),number(p.member)?,number(p.position)?,p.name.into()])?);
+        }
+        for s in shares {
+            batch.push(self.sql("INSERT INTO expense_shares(guild,confirmation,member,position,name,weight_n,weight_d,amount,share_n,share_d) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",&[self.g(),id.into(),number(s.member)?,number(s.position)?,s.name.into(),null(s.weight_n),null(s.weight_d),null(s.amount),s.share_n.into(),s.share_d.into()])?);
+        }
+        Ok(batch)
+    }
+}
+
+impl BillingPostStore for D1Accounting {
+    async fn pending_billing_posts(&self) -> AppResult<Vec<BillingRuleNo>> {
+        #[derive(Deserialize)]
+        struct Row {
+            rule: u64,
+        }
+        self.billing_rows::<Row>(
+            "SELECT rule FROM billing_rule_posts WHERE guild=?1 AND status='pending' ORDER BY rule",
+        )
+        .await?
+        .into_iter()
+        .map(|r| read(BillingRuleNo::new(r.rule)))
+        .collect()
+    }
+    async fn pending_recurring_records(&self) -> AppResult<Vec<RecordKey>> {
+        #[derive(Deserialize)]
+        struct Row {
+            record: String,
+        }
+        self.billing_rows::<Row>("SELECT DISTINCT r.record FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record JOIN ledger_posts p ON p.guild=e.guild AND p.seq=e.seq WHERE r.guild=?1 AND p.status='pending' ORDER BY r.record")
+            .await?.into_iter().map(|r| read(RecordKey::parse(&r.record))).collect()
+    }
+    async fn claim_billing_post(&self, no: BillingRuleNo) -> AppResult<bool> {
         Ok(self.sql("UPDATE billing_rule_posts SET status='sending' WHERE guild=?1 AND rule=?2 AND status='pending' RETURNING rule",&[self.g(),number(no.get())?])?.first::<u64>(Some("rule")).await.map_err(|_|unknown())?.is_some())
     }
-    pub async fn billing_post_delivered(
+    async fn billing_post_delivered(
         &self,
         no: BillingRuleNo,
-        sent: bool,
-        message: Option<&str>,
+        outcome: PostOutcome,
+        message: Option<MessageId>,
     ) -> AppResult<()> {
-        self.sql("UPDATE billing_rule_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",&[self.g(),number(no.get())?,(if sent{"sent"}else{"failed"}).into(),message.map(Into::into).unwrap_or(JsValue::NULL)])?.run().await.map_err(|_|unknown())?;
+        self.sql("UPDATE billing_rule_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",&[self.g(),number(no.get())?,crate::record::post_outcome_code(outcome).into(),null(message.map(|value| value.to_string()))])?.run().await.map_err(|_|unknown())?;
         Ok(())
     }
-    pub async fn pending_billing_ending_posts(&self) -> AppResult<Vec<BillingEndingPost>> {
+    async fn pending_billing_ending_posts(&self) -> AppResult<Vec<BillingEndingPost>> {
         #[derive(Deserialize)]
         struct Row {
             rule: u64,
@@ -111,7 +151,7 @@ impl D1Accounting {
         })
         .collect()
     }
-    pub async fn claim_billing_ending_post(&self, no: BillingRuleNo) -> AppResult<bool> {
+    async fn claim_billing_ending_post(&self, no: BillingRuleNo) -> AppResult<bool> {
         Ok(self
             .sql(
                 "UPDATE billing_rule_ending_posts SET status='sending' WHERE guild=?1 AND rule=?2 AND status IN ('pending','failed') RETURNING rule",
@@ -122,63 +162,25 @@ impl D1Accounting {
             .map_err(|_| unknown())?
             .is_some())
     }
-    pub async fn billing_ending_post_delivered(
+    async fn billing_ending_post_delivered(
         &self,
         no: BillingRuleNo,
-        sent: bool,
-        message: Option<&str>,
+        outcome: PostOutcome,
+        message: Option<MessageId>,
     ) -> AppResult<()> {
         self.sql(
             "UPDATE billing_rule_ending_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",
             &[
                 self.g(),
                 number(no.get())?,
-                (if sent { "sent" } else { "failed" }).into(),
-                message.map(Into::into).unwrap_or(JsValue::NULL),
+                crate::record::post_outcome_code(outcome).into(),
+                null(message.map(|value| value.to_string())),
             ],
         )?
         .run()
         .await
         .map_err(|_| unknown())?;
         Ok(())
-    }
-    async fn billing_rows<T: DeserializeOwned>(&self, query: &str) -> AppResult<Vec<T>> {
-        self.sql(query, &[self.g()])?
-            .all()
-            .await
-            .map_err(|_| AppError::Storage(StorageError::ReadFailed))?
-            .results()
-            .map_err(|_| invalid())
-    }
-    pub async fn billing_roster(
-        &self,
-    ) -> AppResult<(u64, Vec<roomshare_application::record::Member>)> {
-        let r = crate::member::d1::roster(&self.db, &self.guild).await?;
-        Ok((r.version, crate::member::accounting(&r.roster)))
-    }
-    async fn billing_slot(&self) -> AppResult<Option<DraftRow>> {
-        self.sql("SELECT version,draft_id,revision,edited_at,form,change_record,change_previous_seq,change_intent,change_settled,confirmation FROM accounting_drafts WHERE guild=?1 AND actor=?2", &[self.g(), self.a()])?.first(None).await.map_err(|_| AppError::Storage(StorageError::ReadFailed))
-    }
-    fn billing_guard(&self, guard: &DraftGuard, now: Timestamp) -> AppResult<D1PreparedStatement> {
-        self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM accounting_drafts WHERE guild=?1 AND actor=?2 AND draft_id=?3 AND revision=?4 AND edited_at>?5-86400000))", &[self.g(),self.a(),guard.draft().as_str().into(),number(guard.revision().get())?,number(millis(now)?)?])
-    }
-    fn clear_billing(&self) -> AppResult<D1PreparedStatement> {
-        self.sql("UPDATE accounting_drafts SET version=version+1,draft_id=NULL,revision=NULL,edited_at=NULL,form=NULL,change_record=NULL,change_previous_seq=NULL,change_intent=NULL,change_settled=NULL,confirmation=NULL WHERE guild=?1 AND actor=?2", &[self.g(),self.a()])
-    }
-    pub(crate) fn expense_statements(
-        &self,
-        id: &str,
-        preview: &roomshare_application::record::Preview,
-    ) -> AppResult<Vec<D1PreparedStatement>> {
-        let (e, people, shares) = ExpenseRow::encode(id, preview)?;
-        let mut batch = vec![self.sql("INSERT INTO expense_versions(guild,confirmation,title,description,amount,payer,payer_name,split) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",&[self.g(),id.into(),e.title.into(),e.description.into(),e.amount.into(),number(e.payer)?,e.payer_name.into(),e.split.into()])?];
-        for p in people {
-            batch.push(self.sql("INSERT INTO expense_people(guild,confirmation,member,position,name) VALUES(?1,?2,?3,?4,?5)",&[self.g(),id.into(),number(p.member)?,number(p.position)?,p.name.into()])?);
-        }
-        for s in shares {
-            batch.push(self.sql("INSERT INTO expense_shares(guild,confirmation,member,position,name,weight_n,weight_d,amount,share_n,share_d) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",&[self.g(),id.into(),number(s.member)?,number(s.position)?,s.name.into(),null(s.weight_n),null(s.weight_d),null(s.amount),s.share_n.into(),s.share_d.into()])?);
-        }
-        Ok(batch)
     }
 }
 

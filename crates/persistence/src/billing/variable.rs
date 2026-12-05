@@ -1,9 +1,13 @@
 use super::*;
+use roomshare_application::billing::delivery::{
+    BillingRequestOutcome, BillingRequestPhase, BillingRequestStore, BillingResultView,
+};
 use roomshare_application::billing::flow::{
     ConfirmSkipOutcome, ConfirmSkipRequest, SkipConfirmation, SkipSource,
 };
 use roomshare_application::billing::{occurrence_state, BillingRequest, BillingSkip};
 use roomshare_application::ids::ChannelId;
+use roomshare_application::record::Member;
 use roomshare_domain::billing::OccurrenceState;
 
 #[derive(Deserialize)]
@@ -144,57 +148,6 @@ impl D1Accounting {
         }
         Ok(())
     }
-    pub async fn billing_requests(&self) -> AppResult<Vec<BillingRequest>> {
-        self.billing_rows::<RequestRow>("SELECT billing_requests.rule,billing_requests.month,billing_requests.status,billing_requests.message_id,r.interval_months FROM billing_requests JOIN billing_rules r ON r.guild=billing_requests.guild AND r.no=billing_requests.rule WHERE billing_requests.guild=?1 AND (status IN ('pending','failed') OR (status='sent' AND result_status!='sent' AND (EXISTS(SELECT 1 FROM billing_skips s WHERE s.guild=billing_requests.guild AND s.rule=billing_requests.rule AND s.month=billing_requests.month) OR EXISTS(SELECT 1 FROM billing_occurrence_records r WHERE r.guild=billing_requests.guild AND r.rule=billing_requests.rule AND r.month=billing_requests.month)))) ORDER BY rule,month").await?.into_iter().map(RequestRow::decode).collect()
-    }
-    pub async fn claim_billing_request(
-        &self,
-        o: BillingOccurrence,
-        result: bool,
-    ) -> AppResult<bool> {
-        let query = if result {
-            "UPDATE billing_requests SET result_status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sent' AND result_status IN ('pending','sending','failed') RETURNING rule"
-        } else {
-            "UPDATE billing_requests SET status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status IN ('pending','failed') RETURNING rule"
-        };
-        Ok(self
-            .sql(
-                query,
-                &[self.g(), number(o.rule.get())?, o.month.to_string().into()],
-            )?
-            .first::<u64>(Some("rule"))
-            .await
-            .map_err(|_| unknown())?
-            .is_some())
-    }
-    pub async fn billing_request_sent(
-        &self,
-        o: BillingOccurrence,
-        result: bool,
-        sent: bool,
-        message: Option<&str>,
-        skipped: bool,
-    ) -> AppResult<()> {
-        let query = if result {
-            // 登録のPATCH中に取消と請求なしが確定したら、古い配送結果で完了にせず再整理する。
-            "UPDATE billing_requests SET result_status=CASE WHEN EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3)=?5 THEN ?4 ELSE 'pending' END WHERE guild=?1 AND rule=?2 AND month=?3"
-        } else {
-            "UPDATE billing_requests SET status=?4,message_id=?5 WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sending'"
-        };
-        let mut args = vec![
-            self.g(),
-            number(o.rule.get())?,
-            o.month.to_string().into(),
-            (if sent { "sent" } else { "failed" }).into(),
-        ];
-        if result {
-            args.push(number(u64::from(skipped))?);
-        } else {
-            args.push(message.map(Into::into).unwrap_or(JsValue::NULL));
-        }
-        self.sql(query, &args)?.run().await.map_err(|_| unknown())?;
-        Ok(())
-    }
     pub async fn billing_skips(&self) -> AppResult<Vec<BillingSkip>> {
         #[derive(Deserialize)]
         struct Row {
@@ -309,5 +262,68 @@ impl D1Accounting {
     ) -> AppResult<D1PreparedStatement> {
         // 第一段では再登録を提供しない。関連記録・請求なしが一つでもあれば新規登録しない。
         self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM billing_occurrences o JOIN billing_rules r ON r.guild=o.guild AND r.no=o.rule WHERE o.guild=?1 AND o.rule=?2 AND o.month=?3 AND r.kind='variable') AND (NOT EXISTS(SELECT 1 FROM billing_occurrence_records WHERE guild=?1 AND rule=?2 AND month=?3) OR (?4=0 AND EXISTS(SELECT 1 FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record JOIN record_changes c ON c.guild=e.guild AND c.confirmation=e.confirmation WHERE r.guild=?1 AND r.rule=?2 AND r.month=?3 AND e.seq=(SELECT MAX(seq) FROM ledger_events WHERE guild=r.guild AND record=r.record) AND e.kind='expense_cancelled' AND c.reason_preset IS NOT 'no_charge'))) AND NOT EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3) AND (?4=0 OR NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3)))", &[self.g(), number(o.rule.get())?, o.month.to_string().into(), number(u64::from(registration))?])
+    }
+}
+
+impl BillingRequestStore for D1Accounting {
+    async fn request_members(&self) -> AppResult<Vec<Member>> {
+        Ok(self.billing_roster().await?.1)
+    }
+    async fn request_state(
+        &self,
+        rule: BillingRuleNo,
+        month: BillingMonth,
+    ) -> AppResult<(OccurrenceState, Option<RecordKey>)> {
+        self.billing_state(rule, month).await
+    }
+    async fn billing_requests(&self) -> AppResult<Vec<BillingRequest>> {
+        self.billing_rows::<RequestRow>("SELECT billing_requests.rule,billing_requests.month,billing_requests.status,billing_requests.message_id,r.interval_months FROM billing_requests JOIN billing_rules r ON r.guild=billing_requests.guild AND r.no=billing_requests.rule WHERE billing_requests.guild=?1 AND (status IN ('pending','failed') OR (status='sent' AND result_status!='sent' AND (EXISTS(SELECT 1 FROM billing_skips s WHERE s.guild=billing_requests.guild AND s.rule=billing_requests.rule AND s.month=billing_requests.month) OR EXISTS(SELECT 1 FROM billing_occurrence_records r WHERE r.guild=billing_requests.guild AND r.rule=billing_requests.rule AND r.month=billing_requests.month)))) ORDER BY rule,month").await?.into_iter().map(RequestRow::decode).collect()
+    }
+    async fn claim_billing_request(
+        &self,
+        o: BillingOccurrence,
+        phase: BillingRequestPhase,
+    ) -> AppResult<bool> {
+        let query = match phase {
+            BillingRequestPhase::UpdateResult => "UPDATE billing_requests SET result_status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sent' AND result_status IN ('pending','sending','failed') RETURNING rule",
+            BillingRequestPhase::Publish => "UPDATE billing_requests SET status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status IN ('pending','failed') RETURNING rule",
+        };
+        Ok(self
+            .sql(
+                query,
+                &[self.g(), number(o.rule.get())?, o.month.to_string().into()],
+            )?
+            .first::<u64>(Some("rule"))
+            .await
+            .map_err(|_| unknown())?
+            .is_some())
+    }
+    async fn billing_request_sent(
+        &self,
+        o: BillingOccurrence,
+        outcome: BillingRequestOutcome,
+    ) -> AppResult<()> {
+        let (query, outcome, value) = match outcome {
+            BillingRequestOutcome::ResultUpdated(outcome, view) => (
+                // 登録のPATCH中に取消と請求なしが確定したら、古い配送結果で完了にせず再整理する。
+                "UPDATE billing_requests SET result_status=CASE WHEN EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3)=?5 THEN ?4 ELSE 'pending' END WHERE guild=?1 AND rule=?2 AND month=?3",
+                outcome,
+                number(u64::from(view == BillingResultView::NoCharge))?,
+            ),
+            BillingRequestOutcome::Published(outcome, message) => (
+                "UPDATE billing_requests SET status=?4,message_id=?5 WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sending'",
+                outcome,
+                null(message.map(|value| value.to_string())),
+            ),
+        };
+        let args = [
+            self.g(),
+            number(o.rule.get())?,
+            o.month.to_string().into(),
+            crate::record::post_outcome_code(outcome).into(),
+            value,
+        ];
+        self.sql(query, &args)?.run().await.map_err(|_| unknown())?;
+        Ok(())
     }
 }

@@ -4,6 +4,8 @@
 //! タスクを書き換える。書き換えの応答が失われても、同じ鍵で再確認すれば、同じ操作の結果に戻れる。
 //! 書き換えは、読んだ版のままのときだけ通る（保存先が確かめる）。版が変わっていたら、読み直して判定し直す。
 
+pub mod delivery;
+
 use crate::ids::{ChannelId, GuildId, IdUnavailable, InteractionId, SessionId};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::Revision;

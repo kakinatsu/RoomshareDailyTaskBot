@@ -512,6 +512,17 @@ fn decode_change(change: Option<&ChangeBody>) -> AppResult<Option<Change>> {
     change.map(ChangeBody::decode).transpose()
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn post_outcome_code(
+    outcome: roomshare_application::record::delivery::PostOutcome,
+) -> &'static str {
+    use roomshare_application::record::delivery::PostOutcome;
+    match outcome {
+        PostOutcome::Sent => "sent",
+        PostOutcome::Failed => "failed",
+    }
+}
+
 /// 公開投稿の状態を読む。
 pub fn delivery(code: &str) -> AppResult<Delivery> {
     match code {

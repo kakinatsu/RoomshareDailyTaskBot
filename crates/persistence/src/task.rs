@@ -1,4 +1,5 @@
 use roomshare_application::ids::{ChannelId, GuildId, InteractionId, MessageId, SessionId};
+use roomshare_application::task::delivery::PostState;
 use roomshare_application::task::{
     FormScope, FormStage, Operation, OperationKey, OperationState, OriginalKey, RecordSeq,
     Rejection, RequestKind, Settlement, StoreError, TaskForm, TaskRecord, TaskRequest, Toggle,
@@ -539,21 +540,6 @@ pub struct PostRow {
     pub published_revision: Option<u64>,
     pub dirty: u8,
     pub uncertain: u8,
-}
-
-/// 公開投稿の今の状態。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PostState {
-    /// 投稿した（しようとした）チャンネル。まだなければ `None`。
-    pub channel: Option<ChannelId>,
-    /// 投稿のメッセージ。まだないか、消したなら `None`。
-    pub message: Option<MessageId>,
-    /// 投稿に出ているタスクの版。まだなければ `None`。
-    pub published: Option<Revision>,
-    /// 出し直しが要る。
-    pub dirty: bool,
-    /// 投稿を送ったが、応答（メッセージの ID）を保存できたか分からない。
-    pub uncertain: bool,
 }
 
 impl PostRow {

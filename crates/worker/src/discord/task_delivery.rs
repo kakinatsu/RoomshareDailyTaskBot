@@ -4,19 +4,18 @@ use crate::{
     discord::client,
 };
 use roomshare_application::ids::{ChannelId, MessageId, SessionId};
-use roomshare_application::task::{PostDelivery, StoreError, TaskStore};
+use roomshare_application::task::{delivery::TaskPostStore, PostDelivery, StoreError, TaskStore};
 use roomshare_domain::task::{TaskId, TaskState};
-use roomshare_persistence::task::d1::D1TaskStore;
 use roomshare_presentation::task as ui;
 use serde_json::{json, Value};
 use worker::{Env, Method};
 
-pub(crate) struct Delivery<'a> {
-    pub(crate) store: &'a D1TaskStore,
+pub(crate) struct Delivery<'a, S> {
+    pub(crate) store: &'a S,
     pub(crate) env: &'a Env,
 }
 
-impl PostDelivery for Delivery<'_> {
+impl<S: TaskStore + TaskPostStore> PostDelivery for Delivery<'_, S> {
     async fn reconcile(&self, task: &TaskId) {
         // 失敗しても、整理待ちのまま残る（詳細と結果の画面に出る）。
         let _ = reconcile(self.store, self.env, task).await;
@@ -34,7 +33,7 @@ impl From<StoreError> for Undelivered {
 
 /// 公開投稿の副作用は、タスクごとに 1 本ずつ行う。再試行で、前の内容を持ち越さない。
 async fn reconcile(
-    store: &D1TaskStore,
+    store: &(impl TaskStore + TaskPostStore),
     env: &Env,
     id: &TaskId,
 ) -> std::result::Result<(), Undelivered> {
@@ -63,7 +62,7 @@ async fn api(
 }
 
 async fn renew(
-    store: &D1TaskStore,
+    store: &impl TaskPostStore,
     id: &TaskId,
     lock: &SessionId,
 ) -> std::result::Result<(), Undelivered> {
@@ -79,7 +78,7 @@ fn channel_text(channel: Option<ChannelId>) -> String {
 }
 
 async fn sync_locked(
-    store: &D1TaskStore,
+    store: &(impl TaskStore + TaskPostStore),
     env: &Env,
     id: &TaskId,
     lock: &SessionId,

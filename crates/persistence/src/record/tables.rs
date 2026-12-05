@@ -1,6 +1,10 @@
 use super::{exact, exact_parts, invalid, member_id, millis, parse, read, time, ExpenseInputBody};
 use roomshare_application::draft::{ConfirmationId, ConfirmationStatus, DraftGuard, RequestKey};
+#[cfg(any(target_arch = "wasm32", test))]
+use roomshare_application::ids::MessageId;
 use roomshare_application::ledger::LedgerEvent;
+#[cfg(any(target_arch = "wasm32", test))]
+use roomshare_application::record::delivery::PublicPost;
 use roomshare_application::record::{
     self, AppResult, Change, Confirmation, Draft, Member, Person, Preview, ReasonInput, RecordForm,
     Reference, ReferenceTarget,
@@ -9,9 +13,36 @@ use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordFamily, RecordKey};
+#[cfg(any(target_arch = "wasm32", test))]
+use roomshare_domain::revision::EventSeq;
 use roomshare_domain::revision::Revision;
 use roomshare_domain::MemberId;
 use serde::{Deserialize, Serialize};
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Deserialize)]
+pub(super) struct PublicPostRow {
+    pub(super) confirmation: String,
+    pub(super) seq: u64,
+    pub(super) status: String,
+    pub(super) message_id: Option<String>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl PublicPostRow {
+    pub(super) fn decode(self) -> AppResult<PublicPost> {
+        Ok(PublicPost {
+            confirmation: read(ConfirmationId::restore(&self.confirmation))?,
+            event_seq: read(EventSeq::new(self.seq))?,
+            delivery: super::delivery(&self.status)?,
+            message_id: self
+                .message_id
+                .as_deref()
+                .map(|value| read(MessageId::parse(value)))
+                .transpose()?,
+        })
+    }
+}
 
 pub fn member_no(id: &MemberId) -> AppResult<u64> {
     id.as_str()
