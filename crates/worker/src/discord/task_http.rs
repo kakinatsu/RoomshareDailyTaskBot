@@ -17,6 +17,7 @@ use roomshare_application::task::{
 };
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::{Duration as Length, Timestamp};
+use roomshare_presentation::discord::route::RouteInteractionKind;
 use roomshare_presentation::task::{self as ui, TaskRoute};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -56,6 +57,7 @@ pub(crate) async fn respond(
     ctx: Context,
     owned: bool,
     started: u64,
+    kind: RouteInteractionKind,
 ) -> Result<Response> {
     // 入口（interaction.rs）が形を確かめた後の値。
     let (Some(guild), Some(actor), Some(channel), Some(interaction)) = (
@@ -79,10 +81,10 @@ pub(crate) async fn respond(
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let kind = v["type"].as_u64().unwrap_or_default();
+    let is_modal = kind == RouteInteractionKind::ModalSubmit;
     let route = id.strip_prefix("v1:t:").unwrap_or_default().to_string();
     let store = crate::wiring::tasks(&env, guild, actor)?;
-    if kind == 3 && route == "menu" {
+    if kind == RouteInteractionKind::MessageComponent && route == "menu" {
         return Response::from_json(&callback(if owned { 7 } else { 4 }, ui::menu()));
     }
     // 公開のボタンは、この Bot がタスクのチャンネルに出した投稿のものだけを受ける。
@@ -95,7 +97,7 @@ pub(crate) async fn respond(
             .as_str()
             .and_then(MessageId::parse)
             .is_some();
-    if kind == 3
+    if kind == RouteInteractionKind::MessageComponent
         && !owned
         && !(public
             && (route.starts_with("a:complete:")
@@ -104,7 +106,7 @@ pub(crate) async fn respond(
     {
         return Response::from_json(&callback(4, ui::open_menu()));
     }
-    if kind == 3 && route.starts_with("open:") {
+    if kind == RouteInteractionKind::MessageComponent && route.starts_with("open:") {
         let Some(sid) = route.strip_prefix("open:").and_then(SessionId::parse) else {
             return Response::error("Invalid session", 400);
         };
@@ -135,7 +137,7 @@ pub(crate) async fn respond(
         return Response::from_json(&response);
     }
     // D1 や業務の処理は、先に応答を返してから行う。
-    let initial = if kind == 5 {
+    let initial = if is_modal {
         callback(if owned { 6 } else { 5 }, json!({}))
     } else if route.starts_with("prepare:") {
         callback(if owned { 7 } else { 4 }, ui::progress(&id))
@@ -150,7 +152,7 @@ pub(crate) async fn respond(
             env: &env,
         };
         let tasks = Tasks::new(&store, &runtime, &delivery, scope);
-        let screen = work(&tasks, &route, kind == 5, &data, interaction).await;
+        let screen = work(&tasks, &route, is_modal, &data, interaction).await;
         patch(&app, &token, &screen, now().saturating_add(10_000)).await;
     });
     Response::from_json(&initial)

@@ -505,14 +505,32 @@ fn 精算は案と表示ページを保ち未知操作を閲覧可否の照合�
             S::View(sid(), SettlementViewAction::Known(PlanView::Targets), 0),
         ),
         (
-            format!("unknown:{SID}"),
+            format!("unknown:{SID}:5"),
+            S::View(sid(), SettlementViewAction::Unsupported, 5),
+        ),
+        (
+            format!("new:{SID}"),
             S::View(sid(), SettlementViewAction::Unsupported, 0),
         ),
     ] {
         assert_eq!(S::parse(&code), Ok(expected), "{code}");
     }
-    for code in ["", "result:", "confirm:broken", "new:broken"] {
-        assert_eq!(S::parse(code), Err(MalformedArguments));
+}
+
+#[test]
+fn 精算は案を照合できない未知操作と既知操作の不正引数を区別する() {
+    for (code, expected) in [
+        ("", Err(Unsupported)),
+        ("new:broken", Err(Unsupported)),
+        ("unknown:broken", Err(Unsupported)),
+        ("result:", Err(MalformedArguments)),
+        ("confirm:broken", Err(MalformedArguments)),
+        ("discard:broken", Err(MalformedArguments)),
+        ("recalculate:broken", Err(MalformedArguments)),
+        ("preview:broken", Err(MalformedArguments)),
+        ("targets:broken", Err(MalformedArguments)),
+    ] {
+        assert_eq!(S::parse(code), expected, "{code}");
     }
 }
 
