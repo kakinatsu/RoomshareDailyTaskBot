@@ -17,7 +17,7 @@ Checks:
    (`unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`,
    `float_arithmetic`, `string_slice`).
 4. Under Worker src/, only wiring.rs may reference the persistence crate, and
-   wiring.rs may not re-export imports.
+   wiring.rs may not re-export imports or expose type aliases.
 """
 
 from pathlib import Path, PurePosixPath
@@ -383,7 +383,7 @@ def worker_persistence_violations(path_str, text):
             yield (
                 path.as_posix(),
                 source.count("\n", 0, item.start()) + 1,
-                "wiring.rs must not re-export imports",
+                "wiring.rs must not re-export imports or expose type aliases",
             )
         return
     for lineno, line in enumerate(source.splitlines(), 1):

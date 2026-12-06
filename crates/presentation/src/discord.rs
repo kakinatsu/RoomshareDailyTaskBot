@@ -1,6 +1,8 @@
 //! Discord のメッセージの部品（ボタン、本文）。どの画面でも使う。
 use serde_json::{json, Value};
 
+pub mod route;
+
 pub const COLOR_MENU: u32 = 0x5865F2;
 pub const COLOR_ACCOUNTING: u32 = 0x3B82F6;
 pub const COLOR_TASK: u32 = 0x0EA5E9;

@@ -17,6 +17,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::billing::route::BillingRoute;
+use roomshare_presentation::discord::route::RouteInteractionKind;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
@@ -125,7 +126,9 @@ pub(crate) async fn respond(
         channel,
     };
     let data = v["data"].clone();
-    let kind = v["type"].as_u64().unwrap_or(0);
+    let Ok(kind) = RouteInteractionKind::parse(v["type"].as_u64().unwrap_or(0)) else {
+        return Response::error("Unsupported interaction", 400);
+    };
     if let Ok(BillingRoute::AmountOpen(sid)) = BillingRoute::parse(&route, kind) {
         let delivery = Delivery {
             store: &store,
@@ -134,7 +137,7 @@ pub(crate) async fn respond(
         };
         let result = async {
             match billings(&store, &delivery, scope)
-                .open_amount(&sid?)
+                .open_amount(&sid.into_result().map_err(|_| view::unavailable())?)
                 .await?
             {
                 AmountOpening::Modal(form) => {
@@ -158,7 +161,7 @@ pub(crate) async fn respond(
         };
         let result = async {
             let s = billings(&store, &delivery, scope)
-                .open_session(&sid?)
+                .open_session(&sid.into_result().map_err(|_| view::unavailable())?)
                 .await?;
             view::modal(&s)
         }
@@ -188,7 +191,7 @@ pub(crate) async fn respond(
 async fn work(
     store: &impl AccountingStore,
     route: &str,
-    kind: u64,
+    kind: RouteInteractionKind,
     data: &Value,
     scope: BillingScope,
     env: &Env,
@@ -199,7 +202,7 @@ async fn work(
         guild: scope.guild,
     };
     let flow = billings(store, &delivery, scope);
-    let screen = match BillingRoute::parse(route, kind)? {
+    let screen = match BillingRoute::parse(route, kind).map_err(|_| view::unavailable())? {
         BillingRoute::Quit => roomshare_application::billing::flow::BillingScreen::QuitSkip,
         BillingRoute::List(page) => flow.list(page).await?,
         BillingRoute::New => flow.new_rule().await?,
@@ -242,7 +245,7 @@ async fn work(
         BillingRoute::EndPage(sid, page) => flow.end_page(&sid, page).await?,
         BillingRoute::PreviewPage(sid, page) => flow.preview_page(&sid, page).await?,
         BillingRoute::Resume(sid, target) => flow.resume_draft(&sid, target).await?,
-        BillingRoute::Open(_) | BillingRoute::AmountOpen(_) => return Err(view::unavailable()),
+        BillingRoute::Open(..) | BillingRoute::AmountOpen(..) => return Err(view::unavailable()),
         BillingRoute::Submit(sid) => {
             let session = flow.open_session(&sid).await?;
             match session.stage {

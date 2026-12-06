@@ -205,7 +205,7 @@ class WorkerPersistenceTest(unittest.TestCase):
                     result = guardrails.main()
                 self.assertEqual(
                     (result, output.getvalue()),
-                    (1, f"error: {path}:2: wiring.rs must not re-export imports\n"),
+                    (1, f"error: {path}:2: wiring.rs must not re-export imports or expose type aliases\n"),
                 )
 
     def test_配線での参照と他ファイルでの説明や文字列は許可する(self):
