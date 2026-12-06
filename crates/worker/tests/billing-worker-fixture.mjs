@@ -37,11 +37,14 @@ async function fixture(t,bindings={}) {
         const payload=await request.json();
         if(url.pathname.startsWith('/api/v10/channels/') && fault.beforeRequestEdit)await fault.beforeRequestEdit(payload);
         edits.set(url.pathname,payload);
+        if(url.pathname.startsWith('/api/v10/channels/') && fault.requestEditResponse !== undefined)
+          return new MockResponse(JSON.stringify(fault.requestEditResponse),{status:fault.requestEditStatus??200});
         return new MockResponse('{}',{status:url.pathname.startsWith('/api/v10/channels/')?(fault.requestEditStatus??200):200});
       }
       if(request.method==='POST') {
         const payload=await request.json();posts.push(payload);
         const status=fault.postStatus??(bindings.POST_STATUS?Number(bindings.POST_STATUS):200);
+        if(fault.postResponse !== undefined)return new MockResponse(JSON.stringify(fault.postResponse),{status});
         if(status!==200)return new MockResponse('{}',{status});
         const m={...payload,id:fault.messageId??String(messageSerial++),author:{id:app,bot:true}};messages.set(m.id,m);
         return new MockResponse(JSON.stringify(m));

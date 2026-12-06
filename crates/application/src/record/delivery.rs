@@ -11,7 +11,7 @@ pub struct PublicPost {
     pub message_id: Option<MessageId>,
 }
 
-/// 公開先から結果が返った送信。届いたか分からない場合は配送中のまま残す。
+/// 公開投稿の送信結果。記録・終了通知では、届いたか分からない場合は配送中のまま残す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostOutcome {
     Sent { message_id: Option<MessageId> },

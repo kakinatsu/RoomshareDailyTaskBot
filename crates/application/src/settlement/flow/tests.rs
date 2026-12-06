@@ -6,6 +6,7 @@
 use super::*;
 use crate::draft::{ConfirmationId, DraftGuard, RequestKey};
 use crate::error::BotError;
+use crate::ids::MessageId;
 use crate::record::{calculate, Delivery, Receipt, ReceiptKind, RecordForm};
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordKey, RecordNo};
@@ -200,11 +201,10 @@ impl SettlementStore for Memory {
         }
         Ok(claimed)
     }
-    async fn posted(&self, id: &SessionId, message: Option<&str>) -> AppResult<()> {
-        let status = if message.is_some() {
-            PostStatus::Sent
-        } else {
-            PostStatus::Failed
+    async fn posted(&self, id: &SessionId, outcome: PostOutcome) -> AppResult<()> {
+        let status = match outcome {
+            PostOutcome::Sent { .. } => PostStatus::Sent,
+            PostOutcome::Failed => PostStatus::Failed,
         };
         self.posts.borrow_mut().insert(id.clone(), status);
         Ok(())
@@ -281,12 +281,14 @@ impl PostDelivery for Poster {
         }
         Ok(s.id.as_str().into())
     }
-    async fn send(&self, post: String) -> Result<Option<String>, PostProblem> {
+    async fn send(&self, post: String) -> Result<PostOutcome, PostProblem> {
         if self.no_token.get() {
             return Err(PostProblem::TokenUnavailable);
         }
         self.sent.borrow_mut().push(post);
-        Ok(Some("message".into()))
+        Ok(PostOutcome::Sent {
+            message_id: Some(MessageId::parse("400000000000000001").unwrap()),
+        })
     }
 }
 
