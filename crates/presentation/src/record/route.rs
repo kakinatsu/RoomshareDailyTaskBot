@@ -1,3 +1,4 @@
+use crate::discord::route::{RouteInput, RouteInteractionKind, RouteParseError, RouteResult};
 use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
 use roomshare_application::ids::{InteractionId, SessionId};
 use roomshare_application::record::flow::Entry;
@@ -43,37 +44,50 @@ fn record_key(id: &str) -> Option<RecordKey> {
         .then(|| RecordKey::parse(id))
         .flatten()
 }
-fn parse_entry(code: &str) -> Option<Entry> {
+fn parse_entry(code: &str) -> RouteResult<Entry> {
     match code {
-        "new" => Some(Entry::New),
-        "adjust" => Some(Entry::Adjustment(None)),
-        _ if code.starts_with("adjust:") => {
-            let id = code.strip_prefix("adjust:")?;
-            record_key(id).map(|id| Entry::Adjustment(Some(id)))
-        }
-        "resume" => Some(Entry::Resume),
-        _ if code.starts_with("change:") => {
-            let (id, mode) = code.strip_prefix("change:")?.split_once(':')?;
-            let intent = match mode {
-                "correct" => ChangeIntent::Correct,
-                "cancel" => ChangeIntent::Cancel,
-                _ => return None,
-            };
-            Some(Entry::Change(record_key(id)?, intent))
-        }
-        _ => {
-            let (g, stage) = code.strip_prefix("d:")?.rsplit_once(':')?;
-            let stage = match stage {
-                "basic" => Stage::Basic,
-                "ratio" => Stage::Ratio,
-                "amounts" => Stage::Amounts,
-                "details" => Stage::Details,
-                "reason" => Stage::Reason,
-                _ => return None,
-            };
-            Some(Entry::Known(parse_guard(g)?, stage))
-        }
+        "new" => return Ok(Entry::New),
+        "adjust" => return Ok(Entry::Adjustment(None)),
+        "resume" => return Ok(Entry::Resume),
+        _code => {}
     }
+    if let Some(id) = code.strip_prefix("adjust:") {
+        return record_key(id)
+            .map(|id| Entry::Adjustment(Some(id)))
+            .ok_or(RouteParseError::MalformedArguments);
+    }
+    if let Some(code) = code.strip_prefix("change:") {
+        let (id, mode) = code
+            .split_once(':')
+            .ok_or(RouteParseError::MalformedArguments)?;
+        let intent = match mode {
+            "correct" => ChangeIntent::Correct,
+            "cancel" => ChangeIntent::Cancel,
+            _mode => return Err(RouteParseError::MalformedArguments),
+        };
+        return Ok(Entry::Change(
+            record_key(id).ok_or(RouteParseError::MalformedArguments)?,
+            intent,
+        ));
+    }
+    if let Some(code) = code.strip_prefix("d:") {
+        let (guard, stage) = code
+            .rsplit_once(':')
+            .ok_or(RouteParseError::MalformedArguments)?;
+        let stage = match stage {
+            "basic" => Stage::Basic,
+            "ratio" => Stage::Ratio,
+            "amounts" => Stage::Amounts,
+            "details" => Stage::Details,
+            "reason" => Stage::Reason,
+            _stage => return Err(RouteParseError::MalformedArguments),
+        };
+        return Ok(Entry::Known(
+            parse_guard(guard).ok_or(RouteParseError::MalformedArguments)?,
+            stage,
+        ));
+    }
+    Err(RouteParseError::Unsupported)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,91 +97,113 @@ pub enum DraftMutation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MutationInput {
+    pub guard: DraftGuard,
+    pub request: Option<InteractionId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordRoute {
-    Browse(BrowseRoute),
+    Browse(RouteResult<BrowseRoute>),
     Prepare(Entry),
     Open(SessionId),
     Submit(SessionId),
     Mutate {
         action: DraftMutation,
-        guard: DraftGuard,
-        request: Option<InteractionId>,
+        input: RouteInput<MutationInput>,
     },
-    Confirm(String),
-    InvalidMutation,
-    Unsupported,
+    Confirm(RouteInput<ConfirmationId>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BrowseRoute {
     Balances,
     History(usize),
-    Event(Option<ConfirmationId>, usize),
-    Preview(String, usize),
+    Event(RouteInput<ConfirmationId>, usize),
+    Preview(RouteInput<ConfirmationId>, usize),
     CancelPick(SessionId),
     Replace(SessionId),
-    Detail(Option<RecordKey>, usize),
-    Unsupported,
+    Detail(RouteInput<RecordKey>, usize),
 }
 
 impl BrowseRoute {
-    fn parse(route: &str) -> Self {
+    fn parse(route: &str) -> RouteResult<Self> {
         if route == "balances" {
-            return Self::Balances;
+            return Ok(Self::Balances);
         }
-        if let Some(page) = route.strip_prefix("history:").and_then(|p| p.parse().ok()) {
-            return Self::History(page);
+        if let Some(page) = route.strip_prefix("history:") {
+            return page
+                .parse()
+                .map(Self::History)
+                .map_err(|_| RouteParseError::MalformedArguments);
         }
-        if let Some((cid, page)) = route
-            .strip_prefix("event:")
-            .and_then(|s| s.rsplit_once(':'))
-            .and_then(|(c, p)| p.parse().ok().map(|p| (c, p)))
-        {
-            return Self::Event(ConfirmationId::restore(cid), page);
+        if let Some(code) = route.strip_prefix("event:") {
+            let (cid, page) = code
+                .rsplit_once(':')
+                .ok_or(RouteParseError::MalformedArguments)?;
+            let page = page
+                .parse()
+                .map_err(|_| RouteParseError::MalformedArguments)?;
+            return Ok(Self::Event(
+                RouteInput::parse(cid, ConfirmationId::restore),
+                page,
+            ));
         }
-        if let Some((cid, page)) = route
-            .strip_prefix("preview:")
-            .and_then(|s| s.split_once(':'))
-            .and_then(|(c, p)| p.parse().ok().map(|p| (c, p)))
-        {
-            return Self::Preview(cid.into(), page);
+        if let Some(code) = route.strip_prefix("preview:") {
+            let (cid, page) = code
+                .split_once(':')
+                .ok_or(RouteParseError::MalformedArguments)?;
+            let page = page
+                .parse()
+                .map_err(|_| RouteParseError::MalformedArguments)?;
+            return Ok(Self::Preview(
+                RouteInput::parse(cid, ConfirmationId::restore),
+                page,
+            ));
         }
-        if let Some(sid) = route
-            .strip_prefix("cancel_pick:")
-            .and_then(SessionId::parse)
-        {
-            return Self::CancelPick(sid);
+        if let Some(sid) = route.strip_prefix("cancel_pick:") {
+            return SessionId::parse(sid)
+                .map(Self::CancelPick)
+                .ok_or(RouteParseError::MalformedArguments);
         }
-        if let Some(sid) = route.strip_prefix("replace:").and_then(SessionId::parse) {
-            return Self::Replace(sid);
+        if let Some(sid) = route.strip_prefix("replace:") {
+            return SessionId::parse(sid)
+                .map(Self::Replace)
+                .ok_or(RouteParseError::MalformedArguments);
         }
-        if let Some(record) = route
-            .strip_prefix("detail:")
-            .and_then(|s| s.split(':').next())
-            .filter(|s| segment(s))
-        {
+        if let Some(code) = route.strip_prefix("detail:") {
+            let record = code
+                .split(':')
+                .next()
+                .filter(|s| segment(s))
+                .ok_or(RouteParseError::MalformedArguments)?;
             let page = route
                 .split(":text:")
                 .nth(1)
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(0);
-            return Self::Detail(RecordKey::parse(record), page);
+            return Ok(Self::Detail(
+                RouteInput::parse(record, RecordKey::parse),
+                page,
+            ));
         }
-        Self::Unsupported
+        Err(RouteParseError::Unsupported)
     }
 }
 
 impl RecordRoute {
-    pub fn parse(id: &str, kind: u64) -> Self {
-        if kind == 3 {
+    pub fn parse(id: &str, kind: RouteInteractionKind) -> RouteResult<Self> {
+        if kind == RouteInteractionKind::MessageComponent {
             if let Some(route) = id.strip_prefix("v1:e:") {
-                return Self::Browse(BrowseRoute::parse(route));
+                return Ok(Self::Browse(BrowseRoute::parse(route)));
             }
-            if let Some(entry) = id.strip_prefix("v1:r:").and_then(parse_entry) {
-                return Self::Prepare(entry);
+            if let Some(code) = id.strip_prefix("v1:r:") {
+                return parse_entry(code).map(Self::Prepare);
             }
-            if let Some(sid) = id.strip_prefix("v1:o:").and_then(SessionId::parse) {
-                return Self::Open(sid);
+            if let Some(sid) = id.strip_prefix("v1:o:") {
+                return SessionId::parse(sid)
+                    .map(Self::Open)
+                    .ok_or(RouteParseError::MalformedArguments);
             }
             if let Some((action, rest)) = id
                 .strip_prefix("v1:u:replace:")
@@ -177,33 +213,44 @@ impl RecordRoute {
                         .map(|s| (DraftMutation::Discard, s))
                 })
             {
-                let parts: Vec<_> = rest.split(':').collect();
-                let parsed = match parts.as_slice() {
-                    [id, rev] => parse_guard(&format!("{id}:{rev}")).map(|g| (g, None)),
-                    [id, rev, request] => parse_guard(&format!("{id}:{rev}"))
-                        .zip(InteractionId::parse(request))
-                        .map(|(g, r)| (g, Some(r))),
-                    _ => None,
-                };
-                if let Some((guard, request)) = parsed {
-                    return Self::Mutate {
-                        action,
-                        guard,
-                        request,
-                    };
+                let input = RouteInput::parse(rest, |rest| {
+                    let parts: Vec<_> = rest.split(':').collect();
+                    match parts.as_slice() {
+                        [id, rev] => {
+                            parse_guard(&format!("{id}:{rev}")).map(|guard| MutationInput {
+                                guard,
+                                request: None,
+                            })
+                        }
+                        [id, rev, request] => parse_guard(&format!("{id}:{rev}"))
+                            .zip(InteractionId::parse(request))
+                            .map(|(guard, request)| MutationInput {
+                                guard,
+                                request: Some(request),
+                            }),
+                        _parts => None,
+                    }
+                });
+                return Ok(Self::Mutate { action, input });
+            }
+            if let Some(cid) = id.strip_prefix("v1:u:confirm:") {
+                if id.len() >= 100 {
+                    return Err(RouteParseError::MalformedArguments);
                 }
-                return Self::InvalidMutation;
-            }
-            if let Some(cid) = id.strip_prefix("v1:u:confirm:").filter(|_| id.len() < 100) {
-                return Self::Confirm(cid.into());
-            }
-        }
-        if kind == 5 {
-            if let Some(sid) = id.strip_prefix("v1:m:").and_then(SessionId::parse) {
-                return Self::Submit(sid);
+                return Ok(Self::Confirm(RouteInput::parse(
+                    cid,
+                    ConfirmationId::restore,
+                )));
             }
         }
-        Self::Unsupported
+        if kind == RouteInteractionKind::ModalSubmit {
+            if let Some(sid) = id.strip_prefix("v1:m:") {
+                return SessionId::parse(sid)
+                    .map(Self::Submit)
+                    .ok_or(RouteParseError::MalformedArguments);
+            }
+        }
+        Err(RouteParseError::Unsupported)
     }
 }
 

@@ -11,11 +11,16 @@ use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
 use roomshare_presentation::billing::route::BillingRoute as B;
-use roomshare_presentation::error::Problem;
-use roomshare_presentation::record::route::{BrowseRoute as E, DraftMutation, RecordRoute as R};
-use roomshare_presentation::settlement::route::SettlementRoute as S;
+use roomshare_presentation::discord::route::{RouteInput, RouteInteractionKind, RouteParseError};
+use roomshare_presentation::record::route::{
+    BrowseRoute as E, DraftMutation, MutationInput, RecordRoute as R,
+};
+use roomshare_presentation::settlement::route::{SettlementRoute as S, SettlementViewAction};
 use roomshare_presentation::{billing, history, record, settlement};
 use serde_json::{json, Value};
+use RouteInput::Valid;
+use RouteInteractionKind::{MessageComponent, ModalSubmit};
+use RouteParseError::{MalformedArguments, Unsupported};
 
 const SID: &str = "AAAAAAAAAAAAAAAAAAAAAA";
 fn sid() -> SessionId {
@@ -29,90 +34,116 @@ fn guard() -> DraftGuard {
 fn 会計の表示と入力と確定は対象と版とページを保って解析する() {
     let key = RecordKey::parse(SID).unwrap();
     for (code, kind, expected) in [
-        ("v1:e:balances".into(), 3, R::Browse(E::Balances)),
-        ("v1:e:history:2".into(), 3, R::Browse(E::History(2))),
+        (
+            "v1:e:balances".into(),
+            MessageComponent,
+            R::Browse(Ok(E::Balances)),
+        ),
+        (
+            "v1:e:history:2".into(),
+            MessageComponent,
+            R::Browse(Ok(E::History(2))),
+        ),
         (
             "v1:e:event:receipt:2".into(),
-            3,
-            R::Browse(E::Event(ConfirmationId::restore("receipt"), 2)),
+            MessageComponent,
+            R::Browse(Ok(E::Event(
+                Valid(ConfirmationId::restore("receipt").unwrap()),
+                2,
+            ))),
         ),
         (
             "v1:e:preview:receipt:3".into(),
-            3,
-            R::Browse(E::Preview("receipt".into(), 3)),
+            MessageComponent,
+            R::Browse(Ok(E::Preview(
+                Valid(ConfirmationId::restore("receipt").unwrap()),
+                3,
+            ))),
         ),
         (
             format!("v1:e:cancel_pick:{SID}"),
-            3,
-            R::Browse(E::CancelPick(sid())),
+            MessageComponent,
+            R::Browse(Ok(E::CancelPick(sid()))),
         ),
         (
             format!("v1:e:replace:{SID}"),
-            3,
-            R::Browse(E::Replace(sid())),
+            MessageComponent,
+            R::Browse(Ok(E::Replace(sid()))),
         ),
         (
             format!("v1:e:detail:{SID}:7:text:2"),
-            3,
-            R::Browse(E::Detail(Some(key.clone()), 2)),
+            MessageComponent,
+            R::Browse(Ok(E::Detail(Valid(key.clone()), 2))),
         ),
         (
             format!("v1:e:detail:{SID}"),
-            3,
-            R::Browse(E::Detail(Some(key.clone()), 0)),
+            MessageComponent,
+            R::Browse(Ok(E::Detail(Valid(key.clone()), 0))),
         ),
-        ("v1:r:new".into(), 3, R::Prepare(Entry::New)),
-        ("v1:r:adjust".into(), 3, R::Prepare(Entry::Adjustment(None))),
+        ("v1:r:new".into(), MessageComponent, R::Prepare(Entry::New)),
+        (
+            "v1:r:adjust".into(),
+            MessageComponent,
+            R::Prepare(Entry::Adjustment(None)),
+        ),
         (
             format!("v1:r:adjust:{SID}"),
-            3,
+            MessageComponent,
             R::Prepare(Entry::Adjustment(Some(key.clone()))),
         ),
-        ("v1:r:resume".into(), 3, R::Prepare(Entry::Resume)),
+        (
+            "v1:r:resume".into(),
+            MessageComponent,
+            R::Prepare(Entry::Resume),
+        ),
         (
             format!("v1:r:change:{SID}:correct"),
-            3,
+            MessageComponent,
             R::Prepare(Entry::Change(key.clone(), ChangeIntent::Correct)),
         ),
         (
             format!("v1:r:change:{SID}:cancel"),
-            3,
+            MessageComponent,
             R::Prepare(Entry::Change(key, ChangeIntent::Cancel)),
         ),
         (
             "v1:r:adjust:billing_1_2026-11".into(),
-            3,
+            MessageComponent,
             R::Prepare(Entry::Adjustment(Some(
                 RecordKey::parse("billing_1_2026-11").unwrap(),
             ))),
         ),
-        (format!("v1:o:{SID}"), 3, R::Open(sid())),
-        (format!("v1:m:{SID}"), 5, R::Submit(sid())),
+        (format!("v1:o:{SID}"), MessageComponent, R::Open(sid())),
+        (format!("v1:m:{SID}"), ModalSubmit, R::Submit(sid())),
         (
             format!("v1:u:discard:{SID}:1"),
-            3,
+            MessageComponent,
             R::Mutate {
                 action: DraftMutation::Discard,
-                guard: guard(),
-                request: None,
+                input: Valid(MutationInput {
+                    guard: guard(),
+                    request: None,
+                }),
             },
         ),
         (
             format!("v1:u:replace:{SID}:1:18446744073709551615"),
-            3,
+            MessageComponent,
             R::Mutate {
                 action: DraftMutation::Replace,
-                guard: guard(),
-                request: InteractionId::parse("18446744073709551615"),
+                input: Valid(MutationInput {
+                    guard: guard(),
+                    request: InteractionId::parse("18446744073709551615"),
+                }),
             },
         ),
         (
             "v1:u:confirm:receipt".into(),
-            3,
-            R::Confirm("receipt".into()),
+            MessageComponent,
+            R::Confirm(Valid(ConfirmationId::restore("receipt").unwrap())),
         ),
     ] {
-        assert_eq!(R::parse(&code, kind), expected, "{code}");
+        assert_eq!(R::parse(&code, kind), Ok(expected), "{code}");
     }
     for (code, stage) in [
         ("basic", Stage::Basic),
@@ -122,8 +153,8 @@ fn 会計の表示と入力と確定は対象と版とページを保って解�
         ("reason", Stage::Reason),
     ] {
         assert_eq!(
-            R::parse(&format!("v1:r:d:{SID}:1:{code}"), 3),
-            R::Prepare(Entry::Known(guard(), stage))
+            R::parse(&format!("v1:r:d:{SID}:1:{code}"), MessageComponent),
+            Ok(R::Prepare(Entry::Known(guard(), stage)))
         );
     }
 }
@@ -131,40 +162,161 @@ fn 会計の表示と入力と確定は対象と版とページを保って解�
 #[test]
 fn 会計は不正な版や非正規idや別種の入力を操作にしない() {
     for (code, kind, expected) in [
-        (format!("v1:r:d:{SID}:0:basic"), 3, R::Unsupported),
-        (format!("v1:r:d:{SID}:01:basic"), 3, R::Unsupported),
+        (
+            format!("v1:r:d:{SID}:0:basic"),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
+        (
+            format!("v1:r:d:{SID}:01:basic"),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
         (
             format!("v1:r:d:{SID}:18446744073709551616:basic"),
-            3,
-            R::Unsupported,
+            MessageComponent,
+            Err(MalformedArguments),
         ),
-        (format!("v1:r:d:{SID}:1:unknown"), 3, R::Unsupported),
+        (
+            format!("v1:r:d:{SID}:1:unknown"),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
         (
             "v1:r:adjust:AAAAAAAAAAAAAAAAAAAAAB".into(),
-            3,
-            R::Unsupported,
+            MessageComponent,
+            Err(MalformedArguments),
         ),
-        ("v1:r:adjust:billing_01_2026-11".into(), 3, R::Unsupported),
-        ("v1:r:adjust:billing_1_2026-13".into(), 3, R::Unsupported),
-        (format!("v1:u:replace:{SID}:1:01"), 3, R::InvalidMutation),
+        (
+            "v1:r:adjust:billing_01_2026-11".into(),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
+        (
+            "v1:r:adjust:billing_1_2026-13".into(),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
+        (
+            format!("v1:u:replace:{SID}:1:01"),
+            MessageComponent,
+            Ok(R::Mutate {
+                action: DraftMutation::Replace,
+                input: RouteInput::Malformed {
+                    raw: format!("{SID}:1:01"),
+                },
+            }),
+        ),
         (
             format!("v1:u:discard:{SID}:1:18446744073709551616"),
-            3,
-            R::InvalidMutation,
+            MessageComponent,
+            Ok(R::Mutate {
+                action: DraftMutation::Discard,
+                input: RouteInput::Malformed {
+                    raw: format!("{SID}:1:18446744073709551616"),
+                },
+            }),
         ),
         (
             format!("v1:u:discard:{SID}:1:1:extra"),
-            3,
-            R::InvalidMutation,
+            MessageComponent,
+            Ok(R::Mutate {
+                action: DraftMutation::Discard,
+                input: RouteInput::Malformed {
+                    raw: format!("{SID}:1:1:extra"),
+                },
+            }),
         ),
-        ("v1:u:discard:broken".into(), 3, R::InvalidMutation),
-        ("v1:e:history:-1".into(), 3, R::Browse(E::Unsupported)),
-        (format!("v1:m:{SID}"), 3, R::Unsupported),
-        (format!("v1:o:{SID}"), 5, R::Unsupported),
-        ("v1:r:new".into(), 5, R::Unsupported),
-        ("v2:r:new".into(), 3, R::Unsupported),
+        (
+            "v1:u:discard:broken".into(),
+            MessageComponent,
+            Ok(R::Mutate {
+                action: DraftMutation::Discard,
+                input: RouteInput::Malformed {
+                    raw: "broken".into(),
+                },
+            }),
+        ),
+        (
+            "v1:e:history:-1".into(),
+            MessageComponent,
+            Ok(R::Browse(Err(MalformedArguments))),
+        ),
+        (format!("v1:m:{SID}"), MessageComponent, Err(Unsupported)),
+        (format!("v1:o:{SID}"), ModalSubmit, Err(Unsupported)),
+        ("v1:r:new".into(), ModalSubmit, Err(Unsupported)),
+        ("v2:r:new".into(), MessageComponent, Err(Unsupported)),
     ] {
         assert_eq!(R::parse(&code, kind), expected, "{code}");
+    }
+}
+
+#[test]
+fn 会計の読めない識別子は照合先と元の入力を保つ() {
+    for (code, expected) in [
+        (
+            "v1:e:event:bad id:2".to_string(),
+            R::Browse(Ok(E::Event(
+                RouteInput::Malformed {
+                    raw: "bad id".into(),
+                },
+                2,
+            ))),
+        ),
+        (
+            "v1:e:preview::3".to_string(),
+            R::Browse(Ok(E::Preview(RouteInput::Malformed { raw: "".into() }, 3))),
+        ),
+        (
+            format!("v1:e:detail:{}:text:2", "a".repeat(65)),
+            R::Browse(Ok(E::Detail(
+                RouteInput::Malformed {
+                    raw: "a".repeat(65),
+                },
+                2,
+            ))),
+        ),
+        (
+            "v1:u:confirm:bad id".to_string(),
+            R::Confirm(RouteInput::Malformed {
+                raw: "bad id".into(),
+            }),
+        ),
+    ] {
+        assert_eq!(R::parse(&code, MessageComponent), Ok(expected), "{code}");
+    }
+}
+
+#[test]
+fn 会計の閲覧の解析失敗は閲覧経路の内側に残す() {
+    for (code, expected) in [
+        ("v1:e:unknown", Unsupported),
+        ("v1:e:event:receipt:bad", MalformedArguments),
+        ("v1:e:preview:receipt:bad", MalformedArguments),
+        ("v1:e:cancel_pick:broken", MalformedArguments),
+        ("v1:e:replace:broken", MalformedArguments),
+        ("v1:e:detail:", MalformedArguments),
+    ] {
+        assert_eq!(
+            R::parse(code, MessageComponent),
+            Ok(R::Browse(Err(expected))),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn ボタンとフォーム送信だけをルートの操作種別にする() {
+    for (raw, expected) in [
+        (3, Ok(MessageComponent)),
+        (5, Ok(ModalSubmit)),
+        (0, Err(Unsupported)),
+        (1, Err(Unsupported)),
+        (2, Err(Unsupported)),
+        (4, Err(Unsupported)),
+        (u64::MAX, Err(Unsupported)),
+    ] {
+        assert_eq!(RouteInteractionKind::parse(raw), expected, "{raw}");
     }
 }
 
@@ -173,61 +325,105 @@ fn 定期支払いは対象月と入力段階と戻り元を保って解析す�
     let no = BillingRuleNo::new(1).unwrap();
     let month = BillingMonth::parse("2026-11").unwrap();
     for (code, kind, expected) in [
-        ("quit".into(), 3, B::Quit),
-        ("list:2".into(), 3, B::List(2)),
-        ("new".into(), 3, B::New),
-        ("fixed".into(), 3, B::Kind(BillingKind::Fixed)),
-        ("variable".into(), 3, B::Kind(BillingKind::Variable)),
-        ("occurrences:1:2".into(), 3, B::Occurrences(no, 2)),
+        ("quit".into(), MessageComponent, B::Quit),
+        ("list:2".into(), MessageComponent, B::List(2)),
+        ("new".into(), MessageComponent, B::New),
+        (
+            "fixed".into(),
+            MessageComponent,
+            B::Kind(BillingKind::Fixed),
+        ),
+        (
+            "variable".into(),
+            MessageComponent,
+            B::Kind(BillingKind::Variable),
+        ),
+        (
+            "occurrences:1:2".into(),
+            MessageComponent,
+            B::Occurrences(no, 2),
+        ),
         (
             "occurrence:1:2026-11".into(),
-            3,
+            MessageComponent,
             B::Occurrence(no, month, 0),
         ),
         (
             "occurrencetext:1:2026-11:3".into(),
-            3,
+            MessageComponent,
             B::Occurrence(no, month, 3),
         ),
-        (format!("amountopen:{SID}"), 3, B::AmountOpen(Ok(sid()))),
-        (format!("o:{SID}"), 3, B::Open(Ok(sid()))),
-        (format!("amountsubmit:{SID}"), 5, B::AmountSubmit(sid())),
-        ("register:1:2026-11".into(), 3, B::Register(no, month)),
+        (
+            format!("amountopen:{SID}"),
+            MessageComponent,
+            B::AmountOpen(Valid(sid())),
+        ),
+        (format!("o:{SID}"), MessageComponent, B::Open(Valid(sid()))),
+        (
+            format!("amountsubmit:{SID}"),
+            ModalSubmit,
+            B::AmountSubmit(sid()),
+        ),
+        (
+            "register:1:2026-11".into(),
+            MessageComponent,
+            B::Register(no, month),
+        ),
         (
             "skip:1:2026-11".into(),
-            3,
+            MessageComponent,
             B::Skip(no, month, SkipSource::Request),
         ),
         (
             "skipdetail:1:2026-11".into(),
-            3,
+            MessageComponent,
             B::Skip(no, month, SkipSource::Detail),
         ),
-        (format!("skipconfirm:{SID}"), 3, B::SkipConfirm(sid())),
-        ("detail:1".into(), 3, B::Detail(no, 0)),
-        ("detailtext:1:2".into(), 3, B::Detail(no, 2)),
-        ("end:1".into(), 3, B::End(no)),
-        (format!("create:{SID}"), 3, B::Create(sid())),
-        (format!("end_confirm:{SID}"), 3, B::EndConfirm(sid())),
-        (format!("discard:{SID}"), 3, B::Discard(sid())),
-        (format!("endtext:{SID}:2"), 3, B::EndPage(sid(), 2)),
-        (format!("previewtext:{SID}:3"), 3, B::PreviewPage(sid(), 3)),
+        (
+            format!("skipconfirm:{SID}"),
+            MessageComponent,
+            B::SkipConfirm(sid()),
+        ),
+        ("detail:1".into(), MessageComponent, B::Detail(no, 0)),
+        ("detailtext:1:2".into(), MessageComponent, B::Detail(no, 2)),
+        ("end:1".into(), MessageComponent, B::End(no)),
+        (format!("create:{SID}"), MessageComponent, B::Create(sid())),
+        (
+            format!("end_confirm:{SID}"),
+            MessageComponent,
+            B::EndConfirm(sid()),
+        ),
+        (
+            format!("discard:{SID}"),
+            MessageComponent,
+            B::Discard(sid()),
+        ),
+        (
+            format!("endtext:{SID}:2"),
+            MessageComponent,
+            B::EndPage(sid(), 2),
+        ),
+        (
+            format!("previewtext:{SID}:3"),
+            MessageComponent,
+            B::PreviewPage(sid(), 3),
+        ),
         (
             format!("schedule:{SID}"),
-            3,
+            MessageComponent,
             B::Resume(sid(), DraftEditTarget::Schedule),
         ),
         (
             format!("resume:{SID}"),
-            3,
+            MessageComponent,
             B::Resume(sid(), DraftEditTarget::People),
         ),
         (
             format!("people:{SID}"),
-            3,
+            MessageComponent,
             B::Resume(sid(), DraftEditTarget::People),
         ),
-        (format!("m:{SID}"), 5, B::Submit(sid())),
+        (format!("m:{SID}"), ModalSubmit, B::Submit(sid())),
     ] {
         assert_eq!(
             B::parse(&format!("v1:b:{code}"), kind),
@@ -239,23 +435,49 @@ fn 定期支払いは対象月と入力段階と戻り元を保って解析す�
 
 #[test]
 fn 定期支払いは壊れた起動を即時拒否として区別し月やページが不正な操作を拒否する() {
-    let error = Problem::Ui("下書きが変更・終了したか、期限が切れています。");
-    // 起動の分類を保つことで、不正なIDでも遅延応答に切り替えない。
     for (code, kind, expected) in [
-        ("v1:b:o:broken".into(), 3, Ok(B::Open(Err(error)))),
+        (
+            "v1:b:o:broken".into(),
+            MessageComponent,
+            Ok(B::Open(RouteInput::Malformed {
+                raw: "broken".into(),
+            })),
+        ),
         (
             "v1:b:amountopen:broken".into(),
-            3,
-            Ok(B::AmountOpen(Err(error))),
+            MessageComponent,
+            Ok(B::AmountOpen(RouteInput::Malformed {
+                raw: "broken".into(),
+            })),
         ),
-        ("v1:b:detail:0".into(), 3, Err(error)),
-        ("v1:b:register:1:2026-13".into(), 3, Err(error)),
-        ("v1:b:occurrences:1:-1".into(), 3, Err(error)),
-        ("v1:b:occurrencetext:1:2026-11:bad".into(), 3, Err(error)),
-        (format!("v1:b:m:{SID}"), 3, Err(error)),
-        (format!("v1:b:amountsubmit:{SID}"), 3, Err(error)),
-        (format!("v1:b:o:{SID}"), 5, Err(error)),
-        ("v1:b:unknown".into(), 3, Err(error)),
+        (
+            "v1:b:detail:0".into(),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
+        (
+            "v1:b:register:1:2026-13".into(),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
+        (
+            "v1:b:occurrences:1:-1".into(),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
+        (
+            "v1:b:occurrencetext:1:2026-11:bad".into(),
+            MessageComponent,
+            Err(MalformedArguments),
+        ),
+        (format!("v1:b:m:{SID}"), MessageComponent, Err(Unsupported)),
+        (
+            format!("v1:b:amountsubmit:{SID}"),
+            MessageComponent,
+            Err(Unsupported),
+        ),
+        (format!("v1:b:o:{SID}"), ModalSubmit, Err(Unsupported)),
+        ("v1:b:unknown".into(), MessageComponent, Err(Unsupported)),
     ] {
         assert_eq!(B::parse(&code, kind), expected, "{code}");
     }
@@ -272,27 +494,25 @@ fn 精算は案と表示ページを保ち未知操作を閲覧可否の照合�
         (format!("recalculate:{SID}"), S::Recalculate(sid())),
         (
             format!("preview:{SID}:3"),
-            S::View(sid(), Some(PlanView::Preview), 3),
+            S::View(sid(), SettlementViewAction::Known(PlanView::Preview), 3),
         ),
         (
             format!("targets:{SID}:4"),
-            S::View(sid(), Some(PlanView::Targets), 4),
+            S::View(sid(), SettlementViewAction::Known(PlanView::Targets), 4),
         ),
         (
             format!("targets:{SID}:bad"),
-            S::View(sid(), Some(PlanView::Targets), 0),
+            S::View(sid(), SettlementViewAction::Known(PlanView::Targets), 0),
         ),
-        (format!("unknown:{SID}"), S::View(sid(), None, 0)),
+        (
+            format!("unknown:{SID}"),
+            S::View(sid(), SettlementViewAction::Unsupported, 0),
+        ),
     ] {
         assert_eq!(S::parse(&code), Ok(expected), "{code}");
     }
     for code in ["", "result:", "confirm:broken", "new:broken"] {
-        assert_eq!(
-            S::parse(code),
-            Err(Problem::Ui(
-                "この操作には対応していません。/menu から開いてください。"
-            ))
-        );
+        assert_eq!(S::parse(code), Err(MalformedArguments));
     }
 }
 
@@ -472,12 +692,12 @@ fn 下書き操作の再確認は元の要求idを保ち確定も同じ確認を
 #[test]
 fn 定期支払いの書込みと公開精算の閲覧は操作元の条件を保つ() {
     for (route, kind, expected) in [
-        ("v1:b:create:broken", 3, true),
-        ("v1:b:end_confirm:broken", 3, true),
-        ("v1:b:discard:broken", 3, true),
-        ("v1:b:skipconfirm:broken", 3, true),
-        ("v1:b:register:1:2026-11", 3, false),
-        ("v1:b:create:broken", 5, false),
+        ("v1:b:create:broken", MessageComponent, true),
+        ("v1:b:end_confirm:broken", MessageComponent, true),
+        ("v1:b:discard:broken", MessageComponent, true),
+        ("v1:b:skipconfirm:broken", MessageComponent, true),
+        ("v1:b:register:1:2026-11", MessageComponent, false),
+        ("v1:b:create:broken", ModalSubmit, false),
     ] {
         assert_eq!(billing::route::requires_owned(route, kind), expected);
     }

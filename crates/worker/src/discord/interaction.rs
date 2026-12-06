@@ -23,8 +23,11 @@ use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::{Duration as Length, Timestamp};
+use roomshare_presentation::discord::route::{RouteInput, RouteInteractionKind};
 use roomshare_presentation::error::{Problem, Text, UiResult};
-use roomshare_presentation::record::route::{segment, BrowseRoute, DraftMutation, RecordRoute};
+use roomshare_presentation::record::route::{
+    segment, BrowseRoute, DraftMutation, MutationInput, RecordRoute,
+};
 use roomshare_presentation::{history, record as ui};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -199,32 +202,39 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         .await;
     }
     let context = RecordContext::new(application, &env, scope);
+    let Ok(kind) = RouteInteractionKind::parse(kind) else {
+        return Response::error("Unsupported interaction", 400);
+    };
     let route = RecordRoute::parse(id, kind);
-    if let RecordRoute::Browse(route) = route {
+    if let Ok(RecordRoute::Browse(route)) = route {
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));
         ctx.wait_until(async move {
             let delivery = context.delivery();
             let records = context.records(&delivery);
             let queries = AccountingQueries::new(&context.store);
             let work = async {
-                match route {
+                match route.map_err(|_| Problem::Ui(ja!("interaction.unsupported")))? {
                     BrowseRoute::Balances => Ok(ui::balances(&queries.balances().await?)),
                     BrowseRoute::History(page) => {
                         history::accounting_history(&queries.history(page).await?)
                     }
-                    BrowseRoute::Event(cid, page) => {
-                        ui::change_event_detail(&queries.change_detail(cid.as_ref()).await?, page)
-                    }
+                    BrowseRoute::Event(cid, page) => ui::change_event_detail(
+                        &queries.change_detail(cid.as_option()).await?,
+                        page,
+                    ),
                     BrowseRoute::Preview(cid, page) => {
-                        ui::screen(records.preview(&cid, page).await?)
+                        let cid = match &cid {
+                            RouteInput::Valid(cid) => cid.as_str(),
+                            RouteInput::Malformed { raw } => raw.as_str(),
+                        };
+                        ui::screen(records.preview(cid, page).await?)
                     }
                     BrowseRoute::CancelPick(sid) => ui::screen(records.pick_cancel(&sid).await?),
                     BrowseRoute::Replace(sid) => ui::screen(records.replace(&sid).await?),
                     BrowseRoute::Detail(record, page) => history::expense_detail(
-                        &queries.record_detail(record.as_ref()).await?,
+                        &queries.record_detail(record.as_option()).await?,
                         page,
                     ),
-                    BrowseRoute::Unsupported => Err(Problem::Ui(ja!("interaction.unsupported"))),
                 }
             };
             let screen = work.await.unwrap_or_else(|e| ui::problem(e.text()));
@@ -232,7 +242,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         });
         return Response::from_json(&initial);
     }
-    if let RecordRoute::Prepare(entry) = route {
+    if let Ok(RecordRoute::Prepare(entry)) = route {
         if !is_owned && !matches!(&entry, Entry::Resume) {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.open_menu"))));
         }
@@ -247,7 +257,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         schedule_prepare(&ctx, context, app, token, entry, started);
         return Response::from_json(&initial);
     }
-    if let RecordRoute::Open(session_id) = route {
+    if let Ok(RecordRoute::Open(session_id)) = route {
         let response = {
             let delivery = context.delivery();
             let records = context.records(&delivery);
@@ -286,7 +296,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         );
         return Response::from_json(&response);
     }
-    if let RecordRoute::Submit(sid) = route {
+    if let Ok(RecordRoute::Submit(sid)) = route {
         if !ui::wire_fields_valid(data) {
             return Response::error("Invalid modal structure", 400);
         }
@@ -303,7 +313,13 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         });
         return Response::from_json(&initial);
     }
-    if matches!(route, RecordRoute::InvalidMutation) {
+    if matches!(
+        route,
+        Ok(RecordRoute::Mutate {
+            input: RouteInput::Malformed { .. },
+            ..
+        })
+    ) {
         return Response::from_json(&callback(
             4,
             ui::problem(if is_owned {
@@ -313,11 +329,10 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             }),
         ));
     }
-    if let RecordRoute::Mutate {
+    if let Ok(RecordRoute::Mutate {
         action,
-        guard,
-        request,
-    } = route
+        input: RouteInput::Valid(MutationInput { guard, request }),
+    }) = route
     {
         if !is_owned {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.open_menu"))));
@@ -371,21 +386,25 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         });
         return Response::from_json(&initial);
     }
-    if let RecordRoute::Confirm(cid) = route {
+    if let Ok(RecordRoute::Confirm(cid)) = route {
         if !is_owned {
             return Response::from_json(&callback(4, ui::problem(ja!("interaction.open_menu"))));
         }
         let initial = callback(6, json!({}));
         ctx.wait_until(async move {
             let delivery = context.delivery();
+            let cid = match &cid {
+                RouteInput::Valid(cid) => cid.as_str(),
+                RouteInput::Malformed { raw } => raw.as_str(),
+            };
             let screen = match context
                 .records(&delivery)
-                .confirm(&cid)
+                .confirm(cid)
                 .await
                 .map(ui::screen)
             {
                 Ok(Ok(s)) => s,
-                Ok(Err(e)) | Err(e) => ui::confirm_recheck(e.text(), &cid),
+                Ok(Err(e)) | Err(e) => ui::confirm_recheck(e.text(), cid),
             };
             patch(&app, &token, &screen, now().saturating_add(10000)).await;
         });

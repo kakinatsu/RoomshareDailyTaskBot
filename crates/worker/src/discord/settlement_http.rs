@@ -12,7 +12,7 @@ use roomshare_domain::time::Timestamp;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use roomshare_presentation::settlement as view;
-use roomshare_presentation::settlement::route::SettlementRoute;
+use roomshare_presentation::settlement::route::{SettlementRoute, SettlementViewAction};
 use serde_json::{json, Value};
 use worker::*;
 
@@ -65,16 +65,24 @@ async fn work(
 ) -> UiResult<Value> {
     let delivery = Delivery { env };
     let settlements = Settlements::<_, _, _, Problem>::new(store, &Runtime, &delivery, actor);
-    let screen = match SettlementRoute::parse(route)? {
+    let screen = match SettlementRoute::parse(route)
+        .map_err(|_| Problem::Ui(ja!("interaction.unsupported")))?
+    {
         SettlementRoute::New => settlements.start().await?,
         SettlementRoute::Result(id, page) => settlements.result(&id, page).await?,
         SettlementRoute::Confirm(id) => settlements.confirm(&id).await?,
         SettlementRoute::Discard(id) => settlements.discard(&id).await?,
         SettlementRoute::Recalculate(id) => settlements.recalculate(&id).await?,
-        SettlementRoute::View(id, view, page) => settlements
-            .view(&id, view, page)
-            .await?
-            .ok_or(Problem::Ui(ja!("interaction.unsupported")))?,
+        SettlementRoute::View(id, view, page) => {
+            let view = match view {
+                SettlementViewAction::Known(view) => Some(view),
+                SettlementViewAction::Unsupported => None,
+            };
+            settlements
+                .view(&id, view, page)
+                .await?
+                .ok_or(Problem::Ui(ja!("interaction.unsupported")))?
+        }
     };
     view::screen(&store.book()?, &screen)
 }
