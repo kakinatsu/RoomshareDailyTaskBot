@@ -14,7 +14,7 @@ pub struct PublicPost {
 /// 公開先から結果が返った送信。届いたか分からない場合は配送中のまま残す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostOutcome {
-    Sent,
+    Sent { message_id: Option<MessageId> },
     Failed,
 }
 
@@ -24,10 +24,5 @@ pub trait RecordPostStore {
     async fn deliveries(&self, record: &RecordKey) -> AppResult<Vec<PublicPost>>;
     /// 先行する投稿がすべて配送済みで未配送の対象を確保できたときにだけ true を返す。
     async fn claim_event(&self, id: &ConfirmationId, record: &RecordKey) -> AppResult<bool>;
-    async fn event_delivered(
-        &self,
-        id: &ConfirmationId,
-        outcome: PostOutcome,
-        message: Option<MessageId>,
-    ) -> AppResult<()>;
+    async fn event_delivered(&self, id: &ConfirmationId, outcome: PostOutcome) -> AppResult<()>;
 }

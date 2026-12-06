@@ -178,9 +178,38 @@ class WorkerPersistenceTest(unittest.TestCase):
                     result = guardrails.main()
                 self.assertEqual((result, output.getvalue()), (1, f"error: {message}\n"))
 
+    def test_配線からは永続化型を別名やグループ経由でも再公開できない(self):
+        path = "crates/worker/src/wiring.rs"
+        cases = [
+            "pub use roomshare_persistence::task::d1::D1TaskStore;",
+            "pub(crate) use ::roomshare_persistence::{task::d1::{D1TaskStore as Store}};",
+            "pub(in crate) /* 配線 */ use r#roomshare_persistence::task::*;",
+            "use roomshare_persistence::task::d1::D1TaskStore as Db; pub(crate) use self::Db as Store;",
+            "use roomshare_persistence::task as db; pub(super) use db::d1::D1TaskStore as Store;",
+            "pub(crate) extern crate roomshare_persistence as db;",
+            "pub\n(crate)use\nroomshare_persistence as db;",
+        ]
+        for code in cases:
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / path
+                source.parent.mkdir(parents=True)
+                source.write_text("// 配線の例\n" + code, encoding="utf-8")
+                output = StringIO()
+                with patch.object(guardrails, "ROOT", root), redirect_stdout(output):
+                    result = guardrails.main()
+                self.assertEqual(
+                    (result, output.getvalue()),
+                    (1, f"error: {path}:2: wiring.rs must not re-export imports\n"),
+                )
+
     def test_配線での参照と他ファイルでの説明や文字列は許可する(self):
         cases = [
             ("crates/worker/src/wiring.rs", "use roomshare_persistence::task;"),
+            ("crates/worker/src/wiring.rs", "pub(self) use roomshare_persistence::record;"),
+            ("crates/worker/src/wiring.rs", "pub(crate) fn task() -> impl TaskStore { task::make() }"),
+            ("crates/worker/src/wiring.rs", "/* pub(crate) use roomshare_persistence::record; */"),
+            ("crates/worker/src/wiring.rs", 'const DOC: &str = r#"pub use roomshare_persistence::task;"#;'),
             ("crates/worker/tests/example.rs", "use roomshare_persistence::task;"),
             ("crates/persistence/src/lib.rs", "extern crate self as roomshare_persistence;"),
             ("crates/worker/src/discord/interaction.rs", "// roomshare_persistence::task"),

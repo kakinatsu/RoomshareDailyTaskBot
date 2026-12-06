@@ -512,14 +512,14 @@ fn decode_change(change: Option<&ChangeBody>) -> AppResult<Option<Change>> {
     change.map(ChangeBody::decode).transpose()
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn post_outcome_code(
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn post_outcome_fields(
     outcome: roomshare_application::record::delivery::PostOutcome,
-) -> &'static str {
+) -> (&'static str, Option<String>) {
     use roomshare_application::record::delivery::PostOutcome;
     match outcome {
-        PostOutcome::Sent => "sent",
-        PostOutcome::Failed => "failed",
+        PostOutcome::Sent { message_id } => ("sent", message_id.map(|id| id.to_string())),
+        PostOutcome::Failed => ("failed", None),
     }
 }
 

@@ -16,7 +16,8 @@ Checks:
    attributes, and must not suppress critical panic/float/slice lints
    (`unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`,
    `float_arithmetic`, `string_slice`).
-4. Under Worker src/, only wiring.rs may reference the persistence crate.
+4. Under Worker src/, only wiring.rs may reference the persistence crate, and
+   wiring.rs may not re-export imports.
 """
 
 from pathlib import Path, PurePosixPath
@@ -364,18 +365,35 @@ WORKER_WIRING = PurePosixPath("crates/worker/src/wiring.rs")
 PERSISTENCE_CRATE = re.compile(r"\broomshare_persistence\b")
 
 
+# Do not need name resolution: wiring exports constructors and their trait, not its imports.
+WIRING_REEXPORT = re.compile(
+    r"(?<![\w#])pub(?:\s+|\s*\((?!\s*self\s*\))[^()]*\)\s*)"
+    r"(?:use|extern\s+crate)\b"
+)
+
+
 def worker_persistence_violations(path_str, text):
-    """Yield source references outside the single Worker adapter composition module."""
+    """Yield references outside wiring or visible re-exports inside wiring."""
     path = PurePosixPath(str(path_str).replace("\\", "/"))
-    if path.parts[:3] != WORKER_WIRING.parts[:3] or path == WORKER_WIRING:
+    if path.parts[:3] != WORKER_WIRING.parts[:3]:
         return
-    for lineno, line in enumerate(_strip_comments_and_strings(text).splitlines(), 1):
+    source = _strip_comments_and_strings(text)
+    if path == WORKER_WIRING:
+        for item in WIRING_REEXPORT.finditer(source):
+            yield (
+                path.as_posix(),
+                source.count("\n", 0, item.start()) + 1,
+                "wiring.rs must not re-export imports",
+            )
+        return
+    for lineno, line in enumerate(source.splitlines(), 1):
         if PERSISTENCE_CRATE.search(line):
             yield (
                 path.as_posix(),
                 lineno,
                 "roomshare_persistence is only allowed in crates/worker/src/wiring.rs",
             )
+
 
 def iter_repo_files(root):
     """Yield relative POSIX paths and full Path objects under crates/ and scripts/."""
