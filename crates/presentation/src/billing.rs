@@ -1038,15 +1038,13 @@ pub fn request_result(
             ),
         ),
         RequestResolution::Registered(event) => {
-            let r = event
-                .receipt()
-                .ok_or(Problem::Ui(ja!("draft.unavailable")))?;
+            let r = event.receipt().ok_or_else(unavailable)?;
             let amount = match &r.preview {
                 roomshare_application::record::Preview::Expense { expense, .. } => {
                     record::grouped_number(&expense.terms().amount().as_integer().to_string())
                 }
                 roomshare_application::record::Preview::Adjustment { .. } => {
-                    return Err(Problem::Ui(ja!("draft.unavailable")))
+                    return Err(unavailable())
                 }
             };
             (

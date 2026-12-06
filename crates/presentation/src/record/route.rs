@@ -6,7 +6,7 @@ use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
 
-/// Discord の識別子を URL やルートの一部としてそのまま使える形か。
+/// 1〜256 バイトの ASCII 英数字・`_`・`-` だけでできているか。満たす値は URL やルートの区切りにそのまま置ける。
 pub fn segment(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 256
