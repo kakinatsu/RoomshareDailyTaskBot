@@ -25,21 +25,19 @@ impl SettlementRoute {
         }
         let mut parts = route.split(':');
         let action = parts.next().unwrap_or("");
-        let id = SessionId::parse(parts.next().unwrap_or(""))
-            .ok_or(RouteParseError::MalformedArguments)?;
+        let id_part = parts.next().unwrap_or("");
+        let id = || SessionId::parse(id_part).ok_or(RouteParseError::MalformedArguments);
         let page = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
         Ok(match action {
-            "result" => Self::Result(id, page),
-            "confirm" => Self::Confirm(id),
-            "discard" => Self::Discard(id),
-            "recalculate" => Self::Recalculate(id),
-            _action => Self::View(
-                id,
-                match action {
-                    "preview" => SettlementViewAction::Known(PlanView::Preview),
-                    "targets" => SettlementViewAction::Known(PlanView::Targets),
-                    _action => SettlementViewAction::Unsupported,
-                },
+            "result" => Self::Result(id()?, page),
+            "confirm" => Self::Confirm(id()?),
+            "discard" => Self::Discard(id()?),
+            "recalculate" => Self::Recalculate(id()?),
+            "preview" => Self::View(id()?, SettlementViewAction::Known(PlanView::Preview), page),
+            "targets" => Self::View(id()?, SettlementViewAction::Known(PlanView::Targets), page),
+            _ => Self::View(
+                SessionId::parse(id_part).ok_or(RouteParseError::Unsupported)?,
+                SettlementViewAction::Unsupported,
                 page,
             ),
         })
