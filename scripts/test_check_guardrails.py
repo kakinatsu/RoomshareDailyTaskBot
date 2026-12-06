@@ -188,6 +188,11 @@ class WorkerPersistenceTest(unittest.TestCase):
             "use roomshare_persistence::task as db; pub(super) use db::d1::D1TaskStore as Store;",
             "pub(crate) extern crate roomshare_persistence as db;",
             "pub\n(crate)use\nroomshare_persistence as db;",
+            "pub type Store = roomshare_persistence::task::d1::D1TaskStore;",
+            "pub(crate) type Store = ::roomshare_persistence::record::d1::D1Accounting;",
+            "pub(in crate) /* 配線 */ type Store = roomshare_persistence::task::d1::D1TaskStore;",
+            "use roomshare_persistence::task::d1::D1TaskStore as Db; pub(super) type Store = Db;",
+            "use roomshare_persistence::task as db; pub\n(crate)type\nStore = db::d1::D1TaskStore;",
         ]
         for code in cases:
             with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
@@ -207,6 +212,10 @@ class WorkerPersistenceTest(unittest.TestCase):
         cases = [
             ("crates/worker/src/wiring.rs", "use roomshare_persistence::task;"),
             ("crates/worker/src/wiring.rs", "pub(self) use roomshare_persistence::record;"),
+            ("crates/worker/src/wiring.rs", "type Store = roomshare_persistence::task::d1::D1TaskStore;"),
+            ("crates/worker/src/wiring.rs", "pub(self) type LocalStore = roomshare_persistence::record::d1::D1Accounting;"),
+            ("crates/worker/src/wiring.rs", "/* pub(crate) type Store = roomshare_persistence::record::d1::D1Accounting; */"),
+            ("crates/worker/src/wiring.rs", 'const ALIAS_DOC: &str = "pub type Store = roomshare_persistence::task::d1::D1TaskStore;";'),
             ("crates/worker/src/wiring.rs", "pub(crate) fn task() -> impl TaskStore { task::make() }"),
             ("crates/worker/src/wiring.rs", "/* pub(crate) use roomshare_persistence::record; */"),
             ("crates/worker/src/wiring.rs", 'const DOC: &str = r#"pub use roomshare_persistence::task;"#;'),

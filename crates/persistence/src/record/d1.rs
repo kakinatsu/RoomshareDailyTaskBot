@@ -153,10 +153,10 @@ impl D1Accounting {
     pub(crate) async fn persist_event_delivery(
         &self,
         id: &str,
-        status: &'static str,
-        message: Option<&str>,
+        outcome: PostOutcome,
     ) -> AppResult<()> {
-        self.sql("UPDATE ledger_posts SET status=?1,message_id=?2 WHERE guild=?3 AND seq=(SELECT seq FROM ledger_events WHERE guild=?3 AND confirmation=?4) AND status='sending'",&[status.into(),null(message),self.g(),id.into()])?.run().await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?;
+        let (status, message) = super::post_outcome_fields(outcome);
+        self.sql("UPDATE ledger_posts SET status=?1,message_id=?2 WHERE guild=?3 AND seq=(SELECT seq FROM ledger_events WHERE guild=?3 AND confirmation=?4) AND status='sending'",&[status.into(),null(message.as_deref()),self.g(),id.into()])?.run().await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?;
         Ok(())
     }
     async fn read_receipt(&self, id: &str) -> AppResult<Option<Receipt>> {
@@ -478,9 +478,7 @@ impl RecordPostStore for D1Accounting {
         Ok(self.sql("UPDATE ledger_posts SET status='sending' WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND record=?3) AND status='pending' AND NOT EXISTS(SELECT 1 FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE p.guild=?1 AND e.record=?3 AND p.seq<ledger_posts.seq AND p.status!='sent') RETURNING seq",&[self.g(),id.as_str().into(),record.as_str().into()])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
     }
     async fn event_delivered(&self, id: &ConfirmationId, outcome: PostOutcome) -> AppResult<()> {
-        let (status, message) = super::post_outcome_fields(outcome);
-        self.persist_event_delivery(id.as_str(), status, message.as_deref())
-            .await
+        self.persist_event_delivery(id.as_str(), outcome).await
     }
 }
 

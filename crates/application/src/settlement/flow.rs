@@ -5,6 +5,7 @@ use super::{Plan, Settlement};
 use crate::error::{AppError, SettlementError, StorageError};
 use crate::ids::{IdUnavailable, SessionId};
 use crate::ledger::LedgerEvent;
+use crate::record::delivery::PostOutcome;
 use crate::record::{AppResult, Member};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::settlement::{PlanCheck, SettlementConfirmation};
@@ -68,8 +69,7 @@ pub trait SettlementStore {
     async fn post_status(&self, id: &SessionId) -> AppResult<PostStatus>;
     /// 送る役を取る。まだ送っていなければ `true`。
     async fn claim_post(&self, id: &SessionId) -> AppResult<bool>;
-    /// 送った結果（メッセージの ID、送れなければ `None`）を残す。
-    async fn posted(&self, id: &SessionId, message: Option<&str>) -> AppResult<()>;
+    async fn posted(&self, id: &SessionId, outcome: PostOutcome) -> AppResult<()>;
 }
 
 pub trait SettlementRuntime {
@@ -89,8 +89,9 @@ pub trait PostDelivery {
     async fn check_posting(&self) -> Result<(), Self::Error>;
     /// 公開の投稿を作る。送る役を取る前に作る（作れなければ、送らないまま残す）。
     fn render(&self, settlement: &Settlement) -> Result<Self::Post, Self::Error>;
-    /// 送る。送れたらメッセージの ID。送る準備ができなければ誤り（送った結果は残さない）。
-    async fn send(&self, post: Self::Post) -> Result<Option<String>, Self::Error>;
+    /// 送る。送る準備ができなければ誤り（送った結果は残さない）。
+    /// HTTP 200 と投稿 ID が揃った場合に送信済みとする。
+    async fn send(&self, post: Self::Post) -> Result<PostOutcome, Self::Error>;
 }
 
 /// 次に出す画面。
@@ -177,8 +178,8 @@ where
         let s = self.commit(id).await?;
         let post = self.delivery.render(&s)?;
         if self.store.claim_post(id).await? {
-            let message = self.delivery.send(post).await?;
-            self.store.posted(id, message.as_deref()).await?;
+            let outcome = self.delivery.send(post).await?;
+            self.store.posted(id, outcome).await?;
         }
         self.result_screen(id, s, 0).await
     }

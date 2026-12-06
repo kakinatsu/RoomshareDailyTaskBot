@@ -365,10 +365,10 @@ WORKER_WIRING = PurePosixPath("crates/worker/src/wiring.rs")
 PERSISTENCE_CRATE = re.compile(r"\broomshare_persistence\b")
 
 
-# Do not need name resolution: wiring exports constructors and their trait, not its imports.
+# Name resolution is unnecessary: wiring exposes constructors and traits, not imports or aliases.
 WIRING_REEXPORT = re.compile(
     r"(?<![\w#])pub(?:\s+|\s*\((?!\s*self\s*\))[^()]*\)\s*)"
-    r"(?:use|extern\s+crate)\b"
+    r"(?:use|extern\s+crate|type)\b"
 )
 
 
