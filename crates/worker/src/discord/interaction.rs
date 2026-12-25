@@ -213,7 +213,7 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     .await
 }
 
-/// 応答の宛先と、受信時刻から数える期限。
+/// 応答の宛先と、受信時刻（ミリ秒）。
 pub(crate) struct Reply {
     pub(crate) app: String,
     pub(crate) token: String,
