@@ -511,8 +511,20 @@ fn 精算は案と表示ページを保ち未知操作を閲覧可否の照合�
     ] {
         assert_eq!(S::parse(&code), Ok(expected), "{code}");
     }
-    for code in ["", "result:", "confirm:broken", "new:broken"] {
-        assert_eq!(S::parse(code), Err(MalformedArguments));
+    for (code, expected) in [
+        ("", Unsupported),
+        ("new:broken", Unsupported),
+        ("unknown:broken", Unsupported),
+        ("result", MalformedArguments),
+        ("result:", MalformedArguments),
+        ("preview", MalformedArguments),
+        ("confirm:broken", MalformedArguments),
+        ("discard:broken", MalformedArguments),
+        ("recalculate:broken", MalformedArguments),
+        ("preview:broken", MalformedArguments),
+        ("targets:broken", MalformedArguments),
+    ] {
+        assert_eq!(S::parse(code), Err(expected), "{code}");
     }
 }
 

@@ -10,10 +10,9 @@ use roomshare_application::billing::flow::{
     BillingSessionKind, Billings, ScheduleInput,
 };
 use roomshare_application::billing::*;
-use roomshare_application::ids::{ChannelId, GuildId, IdUnavailable, SessionId};
+use roomshare_application::ids::{IdUnavailable, SessionId};
 use roomshare_application::record::flow::Scope;
 use roomshare_application::record::{AppResult, FormSession, RecordForm};
-use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::billing::route::BillingRoute;
@@ -110,29 +109,18 @@ pub(crate) async fn intercept_draft(
 pub(crate) async fn respond(
     store: impl AccountingStore + 'static,
     v: Value,
+    kind: RouteInteractionKind,
     env: Env,
     ctx: Context,
     owned: bool,
-    guild: GuildId,
-    actor: DiscordUserId,
+    scope: BillingScope,
 ) -> Result<Response> {
     let route = v["data"]["custom_id"].as_str().unwrap_or("").to_string();
-    let Some(channel) = v["channel_id"].as_str().and_then(ChannelId::parse) else {
-        return Response::error("Invalid channel", 400);
-    };
-    let scope = BillingScope {
-        guild,
-        actor,
-        channel,
-    };
     let data = v["data"].clone();
-    let Ok(kind) = RouteInteractionKind::parse(v["type"].as_u64().unwrap_or(0)) else {
-        return Response::error("Unsupported interaction", 400);
-    };
     if let Ok(BillingRoute::AmountOpen(sid)) = BillingRoute::parse(&route, kind) {
         let delivery = Delivery {
             store: &store,
-            guild,
+            guild: scope.guild,
             env: &env,
         };
         let result = async {
@@ -156,7 +144,7 @@ pub(crate) async fn respond(
     if let Ok(BillingRoute::Open(sid)) = BillingRoute::parse(&route, kind) {
         let delivery = Delivery {
             store: &store,
-            guild,
+            guild: scope.guild,
             env: &env,
         };
         let result = async {

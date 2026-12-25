@@ -9,6 +9,7 @@ use futures_util::{
     future::{select, Either},
     pin_mut,
 };
+use roomshare_application::billing::flow::BillingScope;
 use roomshare_application::billing::{delivery::BillingRequestStore, BillingStore};
 use roomshare_application::draft::{DraftGuard, RequestKey};
 use roomshare_application::error::AppError;
@@ -40,6 +41,34 @@ enum OpenPayload {
     Modal(Value),
     Expired(Entry),
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Invocation {
+    Command,
+    Route(RouteInteractionKind),
+}
+
+async fn command(v: Value, env: Env, ctx: Context) -> Result<Response> {
+    let data = &v["data"];
+    if data["name"] == "config-repair" {
+        return crate::discord::operation_http::respond(v, env, ctx).await;
+    }
+    if crate::discord::member_http::COMMANDS.contains(&data["name"].as_str().unwrap_or("")) {
+        return crate::discord::member_http::respond(v, env, ctx).await;
+    }
+    Response::from_json(&callback(
+        4,
+        if data["name"] == "menu" {
+            ui::menu()
+        } else if data["name"] == "task" {
+            roomshare_presentation::task::menu()
+        } else if data["name"] == "pay" {
+            ui::account()
+        } else {
+            ui::problem(ja!("interaction.open_menu"))
+        },
+    ))
+}
+
 pub(crate) fn callback(kind: u8, mut data: Value) -> Value {
     if kind == 4 || kind == 5 {
         data["flags"] = json!(64);
@@ -96,10 +125,13 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     ) else {
         return Response::error("Invalid envelope", 400);
     };
-    let kind = v["type"].as_u64().unwrap_or(0);
-    if ![2, 3, 5].contains(&kind) {
-        return Response::error("Unsupported interaction", 400);
-    }
+    let kind = match v["type"].as_u64().unwrap_or(0) {
+        2 => Invocation::Command,
+        raw => match RouteInteractionKind::parse(raw) {
+            Ok(kind) => Invocation::Route(kind),
+            Err(_) => return Response::error("Unsupported interaction", 400),
+        },
+    };
     let is_owned = match owned(&v, &app, &actor) {
         Ok(o) => o,
         Err(_) => {
@@ -111,37 +143,21 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     };
     let update_kind = if is_owned { 7 } else { 4 };
     let mut v = v;
-    if kind == 3 && v["data"]["component_type"] == 3 {
+    if kind == Invocation::Route(RouteInteractionKind::MessageComponent)
+        && v["data"]["component_type"] == 3
+    {
         let Some(destination) = history::selection(&v["data"]) else {
             return Response::error("Invalid history selection", 400);
         };
         v["data"]["custom_id"] = json!(destination);
         v["data"]["component_type"] = json!(2);
     }
+    let kind = match kind {
+        Invocation::Command => return command(v, env, ctx).await,
+        Invocation::Route(kind) => kind,
+    };
     let data = &v["data"];
-    if kind == 2 && data["name"] == "config-repair" {
-        return crate::discord::operation_http::respond(v, env, ctx).await;
-    }
-    if kind == 2
-        && crate::discord::member_http::COMMANDS.contains(&data["name"].as_str().unwrap_or(""))
-    {
-        return crate::discord::member_http::respond(v, env, ctx).await;
-    }
-    if kind == 2 {
-        return Response::from_json(&callback(
-            4,
-            if data["name"] == "menu" {
-                ui::menu()
-            } else if data["name"] == "task" {
-                roomshare_presentation::task::menu()
-            } else if data["name"] == "pay" {
-                ui::account()
-            } else {
-                ui::problem(ja!("interaction.open_menu"))
-            },
-        ));
-    }
-    if kind == 3 && data["component_type"] != 2 {
+    if kind == RouteInteractionKind::MessageComponent && data["component_type"] != 2 {
         return Response::error("Invalid component", 400);
     }
     let id = data["custom_id"].as_str().unwrap_or("");
@@ -149,9 +165,9 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         return Response::error("Invalid custom_id", 400);
     }
     if id.starts_with("v1:t:") {
-        return crate::discord::task_http::respond(v, env, ctx, is_owned, started).await;
+        return crate::discord::task_http::respond(v, kind, env, ctx, is_owned, started).await;
     }
-    if kind == 3 {
+    if kind == RouteInteractionKind::MessageComponent {
         let screen = match id {
             "v1:n:home" => Some(ui::menu()),
             "v1:n:account" => Some(ui::account()),
@@ -172,11 +188,15 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         return crate::discord::billing_http::respond(
             application,
             v,
+            kind,
             env,
             ctx,
             is_owned,
-            guild_id,
-            actor_id,
+            BillingScope {
+                guild: guild_id,
+                actor: actor_id,
+                channel: channel_id,
+            },
         )
         .await;
     }
@@ -189,7 +209,10 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
             }
         }
     }
-    if let Some(route) = id.strip_prefix("v1:s:").filter(|_| kind == 3) {
+    if let Some(route) = id
+        .strip_prefix("v1:s:")
+        .filter(|_| kind == RouteInteractionKind::MessageComponent)
+    {
         return crate::discord::settlement_http::respond(
             application,
             route,
@@ -202,9 +225,6 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         .await;
     }
     let context = RecordContext::new(application, &env, scope);
-    let Ok(kind) = RouteInteractionKind::parse(kind) else {
-        return Response::error("Unsupported interaction", 400);
-    };
     let route = RecordRoute::parse(id, kind);
     if let Ok(RecordRoute::Browse(route)) = route {
         let initial = callback(if is_owned { 6 } else { 5 }, json!({}));

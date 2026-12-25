@@ -25,21 +25,28 @@ impl SettlementRoute {
         }
         let mut parts = route.split(':');
         let action = parts.next().unwrap_or("");
-        let id = SessionId::parse(parts.next().unwrap_or(""))
-            .ok_or(RouteParseError::MalformedArguments)?;
+        let id = parts.next().unwrap_or("");
         let page = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+        let plan = |id| SessionId::parse(id).ok_or(RouteParseError::MalformedArguments);
         Ok(match action {
-            "result" => Self::Result(id, page),
-            "confirm" => Self::Confirm(id),
-            "discard" => Self::Discard(id),
-            "recalculate" => Self::Recalculate(id),
+            "result" => Self::Result(plan(id)?, page),
+            "confirm" => Self::Confirm(plan(id)?),
+            "discard" => Self::Discard(plan(id)?),
+            "recalculate" => Self::Recalculate(plan(id)?),
+            "preview" => Self::View(
+                plan(id)?,
+                SettlementViewAction::Known(PlanView::Preview),
+                page,
+            ),
+            "targets" => Self::View(
+                plan(id)?,
+                SettlementViewAction::Known(PlanView::Targets),
+                page,
+            ),
+            // 案を特定できる未知の操作だけを、案の照合を先にするため閲覧として渡す。
             _action => Self::View(
-                id,
-                match action {
-                    "preview" => SettlementViewAction::Known(PlanView::Preview),
-                    "targets" => SettlementViewAction::Known(PlanView::Targets),
-                    _action => SettlementViewAction::Unsupported,
-                },
+                SessionId::parse(id).ok_or(RouteParseError::Unsupported)?,
+                SettlementViewAction::Unsupported,
                 page,
             ),
         })
