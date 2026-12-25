@@ -21,11 +21,9 @@
 - [セキュリティ設計](implementation/セキュリティ設計.md) — Discord Bot（実装済み）と WebUI（未実装）に共通する、信頼の境界とセキュリティの基本方針。
 - [会計の型設計と処理契約](implementation/会計の型設計と処理契約.md) — 会計の計算と保存の型、処理の契約。
 - [下書き管理と確認の原子性](implementation/下書き管理と確認の原子性.md) — 下書きと確認の状態、失効条件、業務操作と一体で保存する境界。
-- [Application API基本設計](<implementation/Application API基本設計.md>) — 実行文脈、処理結果の照会、業務別 API と保存ポート。
-- [Presentation P1 Discord Interaction 詳細設計案](implementation/Presentation_Interaction詳細設計案.md) — Interaction の受付、ルーティング、初期応答。
-- [Presentation P2 共通設計案](implementation/Presentation_共通設計案.md) — 画面とフォームの内部契約、フォームの準備と起動、本人向け画面の更新と回復。
+- [Worker の構成](implementation/Workerの構成.md) — Discord の受付・応答の期限・公開投稿の配送と、各層のつなぎ方。
 - [初期スキーマと保存表現](implementation/初期スキーマと保存表現.md)・[会計保存の列設計と検証](implementation/会計保存の列設計と検証.md) — D1 の表と列、保存する値の形。
-- [試験の到達範囲](implementation/試験の到達範囲.md)・[手で確かめること](implementation/手で確かめること.md) — 自動試験で確かめた範囲と、実機で確かめること。
+- [試験の到達範囲](implementation/試験の到達範囲.md)・[手で確かめること](implementation/手で確かめること.md) — 自動試験で確かめていること、分からないままのこと、実機で確かめること。
 
 機能ごとの設計と検証の記録は、[`implementation/`](implementation/) に機能名で置いています（例：[精算](implementation/精算.md)、[固定型の定期支払い](implementation/固定型の定期支払い.md)）。これらは書いた時点の記録です。後で保存の作りを置き換えたものは、冒頭にそう書いています。
 
