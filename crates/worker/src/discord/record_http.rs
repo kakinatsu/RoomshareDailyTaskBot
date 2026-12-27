@@ -23,6 +23,7 @@ use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::time::{Duration as Length, Timestamp};
 use roomshare_presentation::discord::route::{RouteInput, RouteInteractionKind, RouteResult};
+use roomshare_presentation::discord::validation;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record::route::{
     BrowseRoute, DraftMutation, MutationInput, RecordRoute,
@@ -206,7 +207,7 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
     }
 
     fn submit(self, sid: SessionId, data: &Value, ctx: &Context) -> Result<Response> {
-        if !ui::wire_fields_valid(data) {
+        if !validation::wire_fields_valid(data) {
             return Response::error("Invalid modal structure", 400);
         }
         // A deferred submit can never later send a Modal callback.

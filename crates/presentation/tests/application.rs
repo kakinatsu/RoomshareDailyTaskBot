@@ -17,6 +17,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
 use roomshare_persistence::record::fixtures::ReceiptBody;
 use roomshare_presentation::amount::mixed;
+use roomshare_presentation::discord::validation;
 use roomshare_presentation::discord::{embed_message, COLOR_SUCCESS};
 use roomshare_presentation::error::Text;
 use roomshare_presentation::record as ui;
@@ -418,7 +419,7 @@ fn render_and_parse_five_labels_distinguishes_empty_and_missing_and_rejects_wron
         ui::progress("new", "準備中"),
         ui::ready(&s),
     ] {
-        ui::validate_message(&v).unwrap();
+        validation::validate_message(&v).unwrap();
     }
     let modal = ui::modal(&s).unwrap();
     assert_eq!(modal["components"].as_array().unwrap().len(), 5);
@@ -450,7 +451,7 @@ fn render_and_parse_five_labels_distinguishes_empty_and_missing_and_rejects_wron
     assert!(ui::parse(&s, &wrong).is_err());
     let mut long = modal;
     long["components"][0]["label"] = json!("あ".repeat(46));
-    assert!(ui::validate_modal(&long).is_err());
+    assert!(validation::validate_modal(&long).is_err());
 }
 
 #[test]
@@ -556,7 +557,7 @@ fn 長い分数は埋め込みに表示し全員の負担額と増減を省略�
     let summary = ui::summary(&preview).unwrap();
     assert!(summary.encode_utf16().count() > 2000);
     let message = ui::message(&summary, vec![]);
-    ui::validate_message(&message).unwrap();
+    validation::validate_message(&message).unwrap();
     let combined = message["embeds"]
         .as_array()
         .unwrap()
@@ -796,7 +797,7 @@ fn 訂正確認の全ページは詳細と理由を修正行に保ち最終ペ�
             ]
         );
         assert!(v["components"].as_array().unwrap().len() <= 4);
-        ui::validate_message(&v).unwrap();
+        validation::validate_message(&v).unwrap();
         all.push_str(v["content"].as_str().unwrap());
         if let Some(es) = v["embeds"].as_array() {
             for e in es {
@@ -837,13 +838,13 @@ fn 訂正確認の全ページは詳細と理由を修正行に保ち最終ペ�
         delivery: Delivery::Pending,
     };
     let post = ui::change_post(&r, actor("1")).unwrap();
-    ui::validate_message(&post).unwrap();
+    validation::validate_message(&post).unwrap();
     let mut closed = r.clone();
     let ReceiptKind::Changed { target, .. } = &mut closed.kind else {
         unreachable!()
     };
     target.settled = true;
-    ui::validate_message(&ui::change_post(&closed, actor("1")).unwrap()).unwrap();
+    validation::validate_message(&ui::change_post(&closed, actor("1")).unwrap()).unwrap();
     let public = post["content"].as_str().unwrap().to_string()
         + "\n"
         + &post

@@ -1,6 +1,7 @@
 use crate::discord::{
-    danger_button, embed_message, message_rows, primary_button, select_menu, select_option,
-    success_button, COLOR_ACCOUNTING, COLOR_CONFIRM, COLOR_DANGER, COLOR_MUTED, COLOR_SUCCESS,
+    danger_button, embed_message, message_rows, paged_embed_message, primary_button, select_menu,
+    select_option, success_button, validation, COLOR_ACCOUNTING, COLOR_CONFIRM, COLOR_DANGER,
+    COLOR_MUTED, COLOR_SUCCESS,
 };
 use crate::error::{Problem, UiResult};
 use crate::record::{self, button};
@@ -324,11 +325,11 @@ pub fn modal(s: &BillingSession) -> UiResult<Value> {
         | BillingStage::EndConfirm(..) => ja!("billing.modal.schedule"),
     };
     let v = json!({"custom_id":format!("v1:b:m:{}",s.id),"title":modal_title,"components":fields});
-    record::validate_modal(&v)?;
+    validation::validate_modal(&v)?;
     Ok(v)
 }
 pub fn texts(data: &Value, expected: &[&str]) -> UiResult<Vec<String>> {
-    if !record::wire_fields_valid(data) {
+    if !validation::wire_fields_valid(data) {
         return Err(Problem::Ui(ja!("form.invalid_field")));
     }
     let fields = data["components"]
@@ -390,7 +391,7 @@ pub fn confirmation_page(
         ));
     }
     sections.push(ja!("billing.overlap").into());
-    let v = record::paged_embed_message(
+    let v = paged_embed_message(
         ja!("billing.confirm_title"),
         &sections.join("\n\n"),
         COLOR_CONFIRM,
@@ -414,7 +415,7 @@ pub fn confirmation_page(
         &format!("v1:b:previewtext:{}", s.id),
         page,
     );
-    record::validate_message(&v)?;
+    validation::validate_message(&v)?;
     Ok(v)
 }
 fn option(label: &str, value: &str, description: &str) -> Value {
@@ -439,7 +440,7 @@ fn schedule_summary(terms: &BillingTerms) -> UiResult<String> {
     ))
 }
 fn checked(v: Value) -> UiResult<Value> {
-    record::validate_message(&v)?;
+    validation::validate_message(&v)?;
     Ok(v)
 }
 /// ページ送りで本文が分かれても、表示中のページ末尾に照合用IDを残す。
@@ -685,7 +686,7 @@ pub fn detail(
     status_lines.push(record::delivery_text(delivery).into());
     sections.push(status_lines.join("\n"));
     with_rule_id(
-        record::paged_embed_message(
+        paged_embed_message(
             &title,
             &sections.join("\n\n"),
             if rule.ending.is_some() {
@@ -715,7 +716,7 @@ pub fn end_confirmation(
         return Err(Problem::Ui(ja!("confirmation.mismatch")));
     };
     with_rule_id(
-        record::paged_embed_message(
+        paged_embed_message(
             ja!("billing.end_title"),
             &ja!(
                 "billing.end_confirmation",
@@ -892,7 +893,7 @@ pub fn amount_modal(s: &FormSession) -> UiResult<Value> {
         }
     };
     let v = json!({"custom_id":format!("v1:b:amountsubmit:{}",s.id),"title":ja!("billing.register_amount"),"components":[field(ja!("expense.field.amount"),"amount",value,100,Some(ja!("billing.amount_example")))]});
-    record::validate_modal(&v)?;
+    validation::validate_modal(&v)?;
     Ok(v)
 }
 pub fn occurrence_buttons(
@@ -1247,7 +1248,7 @@ pub fn occurrence_detail(
         OccurrenceState::Cancelled => COLOR_DANGER,
     };
     with_rule_id(
-        record::paged_embed_message(
+        paged_embed_message(
             &ja!(
                 "billing.occurrence_title",
                 period = occurrence_period(o)?,
@@ -1482,7 +1483,7 @@ mod tests {
             format!("対象：2026年11月分\n{payer}\n負担する人：{people}\n分け方：均等");
         assert!(description.encode_utf16().count() + title.encode_utf16().count() > 2000);
         let v = request(&rule, o, &members).unwrap();
-        record::validate_message(&v).unwrap();
+        validation::validate_message(&v).unwrap();
         assert_eq!(v["content"], format!("<@{discord}>"));
         assert_eq!(
             v["allowed_mentions"],
@@ -1525,7 +1526,7 @@ mod tests {
             .occurrence(BillingMonth::parse("2026-11").unwrap())
             .unwrap();
         let v = request(&rule, o, &[member]).unwrap();
-        record::validate_message(&v).unwrap();
+        validation::validate_message(&v).unwrap();
         assert_eq!(v["content"], "");
         assert_eq!(v["allowed_mentions"], json!({"parse":[],"users":[]}));
         assert_eq!(v["embeds"][0]["title"], "金額の登録をお願いします：電気代");

@@ -8,7 +8,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::Revision;
 use roomshare_domain::task::*;
 use roomshare_domain::time::Timestamp;
-use roomshare_presentation::{discord::*, record::validate_message, task as ui};
+use roomshare_presentation::{discord::validation::validate_message, discord::*, task as ui};
 use serde_json::{json, Value};
 
 fn task(n: u8, state: TaskState) -> Task {

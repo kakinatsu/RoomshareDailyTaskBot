@@ -6,7 +6,7 @@
     reason = "試験では前提の作成と期待する成功の取り出しに使う"
 )]
 //! 通常タスクの規則・画面・保存形式を、層をまたいで確かめる。
-//! Discord の上限は表示層の検査（`presentation::validate_message`）で確かめる。
+//! Discord の上限は表示層の検査（`roomshare_presentation::discord::validation::validate_message`）で確かめる。
 use chrono::{TimeZone, Utc};
 use roomshare_application::ids::{ChannelId, GuildId, InteractionId, SessionId};
 use roomshare_application::task::{
@@ -22,7 +22,7 @@ use roomshare_domain::task::{
 };
 use roomshare_domain::time::{Duration, Timestamp};
 use roomshare_persistence::task::{AssigneeRow, TaskRow};
-use roomshare_presentation::record as presentation;
+use roomshare_presentation::discord::validation::validate_message;
 use roomshare_presentation::task as ui;
 use serde_json::json;
 
@@ -237,7 +237,7 @@ fn public_description_is_optional_compact_and_limited_without_changing_detail() 
         if !description.is_empty() {
             assert!(shown.contains(&format!("説明：{description}")));
         }
-        presentation::validate_message(&post).unwrap();
+        validate_message(&post).unwrap();
     }
     let t = with(
         &base_task,
@@ -508,7 +508,7 @@ fn max_length_screens_fit_discord_limits_and_never_ping() {
         detail(&t, records, true),
         ui::public_post(&t),
     ] {
-        presentation::validate_message(&v).unwrap();
+        validate_message(&v).unwrap();
         assert_eq!(v["allowed_mentions"], json!({"parse":[]}));
     }
 }

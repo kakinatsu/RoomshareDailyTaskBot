@@ -9,6 +9,7 @@ use roomshare_application::ids::{ChannelId, GuildId};
 use roomshare_application::record::flow::Scope;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_presentation::discord::route::RouteInteractionKind;
+use roomshare_presentation::discord::validation;
 use roomshare_presentation::error::Text;
 use roomshare_presentation::record::route::segment;
 use roomshare_presentation::{history, record as ui};
@@ -225,7 +226,7 @@ pub(crate) async fn patch(app: &str, token: &str, screen: &Value, deadline: u64)
     if now() >= deadline {
         return;
     }
-    let screen = if ui::validate_message(screen).is_ok() {
+    let screen = if validation::validate_message(screen).is_ok() {
         screen.clone()
     } else {
         ui::problem(ja!("message.over_limit"))

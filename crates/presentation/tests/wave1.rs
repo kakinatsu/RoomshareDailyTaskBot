@@ -14,6 +14,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::{Actor, MemberId};
+use roomshare_presentation::discord::validation;
 use roomshare_presentation::{discord, error::Problem, record, task};
 use serde_json::json;
 
@@ -160,7 +161,7 @@ fn 数値フォームの長い名前はutf16上限まで縮め同名と停止中
         s.stage = Stage::Amounts;
         let modal = record::modal(&s).unwrap();
         assert_eq!(modal["components"][0]["label"], expected);
-        assert_eq!(record::validate_modal(&modal), Ok(()));
+        assert_eq!(validation::validate_modal(&modal), Ok(()));
     }
 }
 
@@ -351,7 +352,7 @@ fn 準備中はdbを読まず操作名を示し理由があるときだけ次行
                 screen["components"][0]["components"][0]["custom_id"],
                 format!("v1:r:{entry}")
             );
-            assert_eq!(record::validate_message(&screen), Ok(()));
+            assert_eq!(validation::validate_message(&screen), Ok(()));
         }
     }
 }
@@ -556,7 +557,7 @@ fn テキスト画面への更新は前画面の埋め込みを消す() {
 #[test]
 fn 本文も埋め込みもないメッセージは画面構造エラーになる() {
     assert_eq!(
-        record::validate_message(&json!({"content":"", "embeds":[], "components":[]})),
+        validation::validate_message(&json!({"content":"", "embeds":[], "components":[]})),
         Err(Problem::Ui("画面構造エラー"))
     );
 }
@@ -564,7 +565,7 @@ fn 本文も埋め込みもないメッセージは画面構造エラーにな�
 #[test]
 fn 本文が空でも有効な埋め込みだけで表示できる() {
     assert_eq!(
-        record::validate_message(&json!({
+        validation::validate_message(&json!({
             "content":"", "embeds":[{"title":"確認", "description":"内容"}], "components":[]
         })),
         Ok(())
@@ -629,7 +630,7 @@ fn 埋め込みの上限は絵文字を含めutf16で数え見出しも合計に
         ),
     ] {
         assert_eq!(
-            record::validate_message(&message(embeds.clone())),
+            validation::validate_message(&message(embeds.clone())),
             expected,
             "{embeds}"
         );
@@ -649,7 +650,7 @@ fn 長文は行単位で埋め込みを分け全ての文字を保持する() {
             ], "components":[], "allowed_mentions":{"parse":[]}
         })
     );
-    assert_eq!(record::validate_message(&screen), Ok(()));
+    assert_eq!(validation::validate_message(&screen), Ok(()));
     assert_eq!(
         discord::text_parts(&"😀".repeat(2050), 4096),
         vec!["😀".repeat(2048), "😀".repeat(2)]
@@ -660,7 +661,7 @@ fn 長文は行単位で埋め込みを分け全ての文字を保持する() {
 fn 見出しが256単位を超えるときも全文を説明に残して表示できる() {
     let title = format!("{}　{}円", "😀".repeat(100), "9".repeat(100));
     let screen = discord::embed_message(&title, "内訳", discord::COLOR_SUCCESS, vec![]);
-    assert_eq!(record::validate_message(&screen), Ok(()));
+    assert_eq!(validation::validate_message(&screen), Ok(()));
     assert_eq!(
         screen["embeds"][0]["description"],
         format!("### {title}\n\n内訳")
@@ -735,7 +736,7 @@ fn メニューの主操作と戻る操作は別行で準備中は定期タス�
         (record::temporary(), "### 一時支払い"),
         (menu, "### タスクメニュー"),
     ] {
-        assert_eq!(record::validate_message(&screen), Ok(()));
+        assert_eq!(validation::validate_message(&screen), Ok(()));
         assert_eq!(screen["content"], heading);
         assert_eq!(screen["embeds"], json!([]));
     }
