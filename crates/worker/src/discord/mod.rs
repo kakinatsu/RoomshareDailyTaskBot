@@ -1,4 +1,6 @@
 #[cfg(target_arch = "wasm32")]
+mod accounting_channel;
+#[cfg(target_arch = "wasm32")]
 pub(crate) mod billing_delivery;
 #[cfg(target_arch = "wasm32")]
 mod billing_http;

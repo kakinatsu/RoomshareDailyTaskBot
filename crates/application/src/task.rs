@@ -447,7 +447,7 @@ pub trait Runtime {
     async_fn_in_trait,
     reason = "Workers は単一スレッドで実行され Send を要求しない"
 )]
-pub trait PostDelivery {
+pub trait TaskPostReconciler {
     async fn reconcile(&self, task: &TaskId);
 }
 
@@ -536,7 +536,7 @@ pub struct Tasks<'a, S, R, D> {
     scope: FormScope,
 }
 
-impl<'a, S: TaskStore, R: Runtime, D: PostDelivery> Tasks<'a, S, R, D> {
+impl<'a, S: TaskStore, R: Runtime, D: TaskPostReconciler> Tasks<'a, S, R, D> {
     pub fn new(store: &'a S, runtime: &'a R, delivery: &'a D, scope: FormScope) -> Self {
         Self {
             store,

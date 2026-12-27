@@ -514,7 +514,7 @@ struct Poster {
     no_channel: Cell<bool>,
 }
 
-impl PostDelivery for Poster {
+impl BillingPublisher for Poster {
     type Error = AppError;
 
     async fn check_posting(&self) -> AppResult<()> {
