@@ -242,3 +242,69 @@ fn form_fields_are_read_by_shape() {
         serde_json::json!({"components":[{"type":18,"component":{"type":4,"custom_id":"reason"}}]});
     assert_eq!(parse(&no_value), Err(MalformedFields));
 }
+
+#[test]
+fn 準備中の画面は操作の名前と同じ準備への再確認を示す() {
+    for (preparation, operation, id) in [
+        (
+            TaskPreparation::New,
+            ja!("task.normal"),
+            "v1:t:prepare:new".into(),
+        ),
+        (
+            TaskPreparation::Edit(task(), rev(3)),
+            ja!("task.edit_operation"),
+            format!("v1:t:prepare:edit:{TASK}:3"),
+        ),
+        (
+            TaskPreparation::Cancel(task(), rev(3)),
+            ja!("task.skip"),
+            format!("v1:t:prepare:cancel:{TASK}:3"),
+        ),
+    ] {
+        let screen = progress(&preparation);
+        assert_eq!(
+            screen["content"],
+            ja!("task.progress", operation = operation)
+        );
+        assert_eq!(screen["components"][0]["components"][0]["custom_id"], id);
+    }
+}
+
+#[test]
+fn ページ送りは前後のページを指し上限の先は出さない() {
+    for (page, more, ids) in [
+        (0, true, vec!["v1:t:list:1"]),
+        (2, true, vec!["v1:t:list:1", "v1:t:list:3"]),
+        (2, false, vec!["v1:t:list:1"]),
+        (100_000, true, vec!["v1:t:list:99999"]),
+    ] {
+        let mut buttons = vec![];
+        pages(
+            &mut buttons,
+            TaskRoute::List,
+            Page::new(page).unwrap(),
+            more,
+        );
+        let actual: Vec<_> = buttons.iter().map(|b| b["custom_id"].clone()).collect();
+        assert_eq!(actual, ids, "{page}");
+    }
+}
+
+#[test]
+fn 未完了の投稿と見なすのは同じタスクの完了と変更のボタンだけ() {
+    for (id, expected) in [
+        (format!("v1:t:a:complete:{TASK}:1"), true),
+        (format!("v1:t:prepare:edit:{TASK}:1"), true),
+        (format!("v1:t:a:reopen:{TASK}:1"), false),
+        (format!("v1:t:prepare:cancel:{TASK}:1"), false),
+        (format!("v1:t:detail:{TASK}:0"), false),
+        (
+            format!("v1:t:a:complete:T-{}:1", "B".repeat(21) + "A"),
+            false,
+        ),
+    ] {
+        let route = TaskRoute::parse_button(&id).unwrap();
+        assert_eq!(route.changes_open_task(&task()), expected, "{id}");
+    }
+}

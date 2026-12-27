@@ -16,7 +16,7 @@ pub enum TaskPreparation {
     Cancel(TaskId, Revision),
 }
 
-/// 保存先の操作を待たず、その場の応答で返す入口。
+/// 遅延応答を使わず、最初の応答で画面かフォームを返す入口。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskEntry {
     Menu,
