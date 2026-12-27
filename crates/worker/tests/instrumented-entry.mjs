@@ -44,6 +44,10 @@ export default {
             await target.prepare('INSERT INTO test_accounting_reads VALUES(?,?)').bind(entries.length,result[0].results.length).run();
             return result;
           }
+          if(env.TEST_ACCOUNTING_BATCH_SQL && entries.every(e=>e?.sql.startsWith('SELECT'))){
+            await target.prepare('CREATE TABLE IF NOT EXISTS test_accounting_batch_sql(sql TEXT)').run();
+            for(const e of entries)await target.prepare('INSERT INTO test_accounting_batch_sql VALUES(?)').bind(e.sql).run();
+          }
           const accountEvent=entries.find(e=>e?.sql.startsWith('INSERT INTO ledger_events'));
           const accountGuard=entries.find(e=>e?.sql.startsWith('INSERT INTO write_guards(ok)') && e.sql.includes('accounting_drafts'));
           const settlementGuard=entries.find(e=>e?.sql.startsWith('INSERT INTO write_guards(ok)') && e.sql.includes('settlement_plans'));
