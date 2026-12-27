@@ -867,6 +867,19 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         99,
     );
     assert_eq!(rows(&last), json!([[["取消", 4]], [["前のページ", 2]]]));
+    let middle = paged_embed_message(
+        "確認",
+        &text,
+        COLOR_DANGER,
+        vec![],
+        |page| format!("v1:e:preview:test:{page}"),
+        1,
+    );
+    let buttons = &middle["components"][0]["components"];
+    assert_eq!(
+        [&buttons[0]["custom_id"], &buttons[1]["custom_id"]],
+        ["v1:e:preview:test:2", "v1:e:preview:test:0"]
+    );
 }
 
 #[test]

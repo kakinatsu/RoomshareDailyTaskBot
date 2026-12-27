@@ -28,7 +28,6 @@ pub(crate) async fn respond(
 ) -> Result<Response> {
     let route = SettlementRoute::parse(route);
     let app = crate::configuration::var(&env, "DISCORD_APPLICATION_ID");
-    // Public L06 details may be opened by any guild participant. Mutations need an owned screen.
     if !owned && !route.as_ref().is_ok_and(SettlementRoute::is_public) {
         return Response::from_json(&interaction::callback(
             4,

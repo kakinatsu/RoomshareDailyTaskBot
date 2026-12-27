@@ -5,7 +5,6 @@ use roomshare_application::settlement::flow::PlanView;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettlementViewAction {
     Known(PlanView),
-    /// 知らない操作の名前。
     Unsupported(String),
 }
 

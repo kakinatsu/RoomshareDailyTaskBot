@@ -326,17 +326,20 @@ fn maximum_precision_screens_and_many_targets_fit_discord_without_truncating() {
     roomshare_presentation::discord::validation::validate_message(&post).unwrap();
     assert_eq!(post["allowed_mentions"], serde_json::json!({"parse":[]}));
     for page in 0..12 {
-        roomshare_presentation::discord::validation::validate_message(
-            &settlement_ui::result(
-                &book("guild").unwrap(),
-                &receipt,
-                &decode(&events).unwrap(),
-                PostStatus::Sent,
-                page,
-            )
-            .unwrap(),
+        let result = settlement_ui::result(
+            &book("guild").unwrap(),
+            &receipt,
+            &decode(&events).unwrap(),
+            PostStatus::Sent,
+            page,
         )
         .unwrap();
+        roomshare_presentation::discord::validation::validate_message(&result).unwrap();
+        if page == 1 {
+            assert!(result
+                .to_string()
+                .contains(&format!("v1:s:result:{}:0", receipt.confirmation)));
+        }
     }
     let cp = settlements::checkpoint_balances(&events).unwrap();
     let full = replay("guild", &m, &events).unwrap();

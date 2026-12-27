@@ -550,7 +550,7 @@ fn 精算は案と表示ページを保ち未知操作を閲覧可否の照合�
 }
 
 #[test]
-fn 精算とメニューの識別子は今の文字列を作り読むと元の値に戻る() {
+fn 精算とメニューの識別子は決まった文字列になり読むと元の値に戻る() {
     let view = |action, page| S::View(sid(), action, page);
     for (route, id) in [
         (S::New, "v1:s:new".into()),
@@ -744,6 +744,13 @@ fn 精算の失敗は確定と結果表示だけに同じ案への再確認を�
             vec![
                 json!({"type":2,"style":1,"label":"再計算","custom_id":"v1:s:new"}),
                 json!({"type":2,"style":2,"label":"結果を再確認","custom_id":format!("v1:s:result:{SID}:2")}),
+            ],
+        ),
+        (
+            format!("result:{SID}"),
+            vec![
+                json!({"type":2,"style":1,"label":"再計算","custom_id":"v1:s:new"}),
+                json!({"type":2,"style":2,"label":"結果を再確認","custom_id":format!("v1:s:result:{SID}:0")}),
             ],
         ),
         (
