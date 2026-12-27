@@ -90,7 +90,7 @@ pub trait SettlementRuntime {
     async_fn_in_trait,
     reason = "Workers は単一スレッドで実行され Send を要求しない"
 )]
-pub trait PostDelivery {
+pub trait SettlementPublisher {
     type Error;
     type Post;
     /// 公開する場所が使えるか（確定の前に確かめる）。
@@ -146,7 +146,7 @@ impl<'a, S, R, D, E> Settlements<'a, S, R, D, E>
 where
     S: SettlementStore,
     R: SettlementRuntime,
-    D: PostDelivery,
+    D: SettlementPublisher,
     E: From<AppError> + From<D::Error>,
 {
     /// `actor` はこの要求の人。

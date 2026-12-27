@@ -267,7 +267,7 @@ struct Poster {
     sent: RefCell<Vec<String>>,
 }
 
-impl PostDelivery for Poster {
+impl SettlementPublisher for Poster {
     type Error = PostProblem;
     type Post = String;
     async fn check_posting(&self) -> Result<(), PostProblem> {

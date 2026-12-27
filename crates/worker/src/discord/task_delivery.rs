@@ -4,7 +4,9 @@ use crate::{
     discord::client,
 };
 use roomshare_application::ids::{ChannelId, MessageId, SessionId};
-use roomshare_application::task::{delivery::TaskPostStore, PostDelivery, StoreError, TaskStore};
+use roomshare_application::task::{
+    delivery::TaskPostStore, StoreError, TaskPostReconciler, TaskStore,
+};
 use roomshare_domain::task::{TaskId, TaskState};
 use roomshare_presentation::task as ui;
 use serde_json::{json, Value};
@@ -15,7 +17,7 @@ pub(crate) struct Delivery<'a, S> {
     pub(crate) env: &'a Env,
 }
 
-impl<S: TaskStore + TaskPostStore> PostDelivery for Delivery<'_, S> {
+impl<S: TaskStore + TaskPostStore> TaskPostReconciler for Delivery<'_, S> {
     async fn reconcile(&self, task: &TaskId) {
         // 失敗しても、整理待ちのまま残る（詳細と結果の画面に出る）。
         let _ = reconcile(self.store, self.env, task).await;

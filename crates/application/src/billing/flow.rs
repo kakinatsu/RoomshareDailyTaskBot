@@ -445,7 +445,7 @@ pub trait BillingFrontend {
     async_fn_in_trait,
     reason = "Workers は単一スレッドで実行され Send を要求しない"
 )]
-pub trait PostDelivery {
+pub trait BillingPublisher {
     type Error;
 
     /// 公開先へ投稿できるか確かめる（作成確定の前）。
@@ -475,7 +475,7 @@ where
     S: BillingFlowStore,
     R: BillingRuntime,
     F: BillingFrontend,
-    D: PostDelivery,
+    D: BillingPublisher,
     F::Error: From<D::Error>,
 {
     /// 他の会計入力を始めるときに、有効な定期支払いの下書きがあれば選択画面を返す。

@@ -303,7 +303,7 @@ impl Frontend for Screen {
 struct Poster {
     no_channel: Cell<bool>,
     no_delivery: Cell<bool>,
-    publishing_checks: Cell<u32>,
+    posting_checks: Cell<u32>,
     published: RefCell<Vec<String>>,
 }
 
@@ -321,11 +321,11 @@ impl From<PostProblem> for Problem {
     }
 }
 
-impl PostDelivery for Poster {
+impl RecordPublisher for Poster {
     type Error = PostProblem;
 
-    async fn check_publishing(&self) -> Result<(), PostProblem> {
-        self.publishing_checks.set(self.publishing_checks.get() + 1);
+    async fn check_posting(&self) -> Result<(), PostProblem> {
+        self.posting_checks.set(self.posting_checks.get() + 1);
         if self.no_channel.get() {
             Err(PostProblem::NoChannel)
         } else {
@@ -413,14 +413,14 @@ fn 新しい立替の準備は基本の段のフォームを出し_下書きが�
     assert_eq!(s.stage, Stage::Basic);
     assert_eq!(s.guard, None);
     assert_eq!(s.expires, Timestamp::from_unix_millis(601_000).unwrap());
-    assert_eq!(w.poster.publishing_checks.get(), 1);
+    assert_eq!(w.poster.posting_checks.get(), 1);
     w.draft_screen(&s, expense("100"));
     assert!(matches!(
         block_on(w.records().prepare(&Entry::New)).unwrap(),
         RecordScreen::DraftChoice(_)
     ));
     // 下書きを続けるかを聞くときは、公開する場所を確かめない。
-    assert_eq!(w.poster.publishing_checks.get(), 1);
+    assert_eq!(w.poster.posting_checks.get(), 1);
 }
 
 #[test]
@@ -537,13 +537,13 @@ fn 確定すると公開して受領を返し_二度目は公開する場所を�
     };
     assert_eq!(r.record().as_str(), "fresh");
     assert_eq!(*w.poster.published.borrow(), ["fresh"]);
-    let checks = w.poster.publishing_checks.get();
+    let checks = w.poster.posting_checks.get();
     let RecordScreen::Result(again) = block_on(w.records().confirm(c.id().as_str())).unwrap()
     else {
         panic!()
     };
     assert_eq!(again, r);
-    assert_eq!(w.poster.publishing_checks.get(), checks);
+    assert_eq!(w.poster.posting_checks.get(), checks);
     // 公開は、まだ公開していない受領があれば何度でも試す（公開先が、公開済みを飛ばす）。
     assert_eq!(w.poster.published.borrow().len(), 2);
 }
@@ -574,13 +574,13 @@ fn 公開先の誤りは画面側へ返すが記帳と未配送の受領は残�
     assert_eq!(saved.delivery, Delivery::Pending);
     assert!(w.poster.published.borrow().is_empty());
 
-    let checks = w.poster.publishing_checks.get();
+    let checks = w.poster.posting_checks.get();
     w.poster.no_delivery.set(false);
     assert_eq!(
         block_on(w.records().confirm(id)),
         Ok(RecordScreen::Result(saved))
     );
-    assert_eq!(w.poster.publishing_checks.get(), checks);
+    assert_eq!(w.poster.posting_checks.get(), checks);
     assert_eq!(*w.poster.published.borrow(), ["fresh"]);
     assert_eq!(w.store.drafts.borrow().workspace().receipts().count(), 1);
 }

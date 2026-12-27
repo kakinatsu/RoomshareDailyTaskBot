@@ -1,6 +1,6 @@
 //! 立替・残高調整の手順（ユースケース）。
 //!
-//! フォームの制約と取消理由の文言は [`Frontend`] が、公開先の確認と配送は [`PostDelivery`] が受け持つ。
+//! フォームの制約と取消理由の文言は [`Frontend`] が、公開先の確認と配送は [`RecordPublisher`] が受け持つ。
 
 use super::{
     calculate, cancellation, validate_reason, AppResult, Change, Confirmation, Definition, Draft,
@@ -116,11 +116,11 @@ pub trait Frontend {
     async_fn_in_trait,
     reason = "Workers は単一スレッドで実行され Send を要求しない"
 )]
-pub trait PostDelivery {
+pub trait RecordPublisher {
     type Error;
 
     /// 記録を公開する場所が使えるか（確定の前に確かめる）。
-    async fn check_publishing(&self) -> Result<(), Self::Error>;
+    async fn check_posting(&self) -> Result<(), Self::Error>;
     /// 確定した記録 `record` の、まだ公開していない受領を公開する。
     async fn publish(&self, record: &RecordKey) -> Result<(), Self::Error>;
 }
@@ -234,7 +234,7 @@ where
     S: RecordStore,
     R: Runtime,
     F: Frontend,
-    D: PostDelivery,
+    D: RecordPublisher,
     F::Error: From<D::Error>,
 {
     pub fn new(
@@ -267,7 +267,7 @@ where
         if let (Entry::New, Some(d)) = (entry, &current) {
             return Ok(RecordScreen::DraftChoice(d.clone()));
         }
-        self.delivery.check_publishing().await?;
+        self.delivery.check_posting().await?;
         let members = self.store.members().await?;
         let (guard, input, stage, change) = match entry {
             Entry::New => (
@@ -783,7 +783,7 @@ where
             .await?
             .ok_or(AppError::Storage(StorageError::ConfirmationReadFailed))?;
         if self.store.receipt_for(&guard).await?.is_none() {
-            self.delivery.check_publishing().await?;
+            self.delivery.check_posting().await?;
         }
         let receipt = self.commit(id, &guard).await?;
         self.delivery.publish(receipt.record()).await?;
