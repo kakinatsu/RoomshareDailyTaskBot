@@ -2,7 +2,7 @@
 use crate::{
     clock::{instant, now},
     configuration::var,
-    discord::{billing_delivery::Delivery, interaction},
+    discord::{billing_delivery::Delivery, interaction, record_http},
     wiring::AccountingStore,
 };
 use roomshare_application::billing::flow::{
@@ -207,7 +207,7 @@ async fn work(
             return match flow.prepare_amount_submit(&sid, amount).await? {
                 AmountSubmission::Blocked(block) => view::blocked(&block),
                 AmountSubmission::Ready(form) => {
-                    interaction::submit_billing(
+                    record_http::submit_billing(
                         store,
                         env,
                         Scope {

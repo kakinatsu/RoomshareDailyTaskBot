@@ -14,6 +14,8 @@ pub mod permissions;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod record_delivery;
 #[cfg(target_arch = "wasm32")]
+mod record_http;
+#[cfg(target_arch = "wasm32")]
 mod settlement_delivery;
 #[cfg(target_arch = "wasm32")]
 mod settlement_http;
