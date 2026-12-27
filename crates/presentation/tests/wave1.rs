@@ -2,8 +2,9 @@
     clippy::unwrap_used,
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
-use roomshare_application::draft::{ConfirmationId, RequestKey};
+use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+use roomshare_application::record::flow::Entry;
 use roomshare_application::record::*;
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::billing::{BillingMonth, BillingOccurrence, BillingRuleNo, IntervalMonths};
@@ -312,17 +313,35 @@ fn 配送済みだけテキストで件名と金額を示し未配送の三状�
 
 #[test]
 fn 準備中はdbを読まず操作名を示し理由があるときだけ次行に添える() {
-    for (entry, operation) in [
-        ("new", "立替登録"),
-        ("adjust", "残高調整"),
-        ("adjust:record", "残高調整"),
-        ("change:record:correct", "訂正・取消"),
-        ("change:record:cancel", "訂正・取消"),
-        ("resume", "下書きから再開"),
-        ("d:draft:1:ratio", "下書きから再開"),
+    let record = || RecordKey::parse("record").unwrap();
+    let guard = DraftGuard::first(RequestKey::parse("draft").unwrap());
+    for (entry, id, operation) in [
+        (Entry::New, "new", "立替登録"),
+        (Entry::Adjustment(None), "adjust", "残高調整"),
+        (
+            Entry::Adjustment(Some(record())),
+            "adjust:record",
+            "残高調整",
+        ),
+        (
+            Entry::Change(record(), ChangeIntent::Correct),
+            "change:record:correct",
+            "訂正・取消",
+        ),
+        (
+            Entry::Change(record(), ChangeIntent::Cancel),
+            "change:record:cancel",
+            "訂正・取消",
+        ),
+        (Entry::Resume, "resume", "下書きから再開"),
+        (
+            Entry::Known(guard, Stage::Ratio),
+            "d:draft:1:ratio",
+            "下書きから再開",
+        ),
     ] {
         for reason in ["", "保存を確認できませんでした。"] {
-            let screen = record::progress(entry, reason);
+            let screen = record::progress(&entry, reason);
             let mut expected = format!("⏳ 準備中...\n**{operation}**");
             if !reason.is_empty() {
                 expected.push('\n');
@@ -332,7 +351,7 @@ fn 準備中はdbを読まず操作名を示し理由があるときだけ次行
                 discord::message_rows(
                     &expected,
                     vec![vec![
-                        discord::button("再確認", &format!("v1:r:{entry}")),
+                        discord::button("再確認", &format!("v1:r:{id}")),
                         discord::button("準備をやめる", "v1:n:home"),
                     ]],
                 )
@@ -342,15 +361,15 @@ fn 準備中はdbを読まず操作名を示し理由があるときだけ次行
                     &expected,
                     discord::COLOR_DANGER,
                     vec![vec![
-                        discord::button("再確認", &format!("v1:r:{entry}")),
+                        discord::button("再確認", &format!("v1:r:{id}")),
                         discord::button("準備をやめる", "v1:n:home"),
                     ]],
                 )
             };
-            assert_eq!(screen, expected, "{entry}");
+            assert_eq!(screen, expected, "{id}");
             assert_eq!(
                 screen["components"][0]["components"][0]["custom_id"],
-                format!("v1:r:{entry}")
+                format!("v1:r:{id}")
             );
             assert_eq!(validation::validate_message(&screen), Ok(()));
         }
@@ -373,13 +392,7 @@ fn 残高調整の確認は調整用の凡例と確定修正破棄の三行を�
         )
         .unwrap();
     let confirmation = drafts.prepare(draft.guard(), &members, now).unwrap();
-    let screen = record::confirmation(
-        &confirmation,
-        "confirmation",
-        &session(input, members),
-        None,
-    )
-    .unwrap();
+    let screen = record::confirmation(&confirmation, &session(input, members), None).unwrap();
     assert_eq!(screen["embeds"][0]["title"], "残高調整の登録確認");
     let body = screen["embeds"][0]["description"].as_str().unwrap();
     assert!(body.ends_with("\n\n-# ＋受取／−支払"), "{body}");
@@ -392,7 +405,7 @@ fn 残高調整の確認は調整用の凡例と確定修正破棄の三行を�
         screen["components"][0]["components"],
         json!([discord::success_button(
             "この内容で登録",
-            "v1:u:confirm:confirmation"
+            &format!("v1:u:confirm:{}", confirmation.id().as_str())
         )])
     );
     assert_eq!(screen["components"][1]["components"][0]["style"], 2);
@@ -501,13 +514,8 @@ fn 定期請求の期間は確認の凡例より前と公開投稿の先頭に�
             )
             .unwrap();
         let confirmation = drafts.prepare(draft.guard(), &members, now).unwrap();
-        let screen = record::confirmation(
-            &confirmation,
-            "confirmation",
-            &session(input, members.clone()),
-            None,
-        )
-        .unwrap();
+        let screen =
+            record::confirmation(&confirmation, &session(input, members.clone()), None).unwrap();
         assert_eq!(
             screen["embeds"],
             json!([{
@@ -575,7 +583,7 @@ fn 本文が空でも有効な埋め込みだけで表示できる() {
 #[test]
 fn 準備中は操作名と理由を添え読み込み遅延では青の再試行を示す() {
     assert_eq!(
-        record::progress("adjust", "保存を確認できませんでした。"),
+        record::progress(&Entry::Adjustment(None), "保存を確認できませんでした。"),
         json!({
             "content":"", "embeds":[{"title":"⚠️ エラー", "color":0xEF4444, "description":"⏳ 準備中...\n**残高調整**\n保存を確認できませんでした。"}],
             "components":[{"type":1,"components":[
@@ -585,10 +593,10 @@ fn 準備中は操作名と理由を添え読み込み遅延では青の再試�
         })
     );
     assert_eq!(
-        record::open_retry("session"),
+        record::open_retry(&SessionId::from_bytes([1; 16])),
         json!({
             "content":"⏳ 読み込みに時間がかかっています", "embeds":[],
-            "components":[{"type":1,"components":[{"type":2,"style":1,"label":"もう一度開く","custom_id":"v1:o:session"}]}],
+            "components":[{"type":1,"components":[{"type":2,"style":1,"label":"もう一度開く","custom_id":format!("v1:o:{}", SessionId::from_bytes([1; 16]))}]}],
             "allowed_mentions":{"parse":[]}
         })
     );

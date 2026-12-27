@@ -8,11 +8,14 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::history::event_label;
+use crate::record::route::{prepare_id, BrowseRoute};
 use roomshare_application::error::{AppError, StorageError};
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent;
+use roomshare_application::record::flow::Entry;
 use roomshare_application::settlement::flow::{PlanView, PostStatus, SettlementScreen};
 use roomshare_application::settlement::{Plan, Settlement};
+use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::{BookId, ExactAmount, MemberId};
 use route::{SettlementRoute, SettlementViewAction};
 use serde_json::Value;
@@ -165,11 +168,11 @@ pub fn preview(p: &Plan, id: &SessionId, page: usize) -> UiResult<Value> {
         ja!("settlement.preview_title"),
         &body,
         COLOR_CONFIRM,
+        Some(success_button(
+            ja!("settlement.confirm"),
+            &SettlementRoute::confirm(id).custom_id(),
+        )),
         vec![
-            vec![success_button(
-                ja!("settlement.confirm"),
-                &SettlementRoute::confirm(id).custom_id(),
-            )],
             vec![
                 button(
                     ja!("settlement.targets"),
@@ -265,6 +268,7 @@ pub fn targets(
         ja!("settlement.target_title"),
         &body,
         COLOR_ACCOUNTING,
+        None,
         vec![vec![button(
             ja!("settlement.back_to_plan"),
             &view_id(id, PlanView::Preview, 0),
@@ -292,6 +296,8 @@ pub fn result(
         summary = summary(&r.plan)?,
         targets = target_lines(book, &r.plan, events, true)?
     );
+    let record = RecordKey::parse(r.confirmation.as_str())
+        .ok_or(Problem::App(AppError::Storage(StorageError::InvalidData)))?;
     let v = paged_embed_message(
         if post == PostStatus::Sent {
             ja!("settlement.result_title")
@@ -304,16 +310,23 @@ pub fn result(
         } else {
             COLOR_CONFIRM
         },
+        None,
         vec![
             vec![
                 button(
                     ja!("settlement.adjust"),
-                    &format!("v1:r:adjust:{}", r.confirmation.as_str()),
+                    &prepare_id(&Entry::Adjustment(Some(record))),
                 ),
-                button(ja!("settlement.current_balances"), "v1:e:balances"),
+                button(
+                    ja!("settlement.current_balances"),
+                    &BrowseRoute::Balances.custom_id(),
+                ),
             ],
             vec![
-                button(ja!("settlement.details_history"), "v1:e:history:0"),
+                button(
+                    ja!("settlement.details_history"),
+                    &BrowseRoute::History(0).custom_id(),
+                ),
                 button(ja!("menu.back_to_account"), &MenuRoute::Account.custom_id()),
             ],
         ],

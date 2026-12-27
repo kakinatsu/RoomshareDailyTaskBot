@@ -10,6 +10,7 @@ use common::*;
 use roomshare_application::draft::{ConfirmationStatus, DraftGuard};
 use roomshare_application::error::{AppError, ConfirmationError};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+use roomshare_application::record::flow::Entry;
 use roomshare_application::record::*;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
@@ -130,7 +131,7 @@ fn 訂正確認は見出しをタイトルだけに示し理由と精算済み�
             .unwrap();
         let c = state.prepare(draft.guard(), &members(), at(2)).unwrap();
         let s = session(members(), after, Stage::Basic);
-        let screen = ui::confirmation(&c, "c", &s, None).unwrap();
+        let screen = ui::confirmation(&c, &s, None).unwrap();
         assert_eq!(
             screen["embeds"],
             json!([{
@@ -416,7 +417,7 @@ fn render_and_parse_five_labels_distinguishes_empty_and_missing_and_rejects_wron
         ui::menu(),
         ui::account(),
         ui::temporary(),
-        ui::progress("new", "準備中"),
+        ui::progress(&Entry::New, "準備中"),
         ui::ready(&s),
     ] {
         validation::validate_message(&v).unwrap();
@@ -597,7 +598,7 @@ fn メニューの戻るボタンは行き先を示し編集と区別する() {
         "共通メニューに戻る"
     );
     assert_eq!(
-        ui::progress("new", "pending")["components"][0]["components"][1]["label"],
+        ui::progress(&Entry::New, "pending")["components"][0]["components"][1]["label"],
         "準備をやめる"
     );
 }
@@ -664,7 +665,7 @@ fn 確認は桁区切りの負担額を示し修正と破棄を別行にする()
         form["components"][2]["component"]["options"][0]["label"],
         "利用者1"
     );
-    let confirmation = ui::confirmation(&c, "c", &s, None).unwrap();
+    let confirmation = ui::confirmation(&c, &s, None).unwrap();
     assert_eq!(confirmation["embeds"][0]["description"], "### 牛乳　1,000円\n支払：利用者1\n\n> **利用者1**　333¹⁄₃円（**＋666**²⁄₃円）\n> **利用者2**　333¹⁄₃円（**−333**¹⁄₃円）\n> **利用者3**　333¹⁄₃円（**−333**¹⁄₃円）\n\n-# 負担額（残高の変化：＋受取／−支払）");
     assert_eq!(
         confirmation["components"][1]["components"][0]["label"],

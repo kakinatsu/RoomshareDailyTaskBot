@@ -153,15 +153,20 @@ pub fn problem(reason: &str) -> Value {
         ja!("message.error_title"),
         reason,
         COLOR_DANGER,
-        vec![vec![button(ja!("menu.back_to_home"), "v1:n:home")]],
+        vec![vec![button(
+            ja!("menu.back_to_home"),
+            &route::MenuRoute::Home.custom_id(),
+        )]],
     )
 }
 
-/// 長い本文をページに分けた画面。`page_id` は、そのページを開くボタンの識別子を作る。
+/// 長い本文をページに分けた画面。`confirm` は、全文を読んでから押せるように最終ページだけに出す確定ボタン。
+/// `page_id` は、そのページを開くボタンの識別子を作る。
 pub fn paged_embed_message(
     title: &str,
     text: &str,
     color: u32,
+    confirm: Option<Value>,
     mut rows: Vec<Vec<Value>>,
     page_id: impl Fn(usize) -> String,
     page: usize,
@@ -176,19 +181,15 @@ pub fn paged_embed_message(
         text,
         5500.min(5900_usize.saturating_sub(heading_units).max(1)),
     );
+    let page = page.min(pages.len().saturating_sub(1));
+    if let Some(confirm) = confirm.filter(|_| page + 1 >= pages.len()) {
+        rows.insert(0, vec![confirm]);
+    }
     if pages.len() <= 1 {
         return embed_message(title, text, color, rows);
     }
-    let page = page.min(pages.len() - 1);
     let mut navigation = vec![];
     if page + 1 < pages.len() {
-        for row in &mut rows {
-            row.retain(|b| {
-                !b["custom_id"].as_str().is_some_and(|id| {
-                    id.starts_with("v1:u:confirm:") || id.starts_with("v1:s:confirm:")
-                })
-            });
-        }
         navigation.push(button(ja!("change.next"), &page_id(page + 1)));
     }
     if page > 0 {

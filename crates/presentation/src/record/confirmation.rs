@@ -1,8 +1,13 @@
 //! 下書きと確認の画面。登録・訂正・取消を確定する前に出す。
 use super::change::change_confirmation_body;
+use super::route::{
+    confirm_id, mutation_id, open_id, prepare_id, BrowseRoute, DraftMutation, MutationInput,
+    RecordDetailView,
+};
 use super::summary::{adjustment_summary, split_label, summary};
-use super::{entry_code, guard_code, invalid, progress};
+use super::{invalid, progress};
 use crate::amount::grouped_number;
+use crate::discord::route::RouteInput;
 use crate::discord::validation::validate_message;
 use crate::discord::{
     button, danger_button, embed_message, message_rows, paged_embed_message, primary_button,
@@ -11,7 +16,7 @@ use crate::discord::{
 use crate::error::{Text, UiResult};
 use roomshare_application::draft::DraftGuard;
 use roomshare_application::ids::SessionId;
-use roomshare_application::record::flow::DraftScreen;
+use roomshare_application::record::flow::{DraftScreen, Entry};
 use roomshare_application::record::{Confirmation, Draft, FormSession, Preview, RecordForm, Stage};
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
@@ -22,18 +27,19 @@ pub fn cancel_choice(choices: &[(ReasonPreset, FormSession)]) -> Value {
     let buttons = choices
         .iter()
         .map(|(preset, s)| match preset {
-            ReasonPreset::Mistake => {
-                button(ja!("change.mistake"), &format!("v1:e:cancel_pick:{}", s.id))
-            }
+            ReasonPreset::Mistake => button(
+                ja!("change.mistake"),
+                &BrowseRoute::CancelPick(s.id.clone()).custom_id(),
+            ),
             ReasonPreset::FullRefund => button(
                 ja!("change.full_refund"),
-                &format!("v1:e:cancel_pick:{}", s.id),
+                &BrowseRoute::CancelPick(s.id.clone()).custom_id(),
             ),
             ReasonPreset::NoCharge => button(
                 ja!("change.no_charge"),
-                &format!("v1:e:cancel_pick:{}", s.id),
+                &BrowseRoute::CancelPick(s.id.clone()).custom_id(),
             ),
-            ReasonPreset::Other => button(ja!("change.other"), &format!("v1:o:{}", s.id)),
+            ReasonPreset::Other => button(ja!("change.other"), &open_id(&s.id)),
         })
         .collect();
     let back = choices
@@ -42,7 +48,7 @@ pub fn cancel_choice(choices: &[(ReasonPreset, FormSession)]) -> Value {
         .map(|ch| {
             button(
                 ja!("change.back_detail"),
-                &format!("v1:e:detail:{}", ch.record.as_str()),
+                &BrowseRoute::detail(&ch.record, RecordDetailView::Top).custom_id(),
             )
         });
     message_rows(
@@ -66,7 +72,7 @@ pub fn preset_reason(preset: ReasonPreset) -> String {
 pub fn draft_screen(d: &DraftScreen) -> Value {
     let render = || -> UiResult<Value> {
         let mut screen = match &d.confirmation {
-            Ok(c) => confirmation_page(c, c.id().as_str(), &d.basic, d.numbers.as_ref(), d.page),
+            Ok(c) => confirmation_page(c, &d.basic, d.numbers.as_ref(), d.page),
             Err(reason) => input_summary(&d.draft, reason.text(), &d.basic, d.numbers.as_ref()),
         }?;
         let row = screen["components"]
@@ -76,32 +82,25 @@ pub fn draft_screen(d: &DraftScreen) -> Value {
                     row["components"].as_array().is_some_and(|buttons| {
                         buttons
                             .iter()
-                            .any(|b| b["custom_id"] == format!("v1:o:{}", d.basic.id))
+                            .any(|b| b["custom_id"] == open_id(&d.basic.id))
                     })
                 })
             })
             .and_then(|row| row["components"].as_array_mut())
             .ok_or_else(invalid)?;
         if let Some(details) = &d.details {
-            row.push(button(
-                ja!("expense.details"),
-                &format!("v1:o:{}", details.id),
-            ));
+            row.push(button(ja!("expense.details"), &open_id(&details.id)));
         }
         if let Some(s) = &d.reason {
-            row.push(button(
-                ja!("change.reason_button"),
-                &format!("v1:o:{}", s.id),
-            ));
+            row.push(button(ja!("change.reason_button"), &open_id(&s.id)));
         }
         validate_message(&screen)?;
         Ok(screen)
     };
-    render().unwrap_or_else(|reason| progress(&entry_code(&d.entry), reason.text()))
+    render().unwrap_or_else(|reason| progress(&d.entry, reason.text()))
 }
 
 pub fn draft_choice(d: &Draft) -> Value {
-    let code = guard_code(d.guard());
     embed_message(
         ja!("draft.choice.title"),
         &ja!(
@@ -115,11 +114,11 @@ pub fn draft_choice(d: &Draft) -> Value {
         vec![
             vec![primary_button(
                 ja!("draft.resume"),
-                &format!("v1:r:d:{code}:basic"),
+                &prepare_id(&Entry::Known(d.guard().clone(), Stage::Basic)),
             )],
             vec![danger_button(
                 ja!("draft.replace"),
-                &format!("v1:u:replace:{code}"),
+                &mutation_button_id(DraftMutation::Replace, d.guard()),
             )],
         ],
     )
@@ -128,14 +127,22 @@ pub fn draft_choice(d: &Draft) -> Value {
 pub fn change_draft_choice(d: &Draft, session: &SessionId) -> Value {
     let mut v = draft_choice(d);
     v["components"][1]["components"][0]["custom_id"] =
-        json!(format!("v1:e:replace:{}", session.as_str()));
+        json!(BrowseRoute::Replace(session.clone()).custom_id());
     v
+}
+
+fn mutation_button_id(action: DraftMutation, guard: &DraftGuard) -> String {
+    let input = MutationInput {
+        guard: guard.clone(),
+        request: None,
+    };
+    mutation_id(action, &input)
 }
 
 fn discard_button(g: &DraftGuard) -> Value {
     danger_button(
         ja!("draft.discard"),
-        &format!("v1:u:discard:{}", guard_code(g)),
+        &mutation_button_id(DraftMutation::Discard, g),
     )
 }
 
@@ -152,7 +159,7 @@ pub fn input_summary(
                 &format!("{}\n{}", adjustment_summary(a, &basic.members), reason),
                 COLOR_CONFIRM,
                 vec![
-                    vec![button(ja!("expense.edit"), &format!("v1:o:{}", basic.id))],
+                    vec![button(ja!("expense.edit"), &open_id(&basic.id))],
                     vec![discard_button(d.guard())],
                 ],
             );
@@ -202,7 +209,7 @@ pub fn input_summary(
             } else {
                 ja!("expense.amounts_input")
             },
-            &format!("v1:o:{}", s.id),
+            &open_id(&s.id),
         ));
     }
     let v = embed_message(
@@ -218,7 +225,7 @@ pub fn input_summary(
         COLOR_CONFIRM,
         vec![
             buttons,
-            vec![button(ja!("expense.edit"), &format!("v1:o:{}", basic.id))],
+            vec![button(ja!("expense.edit"), &open_id(&basic.id))],
             vec![discard_button(d.guard())],
         ],
     );
@@ -228,16 +235,14 @@ pub fn input_summary(
 
 pub fn confirmation(
     c: &Confirmation,
-    confirmation_ref: &str,
     basic: &FormSession,
     numbers: Option<&FormSession>,
 ) -> UiResult<Value> {
-    confirmation_page(c, confirmation_ref, basic, numbers, 0)
+    confirmation_page(c, basic, numbers, 0)
 }
 
 pub fn confirmation_page(
     c: &Confirmation,
-    confirmation_ref: &str,
     basic: &FormSession,
     numbers: Option<&FormSession>,
     page: usize,
@@ -266,30 +271,24 @@ pub fn confirmation_page(
         Preview::Expense { .. } => ja!("expense.confirmation.body", summary = text),
         Preview::Adjustment { .. } => ja!("adjustment.confirmation.body", summary = text),
     };
-    let mut edits = vec![button(ja!("expense.edit"), &format!("v1:o:{}", basic.id))];
+    let mut edits = vec![button(ja!("expense.edit"), &open_id(&basic.id))];
     if let Some(s) = numbers {
-        edits.push(button(
-            ja!("expense.edit_numbers"),
-            &format!("v1:o:{}", s.id),
-        ));
+        edits.push(button(ja!("expense.edit_numbers"), &open_id(&s.id)));
     }
     let result = paged_embed_message(
         title,
         &text,
         COLOR_CONFIRM,
-        vec![
-            vec![success_button(
-                if c.target().is_some() {
-                    ja!("change.confirm_correct")
-                } else {
-                    ja!("expense.confirm")
-                },
-                &format!("v1:u:confirm:{confirmation_ref}"),
-            )],
-            edits,
-            vec![discard_button(c.guard())],
-        ],
-        |page| format!("v1:e:preview:{}:{page}", c.id().as_str()),
+        Some(success_button(
+            if c.target().is_some() {
+                ja!("change.confirm_correct")
+            } else {
+                ja!("expense.confirm")
+            },
+            &confirm_id(&RouteInput::Valid(c.id().clone())),
+        )),
+        vec![edits, vec![discard_button(c.guard())]],
+        |page| BrowseRoute::preview(c.id(), page).custom_id(),
         page,
     );
     validate_message(&result)?;
@@ -309,17 +308,15 @@ pub fn cancel_confirmation_page(c: &Confirmation, page: usize) -> UiResult<Value
             summary = change_confirmation_body(ch, c.preview())?
         ),
         COLOR_DANGER,
-        vec![
-            vec![danger_button(
-                ja!("change.confirm_cancel"),
-                &format!("v1:u:confirm:{}", c.id().as_str()),
-            )],
-            vec![button(
-                ja!("change.back_detail"),
-                &format!("v1:e:detail:{}", ch.record.as_str()),
-            )],
-        ],
-        |page| format!("v1:e:preview:{}:{page}", c.id().as_str()),
+        Some(danger_button(
+            ja!("change.confirm_cancel"),
+            &confirm_id(&RouteInput::Valid(c.id().clone())),
+        )),
+        vec![vec![button(
+            ja!("change.back_detail"),
+            &BrowseRoute::detail(&ch.record, RecordDetailView::Top).custom_id(),
+        )]],
+        |page| BrowseRoute::preview(c.id(), page).custom_id(),
         page,
     );
     validate_message(&v)?;

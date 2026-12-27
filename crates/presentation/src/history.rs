@@ -2,22 +2,26 @@
 //!
 //! アプリ層の台帳（[`LedgerEvent`]）を受けて JSON を作るだけで、時計も保存先も使わない。
 use crate::amount::grouped_number;
+use crate::discord::route::MenuRoute;
 use crate::discord::validation::validate_message;
 use crate::discord::{
     actor, button, danger_button, embed_message, paged_embed_message, primary_button, seconds,
     select_menu, select_option, shortened, COLOR_ACCOUNTING, COLOR_DANGER,
 };
 use crate::error::{Problem, UiResult};
+use crate::record::route::{prepare_id, BrowseRoute, RecordDetailView, HISTORY_PICK};
 use crate::record::{amount_text, reason_line, receipt_label, summary_details};
 use crate::settlement::route::SettlementRoute;
-use crate::task::route::{HISTORY_PICK, LIST_PICK};
+use crate::task::route::{HISTORY_PICK as TASK_HISTORY_PICK, LIST_PICK as TASK_LIST_PICK};
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent as Event;
+use roomshare_application::record::flow::Entry;
 use roomshare_application::record::query::{
     HistoryItem, HistoryPage, RecordDetail, HISTORY_PAGE_SIZE,
 };
 use roomshare_application::record::Preview;
+use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::{EntryKind, RecordFamily, RecordStep};
 use serde_json::Value;
 
@@ -49,7 +53,7 @@ fn entry_label(kind: EntryKind) -> &'static str {
 pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
     let head = detail.latest();
     let r = &head.receipt;
-    let id = r.record().as_str();
+    let id = r.record();
     let history = detail
         .history()
         .map(|entry| {
@@ -90,13 +94,22 @@ pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
     let mut rows = vec![];
     if !cancelled {
         rows.push(vec![
-            primary_button(ja!("change.correct"), &format!("v1:r:change:{id}:correct")),
-            danger_button(ja!("change.cancel"), &format!("v1:r:change:{id}:cancel")),
+            primary_button(
+                ja!("change.correct"),
+                &prepare_id(&Entry::Change(id.clone(), ChangeIntent::Correct)),
+            ),
+            danger_button(
+                ja!("change.cancel"),
+                &prepare_id(&Entry::Change(id.clone(), ChangeIntent::Cancel)),
+            ),
         ]);
     }
     rows.push(vec![
-        button(ja!("adjustment.open"), &format!("v1:r:adjust:{id}")),
-        button(ja!("menu.back_to_account"), "v1:n:account"),
+        button(
+            ja!("adjustment.open"),
+            &prepare_id(&Entry::Adjustment(Some(id.clone()))),
+        ),
+        button(ja!("menu.back_to_account"), &MenuRoute::Account.custom_id()),
     ]);
     let title = ja!(
         "record.detail_title",
@@ -119,8 +132,9 @@ pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
         } else {
             COLOR_ACCOUNTING
         },
+        None,
         rows,
-        |page| format!("v1:e:detail:{id}:text:{page}"),
+        |page| BrowseRoute::detail(id, RecordDetailView::Text(page)).custom_id(),
         page,
     );
     validate_message(&v)?;
@@ -202,7 +216,8 @@ pub fn accounting_history(history: &HistoryPage) -> UiResult<Value> {
                 amount = option_amount,
                 title = option_title
             ),
-            &format!("v1:e:detail:{}:{}", r.record().as_str(), e.seq().get()),
+            &BrowseRoute::detail(r.record(), RecordDetailView::HistoryRow(e.seq().get()))
+                .custom_id(),
             if r.family() == RecordFamily::Adjustment && kind.is_empty() {
                 ja!("adjustment.open")
             } else {
@@ -219,7 +234,7 @@ pub fn accounting_history(history: &HistoryPage) -> UiResult<Value> {
     let mut rows = vec![];
     if !options.is_empty() {
         rows.push(vec![select_menu(
-            "v1:e:history:pick",
+            HISTORY_PICK,
             ja!("history.placeholder"),
             options,
         )]);
@@ -228,16 +243,19 @@ pub fn accounting_history(history: &HistoryPage) -> UiResult<Value> {
     if page > 0 {
         navigation.push(button(
             ja!("change.previous"),
-            &format!("v1:e:history:{}", page - 1),
+            &BrowseRoute::History(page - 1).custom_id(),
         ));
     }
     if page + 1 < total_pages {
         navigation.push(button(
             ja!("change.next"),
-            &format!("v1:e:history:{}", page + 1),
+            &BrowseRoute::History(page + 1).custom_id(),
         ));
     }
-    navigation.push(button(ja!("menu.back_to_account"), "v1:n:account"));
+    navigation.push(button(
+        ja!("menu.back_to_account"),
+        &MenuRoute::Account.custom_id(),
+    ));
     rows.push(navigation);
     let v = embed_message(&title, &lines.join("\n"), COLOR_ACCOUNTING, rows);
     validate_message(&v)?;
@@ -286,13 +304,13 @@ pub fn selection(data: &Value) -> Option<String> {
         _ => {}
     }
     let task_selection = match (data["custom_id"].as_str()?, parts.as_slice()) {
-        (LIST_PICK, ["v1", "t", "detail", task, "0"]) => {
+        (TASK_LIST_PICK, ["v1", "t", "detail", task, "0"]) => {
             task.strip_prefix("T-").and_then(SessionId::parse).is_some()
         }
-        (HISTORY_PICK, ["v1", "t", "from", seq]) => seq
+        (TASK_HISTORY_PICK, ["v1", "t", "from", seq]) => seq
             .parse::<u64>()
             .is_ok_and(|n| n > 0 && n.to_string() == *seq),
-        ("v1:e:history:pick", _) => false,
+        (HISTORY_PICK, _) => false,
         _ => return None,
     };
     if task_selection {

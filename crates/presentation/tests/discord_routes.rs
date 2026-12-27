@@ -15,7 +15,8 @@ use roomshare_presentation::discord::route::{
     MenuRoute, RouteInput, RouteInteractionKind, RouteParseError,
 };
 use roomshare_presentation::record::route::{
-    BrowseRoute as E, DraftMutation, MutationInput, RecordRoute as R,
+    confirm_id, intercept_billing_draft, mutation_id, open_id, prepare_id, submit_id,
+    BrowseRoute as E, DraftMutation, MutationInput, RecordDetailView, RecordRoute as R,
 };
 use roomshare_presentation::settlement::route::{SettlementRoute as S, SettlementViewAction};
 use roomshare_presentation::{billing, history, record, settlement};
@@ -75,12 +76,12 @@ fn 会計の表示と入力と確定は対象と版とページを保って解�
         (
             format!("v1:e:detail:{SID}:7:text:2"),
             MessageComponent,
-            R::Browse(Ok(E::Detail(Valid(key.clone()), 2))),
+            R::Browse(Ok(E::detail(&key, RecordDetailView::Text(2)))),
         ),
         (
             format!("v1:e:detail:{SID}"),
             MessageComponent,
-            R::Browse(Ok(E::Detail(Valid(key.clone()), 0))),
+            R::Browse(Ok(E::detail(&key, RecordDetailView::Top))),
         ),
         ("v1:r:new".into(), MessageComponent, R::Prepare(Entry::New)),
         (
@@ -159,6 +160,153 @@ fn 会計の表示と入力と確定は対象と版とページを保って解�
             Ok(R::Prepare(Entry::Known(guard(), stage)))
         );
     }
+}
+
+#[test]
+fn 会計の識別子は決まった文字列になり読むと元の値に戻る() {
+    let key = RecordKey::parse(SID).unwrap();
+    let cid = || ConfirmationId::restore("receipt").unwrap();
+    let malformed = || Malformed {
+        raw: "ab\u{7f}c".into(),
+    };
+    for (route, id) in [
+        (E::Balances, "v1:e:balances".into()),
+        (E::History(2), "v1:e:history:2".into()),
+        (E::event(&cid(), 2), "v1:e:event:receipt:2".into()),
+        (E::Event(malformed(), 2), "v1:e:event:ab\u{7f}c:2".into()),
+        (E::preview(&cid(), 3), "v1:e:preview:receipt:3".into()),
+        (E::CancelPick(sid()), format!("v1:e:cancel_pick:{SID}")),
+        (E::Replace(sid()), format!("v1:e:replace:{SID}")),
+        (
+            E::detail(&key, RecordDetailView::Top),
+            format!("v1:e:detail:{SID}"),
+        ),
+        (
+            E::detail(&key, RecordDetailView::HistoryRow(7)),
+            format!("v1:e:detail:{SID}:7"),
+        ),
+        (
+            E::detail(&key, RecordDetailView::Text(0)),
+            format!("v1:e:detail:{SID}:text:0"),
+        ),
+        (
+            E::detail(&key, RecordDetailView::Text(2)),
+            format!("v1:e:detail:{SID}:text:2"),
+        ),
+    ] {
+        assert_eq!(route.custom_id(), id);
+        assert_eq!(R::parse(&id, MessageComponent), Ok(R::Browse(Ok(route))));
+    }
+    let mutation = |request| MutationInput {
+        guard: guard(),
+        request,
+    };
+    for (made, id, kind, route) in [
+        (
+            open_id(&sid()),
+            format!("v1:o:{SID}"),
+            MessageComponent,
+            R::Open(sid()),
+        ),
+        (
+            submit_id(&sid()),
+            format!("v1:m:{SID}"),
+            ModalSubmit,
+            R::Submit(sid()),
+        ),
+        (
+            confirm_id(&Valid(cid())),
+            "v1:u:confirm:receipt".into(),
+            MessageComponent,
+            R::Confirm(Valid(cid())),
+        ),
+        (
+            confirm_id(&malformed()),
+            "v1:u:confirm:ab\u{7f}c".into(),
+            MessageComponent,
+            R::Confirm(malformed()),
+        ),
+        (
+            mutation_id(DraftMutation::Replace, &mutation(None)),
+            format!("v1:u:replace:{SID}:1"),
+            MessageComponent,
+            R::Mutate {
+                action: DraftMutation::Replace,
+                input: Valid(mutation(None)),
+            },
+        ),
+        (
+            mutation_id(
+                DraftMutation::Discard,
+                &mutation(InteractionId::parse("123")),
+            ),
+            format!("v1:u:discard:{SID}:1:123"),
+            MessageComponent,
+            R::Mutate {
+                action: DraftMutation::Discard,
+                input: Valid(mutation(InteractionId::parse("123"))),
+            },
+        ),
+    ] {
+        assert_eq!(made, id);
+        assert_eq!(R::parse(&id, kind), Ok(route));
+    }
+}
+
+#[test]
+fn 入力の準備の識別子は元に戻り取消だけが定期支払いの下書きを確かめない() {
+    let key = || RecordKey::parse(SID).unwrap();
+    for (entry, id, intercepted) in [
+        (Entry::New, "v1:r:new".into(), true),
+        (Entry::Adjustment(None), "v1:r:adjust".into(), true),
+        (
+            Entry::Adjustment(Some(key())),
+            format!("v1:r:adjust:{SID}"),
+            true,
+        ),
+        (
+            Entry::Change(key(), ChangeIntent::Correct),
+            format!("v1:r:change:{SID}:correct"),
+            true,
+        ),
+        (
+            Entry::Change(key(), ChangeIntent::Cancel),
+            format!("v1:r:change:{SID}:cancel"),
+            false,
+        ),
+        (Entry::Resume, "v1:r:resume".into(), true),
+        (
+            Entry::Known(guard(), Stage::Basic),
+            format!("v1:r:d:{SID}:1:basic"),
+            true,
+        ),
+        (
+            Entry::Known(guard(), Stage::Ratio),
+            format!("v1:r:d:{SID}:1:ratio"),
+            true,
+        ),
+        (
+            Entry::Known(guard(), Stage::Amounts),
+            format!("v1:r:d:{SID}:1:amounts"),
+            true,
+        ),
+        (
+            Entry::Known(guard(), Stage::Details),
+            format!("v1:r:d:{SID}:1:details"),
+            true,
+        ),
+        (
+            Entry::Known(guard(), Stage::Reason),
+            format!("v1:r:d:{SID}:1:reason"),
+            true,
+        ),
+    ] {
+        assert_eq!(prepare_id(&entry), id);
+        assert_eq!(R::parse(&id, MessageComponent), Ok(R::Prepare(entry)));
+        assert_eq!(intercept_billing_draft(&id), intercepted, "{id}");
+    }
+    assert!(intercept_billing_draft("v1:r:broken"));
+    assert!(!intercept_billing_draft("v1:r:broken:cancel"));
 }
 
 #[test]
@@ -275,7 +423,7 @@ fn 会計の読めない識別子は照合先と元の入力を保つ() {
                 RouteInput::Malformed {
                     raw: "a".repeat(65),
                 },
-                2,
+                RecordDetailView::Text(2),
             ))),
         ),
         (
@@ -774,7 +922,13 @@ fn 精算の失敗は確定と結果表示だけに同じ案への再確認を�
 
 #[test]
 fn 下書き操作の再確認は元の要求idを保ち確定も同じ確認を照会する() {
-    let retry = record::route::mutation_retry_id(DraftMutation::Replace, &guard(), "123");
+    let retry = mutation_id(
+        DraftMutation::Replace,
+        &MutationInput {
+            guard: guard(),
+            request: InteractionId::parse("123"),
+        },
+    );
     let screen = json!({"content":"保存できませんでした","embeds":[],"components":[{"type":1,"components":[{"type":2,"style":2,"label":"結果を再確認","custom_id":format!("v1:u:replace:{SID}:1:123")},{"type":2,"style":2,"label":"共通メニューに戻る","custom_id":"v1:n:home"}]}],"allowed_mentions":{"parse":[]}});
     assert_eq!(record::recheck("保存できませんでした", &retry), screen);
     let mut expected: Value = screen;
@@ -783,7 +937,10 @@ fn 下書き操作の再確認は元の要求idを保ち確定も同じ確認を
     expected["content"] = json!("保存できませんでした");
     expected["components"][0]["components"][0]["custom_id"] = json!(format!("v1:u:confirm:{SID}"));
     assert_eq!(
-        record::confirm_recheck("保存できませんでした", SID),
+        record::confirm_recheck(
+            "保存できませんでした",
+            &Valid(ConfirmationId::restore(SID).unwrap())
+        ),
         expected
     );
 }
