@@ -28,6 +28,14 @@ use serde::{de::DeserializeOwned, Deserialize};
 use worker::wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement};
 
+// 後ろに AND で条件を足せるように、WHERE の条件で終える。
+const CONFIRMATIONS: &str = "SELECT c.id,c.actor,c.kind,c.family,c.draft_id,c.revision,c.record_key,c.expires,c.status,b.rule AS billing_rule,b.month AS billing_month,r.interval_months AS billing_interval FROM accounting_confirmations c LEFT JOIN billing_record_confirmations b ON b.guild=c.guild AND b.confirmation=c.id LEFT JOIN billing_rules r ON r.guild=b.guild AND r.no=b.rule WHERE c.guild=?1";
+const EXPENSES: &str = "SELECT e.confirmation,e.title,e.description,e.amount,e.payer,COALESCE(n.name,e.payer_name) AS payer_name,e.split FROM expense_versions e LEFT JOIN billing_record_names n ON n.guild=e.guild AND n.confirmation=e.confirmation AND n.member=e.payer WHERE e.guild=?1";
+const PEOPLE: &str = "SELECT p.confirmation,p.member,p.position,COALESCE(n.name,p.name) AS name FROM expense_people p LEFT JOIN billing_record_names n ON n.guild=p.guild AND n.confirmation=p.confirmation AND n.member=p.member WHERE p.guild=?1";
+const SHARES: &str = "SELECT p.confirmation,p.member,p.position,COALESCE(n.name,p.name) AS name,p.weight_n,p.weight_d,p.amount,p.share_n,p.share_d FROM expense_shares p LEFT JOIN billing_record_names n ON n.guild=p.guild AND n.confirmation=p.confirmation AND n.member=p.member WHERE p.guild=?1";
+const ADJUSTMENTS: &str = "SELECT confirmation,increase,increase_name,decrease,decrease_name,amount,reason,reference_seq FROM adjustment_versions WHERE guild=?1";
+const CHANGES: &str = "SELECT confirmation,record,previous_seq,reason_preset,reason_text,settled FROM record_changes WHERE guild=?1";
+
 pub struct D1Accounting {
     pub(crate) db: D1Database,
     pub(crate) guild: String,
@@ -59,6 +67,11 @@ impl RequestRow {
             None => Ok(false),
         }
     }
+}
+fn take<T: DeserializeOwned>(
+    rows: &mut impl Iterator<Item = worker::D1Result>,
+) -> AppResult<Vec<T>> {
+    read(rows.next())?.results().map_err(|_| invalid())
 }
 fn null<T: Into<JsValue>>(v: Option<T>) -> JsValue {
     v.map(Into::into).unwrap_or(JsValue::NULL)
@@ -98,12 +111,12 @@ impl D1Accounting {
         // batch の読み取りは同じスナップショットを使う。人や版の件数で問い合わせ回数を増やさない。
         let queries=["SELECT seq,kind,actor,at,confirmation,record FROM ledger_events WHERE guild=?1 ORDER BY seq",
             "SELECT r.record,r.family,r.no,b.rule AS billing_rule,b.month AS billing_month,v.interval_months AS billing_interval FROM ledger_records r LEFT JOIN billing_occurrence_records b ON b.guild=r.guild AND b.record=r.record LEFT JOIN billing_rules v ON v.guild=b.guild AND v.no=b.rule WHERE r.guild=?1",
-            "SELECT c.id,c.actor,c.kind,c.family,c.draft_id,c.revision,c.record_key,c.expires,c.status,b.rule AS billing_rule,b.month AS billing_month,r.interval_months AS billing_interval FROM accounting_confirmations c LEFT JOIN billing_record_confirmations b ON b.guild=c.guild AND b.confirmation=c.id LEFT JOIN billing_rules r ON r.guild=b.guild AND r.no=b.rule WHERE c.guild=?1",
-            "SELECT e.confirmation,e.title,e.description,e.amount,e.payer,COALESCE(n.name,e.payer_name) AS payer_name,e.split FROM expense_versions e LEFT JOIN billing_record_names n ON n.guild=e.guild AND n.confirmation=e.confirmation AND n.member=e.payer WHERE e.guild=?1",
-            "SELECT p.confirmation,p.member,p.position,COALESCE(n.name,p.name) AS name FROM expense_people p LEFT JOIN billing_record_names n ON n.guild=p.guild AND n.confirmation=p.confirmation AND n.member=p.member WHERE p.guild=?1",
-            "SELECT p.confirmation,p.member,p.position,COALESCE(n.name,p.name) AS name,p.weight_n,p.weight_d,p.amount,p.share_n,p.share_d FROM expense_shares p LEFT JOIN billing_record_names n ON n.guild=p.guild AND n.confirmation=p.confirmation AND n.member=p.member WHERE p.guild=?1",
-            "SELECT confirmation,increase,increase_name,decrease,decrease_name,amount,reason,reference_seq FROM adjustment_versions WHERE guild=?1",
-            "SELECT confirmation,record,previous_seq,reason_preset,reason_text,settled FROM record_changes WHERE guild=?1",
+            CONFIRMATIONS,
+            EXPENSES,
+            PEOPLE,
+            SHARES,
+            ADJUSTMENTS,
+            CHANGES,
             "SELECT id,actor,expires,status,rule_version,through_seq,previous_seq,previous_at,latest_expense_at,roster_version,committed_at FROM settlement_plans WHERE guild=?1",
             "SELECT plan,member,position,name,discord_user_id,active,before_position,before_n,before_d,carry_position,carry_n,carry_d FROM plan_balances WHERE guild=?1",
             "SELECT plan,position,sender,receiver,amount FROM plan_transfers WHERE guild=?1",
@@ -120,11 +133,6 @@ impl D1Accounting {
             .await
             .map_err(|_| AppError::Storage(StorageError::ReadFailed))?;
         let mut rows = rows.into_iter();
-        fn take<T: DeserializeOwned>(
-            rows: &mut impl Iterator<Item = worker::D1Result>,
-        ) -> AppResult<Vec<T>> {
-            read(rows.next())?.results().map_err(|_| invalid())
-        }
         Ok(Tables {
             events: take::<EventRow>(&mut rows)?,
             records: take::<RecordRow>(&mut rows)?,
@@ -141,6 +149,42 @@ impl D1Accounting {
             settlements: take(&mut rows)?,
             posts: take::<PostRow>(&mut rows)?,
         })
+    }
+    /// 履歴の要らない下書きの保存に使う行。操作した人の確認の一覧と、`active` の確認の内容だけを読む。
+    async fn draft_tables(&self, active: &DraftRow) -> AppResult<Tables> {
+        let mut statements = vec![self.sql(
+            &format!("{CONFIRMATIONS} AND c.actor=?2"),
+            &[self.g(), self.a()],
+        )?];
+        if let Some(id) = &active.confirmation {
+            for query in [
+                format!("{EXPENSES} AND e.confirmation=?2"),
+                format!("{PEOPLE} AND p.confirmation=?2"),
+                format!("{SHARES} AND p.confirmation=?2"),
+                format!("{ADJUSTMENTS} AND confirmation=?2"),
+                format!("{CHANGES} AND confirmation=?2"),
+            ] {
+                statements.push(self.sql(&query, &[self.g(), id.as_str().into()])?);
+            }
+        }
+        let mut rows = self
+            .db
+            .batch(statements)
+            .await
+            .map_err(|_| AppError::Storage(StorageError::ReadFailed))?
+            .into_iter();
+        let mut tables = Tables {
+            confirmations: take(&mut rows)?,
+            ..Tables::default()
+        };
+        if active.confirmation.is_some() {
+            tables.expenses = take(&mut rows)?;
+            tables.people = take(&mut rows)?;
+            tables.shares = take(&mut rows)?;
+            tables.adjustments = take(&mut rows)?;
+            tables.changes = take(&mut rows)?;
+        }
+        Ok(tables)
     }
     pub(crate) fn decode(&self, tables: &Tables) -> AppResult<Vec<LedgerEvent>> {
         let events = tables.decode()?;
@@ -345,19 +389,25 @@ impl D1Accounting {
             } else {
                 self.active().await?
             };
-            let tables = self.tables().await?;
-            let events =
-                if active.requires_history()? || self.lookup_requires_history(lookup).await? {
-                    self.decode(&tables)?
-                } else {
-                    vec![]
-                };
+            let requires_history =
+                active.requires_history()? || self.lookup_requires_history(lookup).await?;
+            let (tables, events) = if requires_history {
+                let tables = self.tables().await?;
+                let events = self.decode(&tables)?;
+                (tables, events)
+            } else {
+                (self.draft_tables(&active).await?, vec![])
+            };
             let old = self.hydrate(&active, lookup, &tables, &events).await?;
             let mut state = Drafts::from(old.clone());
             let result = f(&mut state);
             let w = state.workspace();
             if *w == old {
                 return result;
+            }
+            // 記帳は全履歴に続けて書く。読んでいなければ進めない。
+            if !requires_history && w.receipts().next().is_some() {
+                return Err(invalid());
             }
             let next = if preserve {
                 preserved.version = active.version.checked_add(1).ok_or_else(invalid)?;
@@ -522,7 +572,14 @@ impl RecordStore for D1Accounting {
     }
     async fn adopted(&self, session: &RequestKey) -> AppResult<Option<Draft>> {
         match self.request("adopt", session).await? {
-            Some(r) => r.draft(&self.events().await?),
+            Some(r) => {
+                let events = if r.requires_history()? {
+                    self.events().await?
+                } else {
+                    vec![]
+                };
+                r.draft(&events)
+            }
             None => Ok(None),
         }
     }

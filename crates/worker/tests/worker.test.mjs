@@ -1330,6 +1330,28 @@ test('一覧と履歴は_1行ごとに人や版の問い合わせを増やさな
   assert.ok(one.length>0);assert.deepEqual(many,one);assert.deepEqual([...new Set(many.map(r=>r.queries))],[14]);
 });
 
+test('新しい立替の下書きの保存は_台帳や精算を読まず_立替の明細は今の確認の分だけを読む',async t=>{
+  const f=await fixture(t,{TEST_ACCOUNTING_BATCH_SQL:'1'}),c=changeFlow(f);await c.register();
+  const reads=async save=>{
+    await f.db.prepare('DELETE FROM test_accounting_batch_sql').run();
+    const saved=await save();
+    return {saved,sql:(await f.db.prepare('SELECT sql FROM test_accounting_batch_sql ORDER BY rowid').all()).results.map(r=>r.sql)};
+  };
+  const details=/(FROM|JOIN) (expense_versions|expense_people|expense_shares|adjustment_versions|record_changes)\b/;
+  const history=/(FROM|JOIN) (ledger_|settlement|plan_)/;
+  const prepared=await f.prepare();
+  const first=await reads(()=>f.fill(prepared));
+  assert.ok(button(first.saved.screen,'この内容で登録'));
+  assert.ok(first.sql.length>0);
+  assert.deepEqual(first.sql.filter(q=>history.test(q)||details.test(q)),[]);
+  const second=await reads(()=>f.fill(first.saved.screen,{title:'卵'},'戻って修正'));
+  assert.match(messageText(second.saved.screen),/卵/);
+  assert.deepEqual(second.sql.filter(q=>history.test(q)),[]);
+  const read=second.sql.filter(q=>details.test(q));
+  assert.ok(read.length>0);
+  assert.deepEqual(read.filter(q=>!/confirmation=\?2$/.test(q)),[]);
+});
+
 async function accountingSnapshot(f) {
   const names = ['accounting_drafts','accounting_form_sessions','accounting_confirmations','draft_requests','ledger_events','ledger_posts','ledger_records','expense_versions','expense_people','expense_shares','adjustment_versions','record_changes','settlement_plans','plan_balances','plan_transfers','plan_targets','settlements','settlement_assignments'];
   return Object.fromEntries(await Promise.all(names.map(async name =>
