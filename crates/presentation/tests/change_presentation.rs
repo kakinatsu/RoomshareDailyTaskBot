@@ -95,9 +95,10 @@ fn closed_record_notice_keeps_public_heading_first_and_confirmation_before_commi
             .as_str()
             .unwrap()
             .contains("精算済みの明細です。差額は次回の精算に入ります"));
-        assert!(ui::change_summary(r.change().unwrap(), &r.preview)
-            .unwrap()
-            .starts_with("精算済みの明細です"));
+        let detail = text(&ui::change_event_detail(&r, 0).unwrap());
+        let (kind, summary) = detail.split_once("\n\n").unwrap();
+        assert_eq!(kind, if cancel { "取消" } else { "訂正" });
+        assert!(summary.starts_with("精算済みの明細です"));
     }
 }
 
@@ -215,7 +216,7 @@ fn p05_keeps_all_old_and_new_conditions_with_grouping_quotes_and_exact_burdens()
     let mut new = old.clone();
     form_of(&mut new).amount = "12000".into();
     let r = receipt(old, new, false, "入力ミス");
-    let body = ui::change_summary(r.change().unwrap(), &r.preview).unwrap();
+    let body = text(&ui::change_event_detail(&r, 0).unwrap());
     assert!(body.contains("\n\n変更前\n日用品 12,345円\n"));
     assert!(body.contains("\n\n変更後\n日用品 12,000円\n"));
     assert_eq!(body.matches("支払：利用者1").count(), 2);

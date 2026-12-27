@@ -415,13 +415,6 @@ impl Ledger {
             Some(no) => no.next(),
         }
     }
-
-    /// 精算を1回でも確定したか。
-    pub fn has_settlement(&self) -> bool {
-        self.entries
-            .iter()
-            .any(|e| e.kind == EntryKind::SettlementConfirmed)
-    }
 }
 
 #[cfg(test)]

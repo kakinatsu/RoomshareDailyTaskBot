@@ -197,22 +197,3 @@ pub fn checkpoint_balances(
         None => balances_after(book, events, None, &[]),
     }
 }
-
-/// 保存されていた区切り（`through` までの繰越 `carry`）から残高を求める。
-/// 区切りは、最後の精算と同じでなければならない。
-pub fn balances_from_checkpoint(
-    book: &BookId,
-    events: &[LedgerEvent],
-    through: EventSeq,
-    carry: &[(MemberId, ExactAmount)],
-) -> AppResult<BTreeMap<MemberId, ExactAmount>> {
-    let s = events
-        .iter()
-        .rev()
-        .find_map(LedgerEvent::settled)
-        .ok_or_else(invalid_data)?;
-    if s.seq != through || s.plan.carry != carry {
-        return Err(invalid_data());
-    }
-    balances_after(book, events, Some(through), carry)
-}

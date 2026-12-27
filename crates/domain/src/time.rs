@@ -82,21 +82,10 @@ impl Timestamp {
         self.0.checked_add_unsigned(length.0).map(Self)
     }
 
-    /// `earlier` から `self` までの長さ。`earlier` のほうが後なら `None`。
-    pub fn since(self, earlier: Self) -> Option<Duration> {
-        (earlier <= self).then(|| Duration(self.0.abs_diff(earlier.0)))
-    }
-
     pub fn checked_sub(self, length: Duration) -> Option<Self> {
         self.0
             .checked_sub(i64::try_from(length.as_millis()).ok()?)
             .map(Self)
-    }
-
-    /// `start` から `length` の間（`start` を含み、終わりの瞬間は含まない）に `self` があるか。
-    /// 終わりが表せないほど先なら、期限はないものとして `true`。
-    pub fn is_within(self, start: Self, length: Duration) -> bool {
-        start <= self && start.checked_add(length).is_none_or(|end| self < end)
     }
 
     /// JST（UTC+9）の年月日・時分・曜日へ変換する。
@@ -119,24 +108,6 @@ impl Timestamp {
 impl Duration {
     pub const fn from_millis(ms: u64) -> Self {
         Self(ms)
-    }
-
-    /// 分。`u32` に絞るので、ミリ秒にしても `u64` を超えない。
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "u32::MAX * 60_000 < u64::MAX"
-    )]
-    pub fn from_minutes(minutes: u32) -> Self {
-        Self(u64::from(minutes) * 60_000)
-    }
-
-    /// 時間。`u32` に絞るので、ミリ秒にしても `u64` を超えない。
-    #[expect(
-        clippy::arithmetic_side_effects,
-        reason = "u32::MAX * 3_600_000 < u64::MAX"
-    )]
-    pub fn from_hours(hours: u32) -> Self {
-        Self(u64::from(hours) * 3_600_000)
     }
 
     pub const fn as_millis(self) -> u64 {

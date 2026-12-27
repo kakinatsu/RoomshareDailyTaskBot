@@ -230,10 +230,6 @@ impl ExactAmount {
         self.0.is_zero()
     }
 
-    pub fn into_rational(self) -> BigRational {
-        self.0
-    }
-
     pub(crate) fn from_integer(value: BigInt) -> Self {
         Self(BigRational::from_integer(value))
     }

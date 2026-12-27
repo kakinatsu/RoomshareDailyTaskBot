@@ -96,17 +96,3 @@ fn 訂正の比べ方() {
     f.amount = "101".into();
     assert!(!f.validate().unwrap().is_unchanged_from(&before));
 }
-
-#[test]
-fn 訂正で人は替えられない() {
-    let before = form();
-    let mut f = form();
-    f.amount = "999".into();
-    f.reason = "別".into();
-    assert!(f.keeps_people_of(&before));
-    f.increase = "M-3".into();
-    assert!(!f.keeps_people_of(&before));
-    let mut f = form();
-    std::mem::swap(&mut f.increase, &mut f.decrease);
-    assert!(!f.keeps_people_of(&before));
-}

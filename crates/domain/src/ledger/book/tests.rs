@@ -231,10 +231,8 @@ fn adjustment_references_keep_record_and_settlement_ids_distinct() {
         Err(AccountingError::UnknownSettlement)
     );
     assert_eq!(state, before);
-    let plan = state.plan_settlement().unwrap();
-    state
-        .confirm_settlement(meta(3), settlement, &plan)
-        .unwrap();
+    let details = settlement::ready(&state);
+    settlement::confirm(&mut state, meta(3), settlement, details).unwrap();
     state.append(meta(4), related_settlement.clone()).unwrap();
 
     // Replay preserves the S-1 reference even though E-1 shares its numeric suffix.
@@ -842,8 +840,8 @@ proptest! {
         prop_assert_eq!(state.append(meta(4),corrected),Err(AccountingError::StaleExpense));
         prop_assert_eq!(&state,&saved);
         // A settlement does not replace the target's active head.
-        let plan=state.plan_settlement().unwrap();
-        state.confirm_settlement(meta(4),SettlementId::parse("S-1").unwrap(),&plan).unwrap();
+        let details=settlement::ready(&state);
+        settlement::confirm(&mut state,meta(4),SettlementId::parse("S-1").unwrap(),details).unwrap();
         let after_settlement=state.balances().clone();
         state.append(meta(5),EventKind::AdjustmentVoided { original:record(2),previous:record(3),reason:reason() }).unwrap();
         prop_assert_eq!(&state.events()[4].delta().amounts().get(&member(1)),&Some(&q(-b,1)));

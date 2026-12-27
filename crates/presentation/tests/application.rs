@@ -285,7 +285,6 @@ fn 訂正フォームの準備を保存しても_入力画面と訂正内容の�
             .chain([(adjustment("1200"), adjustment("1300"), Stage::Basic)]);
     for (form, after, stage) in changes {
         let before = calculate(&form, &members()).unwrap();
-        let after_preview = calculate(&after, &members()).unwrap();
         let mut original = session(members(), after, stage);
         original.change = Some(Change {
             recurring: None,
@@ -306,10 +305,6 @@ fn 訂正フォームの準備を保存しても_入力画面と訂正内容の�
             roomshare_persistence::record::session_from_json(&json, original.guild, original.actor)
                 .unwrap();
         assert_eq!(ui::modal(&restored).unwrap(), ui::modal(&original).unwrap());
-        assert_eq!(
-            ui::change_summary(restored.change.as_ref().unwrap(), &after_preview).unwrap(),
-            ui::change_summary(original.change.as_ref().unwrap(), &after_preview).unwrap()
-        );
         assert_eq!(restored, original);
     }
 }

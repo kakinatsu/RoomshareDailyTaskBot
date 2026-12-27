@@ -7,8 +7,7 @@ use crate::time::Timestamp;
 use crate::value::{member_rows, Amounts};
 use crate::{
     AccountingError, Actor, BookId, ExactAmount, ExpenseTerms, MemberId, OperationId, PositiveYen,
-    RecordId, SettlementCheckpoint, SettlementDetails, SettlementId, SettlementPlan,
-    SettlementReceipt, SettlementTarget,
+    RecordId, SettlementDetails, SettlementId, SettlementPlan, SettlementReceipt, SettlementTarget,
 };
 use num_rational::BigRational;
 use num_traits::Zero;
@@ -400,111 +399,6 @@ impl BookState {
         }))
     }
 
-    pub fn confirm_settlement(
-        &mut self,
-        meta: EventMeta,
-        id: SettlementId,
-        plan: &SettlementPlan,
-    ) -> Result<(), AccountingError> {
-        let SettlementPlan::Ready(details) = plan else {
-            return Err(AccountingError::NoSettlementTargets);
-        };
-        self.append(
-            meta,
-            EventKind::SettlementConfirmed {
-                id,
-                details: Box::new(details.clone()),
-            },
-        )
-    }
-
-    /// Checks a saved plan against the ledger at its recorded upper bound,
-    /// using the saved transfers and carry without applying a new event.
-    pub fn validate_stored_settlement(
-        &self,
-        id: &SettlementId,
-        details: &SettlementDetails,
-    ) -> Result<(), AccountingError> {
-        self.settlement_effect(id, details).map(|_| ())
-    }
-
-    pub fn latest_checkpoint(&self) -> Option<SettlementCheckpoint> {
-        let receipt = self.latest_settlement()?;
-        Some(SettlementCheckpoint {
-            book_id: self.book_id.clone(),
-            settlement_id: receipt.id.clone(),
-            through: receipt.meta.sequence,
-            balances: receipt.details.carry.clone(),
-        })
-    }
-
-    /// Resume from a verified state ending at the closing event, retaining its
-    /// history and indexes for references from the suffix.
-    pub fn resume_from_checkpoint(
-        mut self,
-        checkpoint: &SettlementCheckpoint,
-        events: impl IntoIterator<Item = RecordedEvent>,
-    ) -> Result<Self, AccountingError> {
-        if self.last_sequence() != Some(checkpoint.through) {
-            return Err(AccountingError::InvalidCheckpoint);
-        }
-        let carry = self.check_checkpoint(checkpoint)?;
-        if carry != nonzero_amounts(&self.balances) {
-            return Err(AccountingError::InvalidCheckpoint);
-        }
-        self.balances
-            .values_mut()
-            .for_each(|amount| *amount = ExactAmount::zero());
-        self.balances.extend(carry);
-        for event in events {
-            self.apply(event)?;
-        }
-        Ok(self)
-    }
-
-    /// Verify the entire history and one checkpoint per closing, in sequence.
-    pub fn audit(
-        book_id: BookId,
-        members: Vec<MemberId>,
-        events: impl IntoIterator<Item = RecordedEvent>,
-        checkpoints: impl IntoIterator<Item = SettlementCheckpoint>,
-    ) -> Result<Self, AccountingError> {
-        let mut state = Self::new(book_id, members)?;
-        let mut from_checkpoint = Amounts::new();
-        let mut checkpoints = checkpoints.into_iter();
-        for event in events {
-            state.apply(event)?;
-            let latest = state
-                .events
-                .last()
-                .ok_or(AccountingError::InvalidSequence)?;
-            for (member, amount) in latest.delta.amounts() {
-                from_checkpoint
-                    .entry(member.clone())
-                    .or_insert_with(ExactAmount::zero)
-                    .0 += &amount.0;
-            }
-            if latest.settlement().is_some() {
-                let checkpoint = checkpoints
-                    .next()
-                    .ok_or(AccountingError::InvalidCheckpoint)?;
-                let carry = state.check_checkpoint(&checkpoint)?;
-                if nonzero_amounts(&from_checkpoint) != carry
-                    || nonzero_amounts(&state.balances) != carry
-                {
-                    return Err(AccountingError::InvalidCheckpoint);
-                }
-                from_checkpoint = carry;
-            }
-        }
-        if checkpoints.next().is_some()
-            || nonzero_amounts(&from_checkpoint) != nonzero_amounts(&state.balances)
-        {
-            return Err(AccountingError::InvalidCheckpoint);
-        }
-        Ok(state)
-    }
-
     pub fn append(&mut self, meta: EventMeta, kind: EventKind) -> Result<(), AccountingError> {
         if let EventKind::SettlementConfirmed { details, .. } = &kind {
             if meta.book_id != self.book_id || details.book_id != self.book_id {
@@ -571,28 +465,6 @@ impl BookState {
         let mut amounts = member_rows(rows.iter().cloned())?;
         amounts.retain(|_, amount| !amount.is_zero());
         Ok(amounts)
-    }
-
-    fn check_checkpoint(
-        &self,
-        checkpoint: &SettlementCheckpoint,
-    ) -> Result<Amounts, AccountingError> {
-        let receipt = self
-            .latest_settlement()
-            .ok_or(AccountingError::InvalidCheckpoint)?;
-        if checkpoint.book_id != self.book_id
-            || &checkpoint.settlement_id != receipt.id
-            || checkpoint.through != receipt.meta.sequence
-        {
-            return Err(AccountingError::InvalidCheckpoint);
-        }
-        let carry = self
-            .check_balance_rows(&checkpoint.balances)
-            .map_err(|_| AccountingError::InvalidCheckpoint)?;
-        if carry != self.check_balance_rows(&receipt.details.carry)? {
-            return Err(AccountingError::InvalidCheckpoint);
-        }
-        Ok(carry)
     }
 
     fn settlement_effect(
