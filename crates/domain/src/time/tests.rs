@@ -37,6 +37,10 @@ fn adding_a_length_beyond_i64_is_exact_while_the_end_is_representable() {
         start.checked_add(length),
         Some(Timestamp::from_signed_unix_millis(i64::MAX - 5))
     );
+}
+
+#[test]
+fn adding_a_length_past_the_last_representable_time_is_none() {
     let near_end = Timestamp::from_signed_unix_millis(i64::MAX - 1);
     assert_eq!(near_end.checked_add(Duration::from_millis(2)), None);
 }

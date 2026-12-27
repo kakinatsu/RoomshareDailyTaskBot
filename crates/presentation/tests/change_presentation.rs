@@ -79,7 +79,7 @@ fn text(v: &Value) -> String {
 
 #[test]
 fn closed_record_notice_keeps_public_heading_first_and_confirmation_before_commit() {
-    for cancel in [false, true] {
+    for (cancel, expected_kind) in [(false, "訂正"), (true, "取消")] {
         let old = input();
         let mut new = old.clone();
         form_of(&mut new).amount = "12000".into();
@@ -97,7 +97,7 @@ fn closed_record_notice_keeps_public_heading_first_and_confirmation_before_commi
             .contains("精算済みの明細です。差額は次回の精算に入ります"));
         let detail = text(&ui::change_event_detail(&r, 0).unwrap());
         let (kind, summary) = detail.split_once("\n\n").unwrap();
-        assert_eq!(kind, if cancel { "取消" } else { "訂正" });
+        assert_eq!(kind, expected_kind);
         assert!(summary.starts_with("精算済みの明細です"));
     }
 }

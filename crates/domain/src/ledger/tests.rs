@@ -543,7 +543,12 @@ fn 履歴は古い順でほかの記録を含まない() {
     .unwrap();
     let seqs: Vec<_> = ledger.history(&key("x")).map(LedgerEntry::seq).collect();
     assert_eq!(seqs, vec![seq(1), seq(3)]);
-    assert_eq!(ledger.head(), Some(seq(3)));
+}
+
+#[test]
+fn 台帳の末尾は最後の記録の番号() {
+    let ledger = Ledger::new(vec![registered(1, Expense, "x", 1), settlement(2)]).unwrap();
+    assert_eq!(ledger.head(), Some(seq(2)));
     let empty = Ledger::default();
     assert_eq!(empty.head(), None);
     assert!(empty.entry(seq(1)).is_none());
