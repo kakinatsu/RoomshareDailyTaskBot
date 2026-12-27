@@ -47,11 +47,11 @@ pub(crate) fn accounting(
     guild: GuildId,
     actor: DiscordUserId,
 ) -> Result<impl AccountingStore> {
-    Ok(D1Accounting::new(env.d1("FAKE_DB")?, guild, actor))
+    Ok(D1Accounting::new(env.d1("DB")?, guild, actor))
 }
 
 pub(crate) fn members(env: &Env, guild: GuildId) -> Result<impl MemberStore> {
-    Ok(D1Members::new(env.d1("FAKE_DB")?, guild))
+    Ok(D1Members::new(env.d1("DB")?, guild))
 }
 
 pub(crate) fn tasks(
@@ -59,7 +59,7 @@ pub(crate) fn tasks(
     guild: GuildId,
     actor: DiscordUserId,
 ) -> Result<impl TaskStore + TaskPostStore> {
-    Ok(D1TaskStore::new(env.d1("FAKE_DB")?, guild, actor))
+    Ok(D1TaskStore::new(env.d1("DB")?, guild, actor))
 }
 
 pub(crate) fn recurring_accounting(env: &Env) -> AppResult<(impl AccountingStore, GuildId)> {

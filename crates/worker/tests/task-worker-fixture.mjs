@@ -25,7 +25,7 @@ async function fixture(t,bindings={},migrations=readdirSync(path('../persistence
   const edits=new Map(),messages=new Map(),requests=[],fault={};let messageSerial=300000000000000000n;
   const mf=new Miniflare(convertV4MiniflareOptions({
     modulesRoot:path('.'),modules:[{type:'ESModule',path:path('tests/instrumented-entry.mjs')},{type:'ESModule',path:path('entry.mjs')},{type:'ESModule',path:path('random.mjs')},{type:'ESModule',path:path('build/worker.js')},{type:'CompiledWasm',path:path('build/worker_bg.wasm')},...readdirSync(path('build/snippets'),{recursive:true}).filter(f=>f.endsWith('.js')).map(f=>({type:'ESModule',path:join(path('build/snippets'),f)}))],
-    compatibilityDate:'2026-11-04',host:'127.0.0.1',d1Databases:['FAKE_DB'],bindings:{DISCORD_PUBLIC_KEY:key,DISCORD_APPLICATION_ID:app,DISCORD_GUILD_ID:guild,TASK_CHANNEL_ID:tasks,DISCORD_BOT_TOKEN:'test-only',FORM_SESSION_TTL_MS:'600000',...bindings},
+    compatibilityDate:'2026-11-04',host:'127.0.0.1',d1Databases:['DB'],bindings:{DISCORD_PUBLIC_KEY:key,DISCORD_APPLICATION_ID:app,DISCORD_GUILD_ID:guild,TASK_CHANNEL_ID:tasks,DISCORD_BOT_TOKEN:'test-only',FORM_SESSION_TTL_MS:'600000',...bindings},
     outboundService:async request=>{
       const url=new URL(request.url);assert.equal(url.origin,'https://discord.com');
       const body=request.method==='POST'||request.method==='PATCH'?await request.json():null;
@@ -53,7 +53,7 @@ async function fixture(t,bindings={},migrations=readdirSync(path('../persistence
       throw Error(`Unexpected ${request.method} ${url}`);
     }
   }));t.after(()=>mf.dispose());
-  const db=await mf.getD1Database('FAKE_DB');
+  const db=await mf.getD1Database('DB');
   for(const migration of migrations)
     await db.batch(readFileSync(path('../persistence/migrations/'+migration),'utf8').trim().split(/\r?\n\r?\n/).map(s=>db.prepare(s)));
   const url=new URL('/interactions',await mf.ready);

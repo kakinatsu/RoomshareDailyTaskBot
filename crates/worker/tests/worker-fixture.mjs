@@ -27,7 +27,7 @@ async function fixture(t,bindings={}, {seedMembers=true,discord}={}) {
   const mf=new Miniflare(convertV4MiniflareOptions({
     modulesRoot:path('.'),modules:[{type:'ESModule',path:path('tests/instrumented-entry.mjs')},{type:'ESModule',path:path('entry.mjs')},{type:'ESModule',path:path('random.mjs')},{type:'ESModule',path:path('build/worker.js')},{type:'CompiledWasm',path:path('build/worker_bg.wasm')},
       ...readdirSync(path('build/snippets'),{recursive:true}).filter(f=>f.endsWith('.js')).map(f=>({type:'ESModule',path:join(path('build/snippets'),f)}))],
-    compatibilityDate:'2026-11-04',host:'127.0.0.1',d1Databases:['FAKE_DB'],
+    compatibilityDate:'2026-11-04',host:'127.0.0.1',d1Databases:['DB'],
     bindings:{DISCORD_PUBLIC_KEY:key,DISCORD_APPLICATION_ID:app,DISCORD_GUILD_ID:guild,ACCOUNTING_CHANNEL_ID:accounting,DISCORD_BOT_TOKEN:'test-only',FORM_SESSION_TTL_MS:'600000',TEST_SKIP_ACCOUNTING_GUARD:process.env.ISSUE119_SKIP_GUARD??'',...bindings},
     outboundService:async request=>{
       const url=new URL(request.url);
@@ -56,7 +56,7 @@ async function fixture(t,bindings={}, {seedMembers=true,discord}={}) {
     }
   }));
   t.after(()=>mf.dispose());
-  const db=await mf.getD1Database('FAKE_DB');
+  const db=await mf.getD1Database('DB');
   for(const migration of readdirSync(path('../persistence/migrations')).filter(f=>f.endsWith('.sql')).sort())
     await db.batch(readFileSync(path('../persistence/migrations/'+migration),'utf8').trim().split(/\r?\n\r?\n/).map(s=>db.prepare(s)));
   if(seedMembers)await db.batch([1,2,3].map(i=>db.prepare('INSERT INTO accounting_members VALUES(?,?,?,?,1)').bind(guild,i,`利用者${i}`,i===1?actor:`10000000000000000${i+6}`)));

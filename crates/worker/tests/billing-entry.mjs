@@ -14,7 +14,7 @@ async function waitForVariableRace(condition){
  }
 }
 function database(env){
-  const original=env.FAKE_DB,queries=new WeakMap();
+  const original=env.DB,queries=new WeakMap();
   const db=new Proxy(original,{get(target,key){
    if(key==='prepare')return sql=>{
     const wrap=s=>new Proxy(s,{get(t,k){if(k==='bind')return(...args)=>{const b=wrap(t.bind(...args));queries.set(b,{sql,args});return b;};const v=Reflect.get(t,k,t);if(['first','all','run','raw'].includes(k))return(...args)=>{executed.push(sql);return v.apply(t,args);};return typeof v==='function'?v.bind(t):v;}});
@@ -101,10 +101,10 @@ export default {
   const path=new URL(request.url).pathname;
   if(path==='/__test/settings'){settings=await request.json();return Response.json({});}
   if(path==='/__test/queries'){const result=executed;executed=[];return Response.json(result);}
-  return worker.fetch(request,{...env,FAKE_DB:database(env)},ctx);
+  return worker.fetch(request,{...env,DB:database(env)},ctx);
  },
  async scheduled(event,env,ctx){
   const configured={...env,...settings};if(settings.DISCORD_BOT_TOKEN===null)delete configured.DISCORD_BOT_TOKEN;
-  scheduledClock=event.scheduledTime;try{return await worker.scheduled(event,{...configured,FAKE_DB:database(env)},ctx);}finally{scheduledClock=undefined;}
+  scheduledClock=event.scheduledTime;try{return await worker.scheduled(event,{...configured,DB:database(env)},ctx);}finally{scheduledClock=undefined;}
  }
 };

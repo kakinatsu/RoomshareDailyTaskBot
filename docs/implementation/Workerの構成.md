@@ -8,7 +8,7 @@
 |---|---|
 | `lib.rs` | Workers の Fetch・Scheduled イベントを受け取り、それぞれ `router`・`cron` へ渡す |
 | `router.rs` | パスとメソッドで振り分ける。`GET /health` は固定応答、`POST /interactions` は Discord 受付、その他は 404 |
-| `wiring.rs` | `FAKE_DB` から会計・会計メンバー・タスクの D1 アダプターを作り、アプリ層の保存先 trait だけを公開する。定時処理では設定値から Guild と読み取り用の利用者コンテキストも組み立てる |
+| `wiring.rs` | `DB` から会計・会計メンバー・タスクの D1 アダプターを作り、アプリ層の保存先 trait だけを公開する。定時処理では設定値から Guild と読み取り用の利用者コンテキストも組み立てる |
 | `cron.rs` | 定期支払いの業務処理を呼び、設定・終了通知・登録依頼・自動登録した立替の順に Discord へ配送する。失敗はログと Scheduled イベントの失敗として返す |
 | `clock.rs`・`random.rs`・`configuration.rs` | 実行環境の時計、乱数、設定値の読み出し |
 

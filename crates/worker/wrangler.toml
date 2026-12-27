@@ -18,7 +18,7 @@ DISCORD_PUBLIC_KEY = "REPLACE_PUBLIC_KEY"
 FORM_SESSION_TTL_MS = "600000"
 
 [[d1_databases]]
-binding = "FAKE_DB"
+binding = "DB"
 database_name = "roomshare-daily-task-bot"
 database_id = "00000000-0000-4000-8000-000000000056"
 migrations_dir = "../persistence/migrations"
