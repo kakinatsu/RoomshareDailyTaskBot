@@ -1,4 +1,5 @@
 //! Discord のメッセージの部品（ボタン、本文）。どの画面でも使う。
+use roomshare_domain::time::Timestamp;
 use serde_json::{json, Value};
 
 pub mod route;
@@ -206,4 +207,17 @@ pub fn paged_embed_message(
         color,
         rows,
     )
+}
+
+/// 秒（Discord の時刻の表示 `<t:秒>` に使う）。
+pub fn seconds(t: Timestamp) -> u64 {
+    t.as_unix_millis().unwrap_or(0) / 1000
+}
+
+/// 操作した人。人はメンション、定期登録は「自動登録」。
+pub fn actor(actor: roomshare_domain::Actor) -> String {
+    match actor {
+        roomshare_domain::Actor::Member(id) => format!("<@{id}>"),
+        roomshare_domain::Actor::Recurring => ja!("billing.automatic").into(),
+    }
 }

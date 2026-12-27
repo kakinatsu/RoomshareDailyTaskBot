@@ -3,11 +3,10 @@ use crate::amount::{grouped_number, mixed};
 use crate::discord::validation::validate_message;
 use crate::discord::{
     button, danger_button, embed_message, message, message_rows, paged_embed_message,
-    primary_button, success_button, COLOR_ACCOUNTING, COLOR_CONFIRM, COLOR_SUCCESS,
+    primary_button, seconds, success_button, COLOR_ACCOUNTING, COLOR_CONFIRM, COLOR_SUCCESS,
 };
 use crate::error::{Problem, UiResult};
 use crate::history::event_label;
-use crate::record::seconds;
 use roomshare_application::error::{AppError, StorageError};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::settlement::flow::{PostStatus, SettlementScreen};

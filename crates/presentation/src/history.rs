@@ -1,15 +1,14 @@
 //! 台帳の履歴の画面（記録の詳細・履歴の一覧）。
 //!
 //! アプリ層の台帳（[`LedgerEvent`]）を受けて JSON を作るだけで、時計も保存先も使わない。
+use crate::amount::grouped_number;
 use crate::discord::validation::validate_message;
 use crate::discord::{
-    button, danger_button, embed_message, paged_embed_message, primary_button, select_menu,
-    select_option, shortened, COLOR_ACCOUNTING, COLOR_DANGER,
+    actor, button, danger_button, embed_message, paged_embed_message, primary_button, seconds,
+    select_menu, select_option, shortened, COLOR_ACCOUNTING, COLOR_DANGER,
 };
 use crate::error::{Problem, UiResult};
-use crate::record::{
-    amount_text, grouped_number, reason_line, receipt_label, seconds, summary_details,
-};
+use crate::record::{amount_text, reason_line, receipt_label, summary_details};
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent as Event;
@@ -55,7 +54,7 @@ pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
             let receipt = &entry.receipt;
             ja!(
                 "change.event_line",
-                actor = crate::record::actor(entry.actor),
+                actor = actor(entry.actor),
                 at = seconds(receipt.at),
                 kind = entry_label(EntryKind::Record(receipt.family(), receipt.step())),
                 reason = receipt.change().map(reason_line).unwrap_or_default()
@@ -82,7 +81,7 @@ pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
     }
     body.push_str(&ja!(
         "record.detail_footer",
-        actor = crate::record::actor(head.actor),
+        actor = actor(head.actor),
         at = seconds(r.at),
         id = receipt_label(r)
     ));

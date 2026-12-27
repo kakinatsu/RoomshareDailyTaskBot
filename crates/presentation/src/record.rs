@@ -4,6 +4,7 @@
 //! 時計も保存先も使わない。
 use crate::amount::emphasized;
 pub use crate::amount::{grouped_number, mixed, yen};
+use crate::delivery::delivery_text;
 pub use crate::discord::{button, disabled, message, problem};
 use crate::discord::{
     embed_message, message_rows, paged_embed_message, primary_button, COLOR_ACCOUNTING,
@@ -19,7 +20,6 @@ use roomshare_application::record::*;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::ExpenseForm;
 use roomshare_domain::ledger::{RecordFamily, RecordNo};
-use roomshare_domain::time::Timestamp;
 use serde_json::Value;
 
 mod change;
@@ -116,11 +116,6 @@ pub fn receipt_label(r: &Receipt) -> String {
         Some(no) => record_label(r.family(), no),
         None => format!("E-{}", r.confirmation.as_str()),
     }
-}
-
-/// 秒（Discord の時刻の表示 `<t:秒>` に使う）。
-pub fn seconds(t: Timestamp) -> u64 {
-    t.as_unix_millis().unwrap_or(0) / 1000
 }
 
 fn invalid() -> Problem {
@@ -302,22 +297,6 @@ pub fn change_event_detail(r: &Receipt, page: usize) -> UiResult<Value> {
         &format!("v1:e:event:{}", r.confirmation.as_str()),
         page,
     ))
-}
-
-pub fn actor(actor: roomshare_domain::Actor) -> String {
-    match actor {
-        roomshare_domain::Actor::Member(id) => format!("<@{id}>"),
-        roomshare_domain::Actor::Recurring => ja!("billing.automatic").into(),
-    }
-}
-
-pub fn delivery_text(delivery: Delivery) -> &'static str {
-    match delivery {
-        Delivery::Sent => ja!("delivery.sent"),
-        Delivery::Pending => ja!("delivery.pending"),
-        Delivery::Failed => ja!("delivery.failed"),
-        Delivery::Sending => ja!("delivery.unknown"),
-    }
 }
 
 pub fn recheck(text: &str, retry_id: &str) -> Value {
