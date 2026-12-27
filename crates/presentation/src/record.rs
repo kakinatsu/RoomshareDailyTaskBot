@@ -11,6 +11,7 @@ use crate::discord::{
     COLOR_CONFIRM, COLOR_DANGER,
 };
 use crate::error::{Problem, UiResult};
+use crate::settlement::route::SettlementRoute;
 use roomshare_application::draft::DraftGuard;
 use roomshare_application::error::*;
 pub use roomshare_application::ids::SessionId;
@@ -274,7 +275,10 @@ pub fn balances(people: &[BalanceRow]) -> Value {
         ),
         COLOR_ACCOUNTING,
         vec![
-            vec![primary_button(ja!("balance.settle"), "v1:s:new")],
+            vec![primary_button(
+                ja!("balance.settle"),
+                &SettlementRoute::New.custom_id(),
+            )],
             vec![button(ja!("menu.back_to_account"), "v1:n:account")],
         ],
     )
@@ -294,7 +298,7 @@ pub fn change_event_detail(r: &Receipt, page: usize) -> UiResult<Value> {
             ja!("change.back_detail"),
             &format!("v1:e:detail:{}", r.record().as_str()),
         )]],
-        &format!("v1:e:event:{}", r.confirmation.as_str()),
+        |page| format!("v1:e:event:{}:{page}", r.confirmation.as_str()),
         page,
     ))
 }

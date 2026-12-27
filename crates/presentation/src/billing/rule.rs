@@ -272,7 +272,7 @@ pub fn detail(
                 destructive,
                 vec![button(ja!("billing.back"), "v1:b:list:0")],
             ],
-            &format!("v1:b:detailtext:{}", rule.no.get()),
+            |page| format!("v1:b:detailtext:{}:{page}", rule.no.get()),
             page,
         ),
         rule.no,

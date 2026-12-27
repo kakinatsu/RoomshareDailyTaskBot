@@ -289,7 +289,7 @@ pub fn confirmation_page(
             edits,
             vec![discard_button(c.guard())],
         ],
-        &format!("v1:e:preview:{}", c.id().as_str()),
+        |page| format!("v1:e:preview:{}:{page}", c.id().as_str()),
         page,
     );
     validate_message(&result)?;
@@ -319,7 +319,7 @@ pub fn cancel_confirmation_page(c: &Confirmation, page: usize) -> UiResult<Value
                 &format!("v1:e:detail:{}", ch.record.as_str()),
             )],
         ],
-        &format!("v1:e:preview:{}", c.id().as_str()),
+        |page| format!("v1:e:preview:{}:{page}", c.id().as_str()),
         page,
     );
     validate_message(&v)?;

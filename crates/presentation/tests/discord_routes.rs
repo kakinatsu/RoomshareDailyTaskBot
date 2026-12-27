@@ -11,14 +11,16 @@ use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
 use roomshare_presentation::billing::route::BillingRoute as B;
-use roomshare_presentation::discord::route::{RouteInput, RouteInteractionKind, RouteParseError};
+use roomshare_presentation::discord::route::{
+    MenuRoute, RouteInput, RouteInteractionKind, RouteParseError,
+};
 use roomshare_presentation::record::route::{
     BrowseRoute as E, DraftMutation, MutationInput, RecordRoute as R,
 };
 use roomshare_presentation::settlement::route::{SettlementRoute as S, SettlementViewAction};
 use roomshare_presentation::{billing, history, record, settlement};
 use serde_json::{json, Value};
-use RouteInput::Valid;
+use RouteInput::{Malformed, Valid};
 use RouteInteractionKind::{MessageComponent, ModalSubmit};
 use RouteParseError::{MalformedArguments, Unsupported};
 
@@ -487,9 +489,9 @@ fn 定期支払いは壊れた起動を即時拒否として区別し月やペ�
 fn 精算は案と表示ページを保ち未知操作を閲覧可否の照合へ渡す() {
     for (code, expected) in [
         ("new".into(), S::New),
-        (format!("result:{SID}:2"), S::Result(sid(), 2)),
-        (format!("result:{SID}"), S::Result(sid(), 0)),
-        (format!("confirm:{SID}"), S::Confirm(sid())),
+        (format!("result:{SID}:2"), S::result(&sid(), 2)),
+        (format!("result:{SID}"), S::result(&sid(), 0)),
+        (format!("confirm:{SID}"), S::confirm(&sid())),
         (format!("discard:{SID}"), S::Discard(sid())),
         (format!("recalculate:{SID}"), S::Recalculate(sid())),
         (
@@ -506,7 +508,27 @@ fn 精算は案と表示ページを保ち未知操作を閲覧可否の照合�
         ),
         (
             format!("unknown:{SID}"),
-            S::View(sid(), SettlementViewAction::Unsupported, 0),
+            S::View(
+                sid(),
+                SettlementViewAction::Unsupported("unknown".into()),
+                0,
+            ),
+        ),
+        ("result:".into(), S::Result(Malformed { raw: "".into() }, 0)),
+        (
+            "result:broken:2".into(),
+            S::Result(
+                Malformed {
+                    raw: "broken".into(),
+                },
+                2,
+            ),
+        ),
+        (
+            "confirm:broken".into(),
+            S::Confirm(Malformed {
+                raw: "broken".into(),
+            }),
         ),
     ] {
         assert_eq!(S::parse(&code), Ok(expected), "{code}");
@@ -516,9 +538,8 @@ fn 精算は案と表示ページを保ち未知操作を閲覧可否の照合�
         ("new:broken", Unsupported),
         ("unknown:broken", Unsupported),
         ("result", MalformedArguments),
-        ("result:", MalformedArguments),
         ("preview", MalformedArguments),
-        ("confirm:broken", MalformedArguments),
+        ("confirm", MalformedArguments),
         ("discard:broken", MalformedArguments),
         ("recalculate:broken", MalformedArguments),
         ("preview:broken", MalformedArguments),
@@ -526,6 +547,58 @@ fn 精算は案と表示ページを保ち未知操作を閲覧可否の照合�
     ] {
         assert_eq!(S::parse(code), Err(expected), "{code}");
     }
+}
+
+#[test]
+fn 精算とメニューの識別子は決まった文字列になり読むと元の値に戻る() {
+    let view = |action, page| S::View(sid(), action, page);
+    for (route, id) in [
+        (S::New, "v1:s:new".into()),
+        (S::result(&sid(), 0), format!("v1:s:result:{SID}:0")),
+        (S::result(&sid(), 2), format!("v1:s:result:{SID}:2")),
+        (
+            S::Result(
+                Malformed {
+                    raw: "broken".into(),
+                },
+                2,
+            ),
+            "v1:s:result:broken:2".into(),
+        ),
+        (S::confirm(&sid()), format!("v1:s:confirm:{SID}")),
+        (
+            S::Confirm(Malformed {
+                raw: "broken".into(),
+            }),
+            "v1:s:confirm:broken".into(),
+        ),
+        (S::Discard(sid()), format!("v1:s:discard:{SID}")),
+        (S::Recalculate(sid()), format!("v1:s:recalculate:{SID}")),
+        (
+            view(SettlementViewAction::Known(PlanView::Preview), 3),
+            format!("v1:s:preview:{SID}:3"),
+        ),
+        (
+            view(SettlementViewAction::Known(PlanView::Targets), 0),
+            format!("v1:s:targets:{SID}:0"),
+        ),
+        (
+            view(SettlementViewAction::Unsupported("unknown".into()), 1),
+            format!("v1:s:unknown:{SID}:1"),
+        ),
+    ] {
+        assert_eq!(route.custom_id(), id);
+        assert_eq!(S::parse(id.strip_prefix("v1:s:").unwrap()), Ok(route));
+    }
+    for (route, id) in [
+        (MenuRoute::Home, "v1:n:home"),
+        (MenuRoute::Account, "v1:n:account"),
+        (MenuRoute::Temporary, "v1:n:temporary"),
+    ] {
+        assert_eq!(route.custom_id(), id);
+        assert_eq!(MenuRoute::parse(id), Some(route));
+    }
+    assert_eq!(MenuRoute::parse("v1:n:unknown"), None);
 }
 
 #[test]
@@ -674,12 +747,26 @@ fn 精算の失敗は確定と結果表示だけに同じ案への再確認を�
             ],
         ),
         (
+            format!("result:{SID}"),
+            vec![
+                json!({"type":2,"style":1,"label":"再計算","custom_id":"v1:s:new"}),
+                json!({"type":2,"style":2,"label":"結果を再確認","custom_id":format!("v1:s:result:{SID}:0")}),
+            ],
+        ),
+        (
+            "result:broken:2".into(),
+            vec![
+                json!({"type":2,"style":1,"label":"再計算","custom_id":"v1:s:new"}),
+                json!({"type":2,"style":2,"label":"結果を再確認","custom_id":"v1:s:result:broken:2"}),
+            ],
+        ),
+        (
             "new".into(),
             vec![json!({"type":2,"style":1,"label":"再計算","custom_id":"v1:s:new"})],
         ),
     ] {
         assert_eq!(
-            settlement::problem_screen(&route, "読み直してください"),
+            settlement::problem_screen(&S::parse(&route), "読み直してください"),
             json!({"content":"","embeds":[{"title":"⚠️ エラー","description":"読み直してください","color":0xEF4444}],"components":[{"type":1,"components":buttons},{"type":1,"components":[{"type":2,"style":2,"label":"会計メニューに戻る","custom_id":"v1:n:account"}]}],"allowed_mentions":{"parse":[]}})
         );
     }
@@ -715,9 +802,13 @@ fn 定期支払いの書込みと公開精算の閲覧は操作元の条件を�
     }
     for (route, expected) in [
         ("result:broken", true),
+        ("result", false),
         ("confirm:broken", false),
         ("new", false),
     ] {
-        assert_eq!(settlement::route::is_public(route), expected);
+        assert_eq!(
+            S::parse(route).is_ok_and(|route| route.is_public()),
+            expected
+        );
     }
 }

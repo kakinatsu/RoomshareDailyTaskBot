@@ -219,7 +219,7 @@ pub fn occurrence_detail(
                     &format!("v1:b:detail:{}", o.rule.get()),
                 )],
             ],
-            &format!("v1:b:occurrencetext:{}:{}", o.rule.get(), o.month),
+            |page| format!("v1:b:occurrencetext:{}:{}:{page}", o.rule.get(), o.month),
             page,
         ),
         rule.no,

@@ -157,12 +157,13 @@ pub fn problem(reason: &str) -> Value {
     )
 }
 
+/// 長い本文をページに分けた画面。`page_id` は、そのページを開くボタンの識別子を作る。
 pub fn paged_embed_message(
     title: &str,
     text: &str,
     color: u32,
     mut rows: Vec<Vec<Value>>,
-    route: &str,
+    page_id: impl Fn(usize) -> String,
     page: usize,
 ) -> Value {
     let title_units = title.encode_utf16().count();
@@ -188,13 +189,10 @@ pub fn paged_embed_message(
                 })
             });
         }
-        navigation.push(button(ja!("change.next"), &format!("{route}:{}", page + 1)));
+        navigation.push(button(ja!("change.next"), &page_id(page + 1)));
     }
     if page > 0 {
-        navigation.push(button(
-            ja!("change.previous"),
-            &format!("{route}:{}", page - 1),
-        ));
+        navigation.push(button(ja!("change.previous"), &page_id(page - 1)));
     }
     rows.push(navigation);
     embed_message(

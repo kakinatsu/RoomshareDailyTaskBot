@@ -9,6 +9,7 @@ use roomshare_application::record::AppResult;
 use roomshare_application::settlement::flow::{SettlementRuntime, SettlementStore, Settlements};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
+use roomshare_presentation::discord::route::RouteResult;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use roomshare_presentation::settlement as view;
@@ -25,10 +26,9 @@ pub(crate) async fn respond(
     token: String,
     owned: bool,
 ) -> Result<Response> {
-    let route = route.to_string();
+    let route = SettlementRoute::parse(route);
     let app = crate::configuration::var(&env, "DISCORD_APPLICATION_ID");
-    // Public L06 details may be opened by any guild participant. Mutations need an owned screen.
-    if !owned && !view::route::is_public(&route) {
+    if !owned && !route.as_ref().is_ok_and(SettlementRoute::is_public) {
         return Response::from_json(&interaction::callback(
             4,
             ui::problem(ja!("interaction.open_menu")),
@@ -57,31 +57,41 @@ impl SettlementRuntime for Runtime {
     }
 }
 
+fn unsupported() -> Problem {
+    Problem::Ui(ja!("interaction.unsupported"))
+}
+
 async fn work(
     store: &impl SettlementStore,
     actor: DiscordUserId,
-    route: &str,
+    route: &RouteResult<SettlementRoute>,
     env: &Env,
 ) -> UiResult<Value> {
     let delivery = Delivery { env };
     let settlements = Settlements::<_, _, _, Problem>::new(store, &Runtime, &delivery, actor);
-    let screen = match SettlementRoute::parse(route)
-        .map_err(|_| Problem::Ui(ja!("interaction.unsupported")))?
-    {
+    let screen = match route.as_ref().map_err(|_| unsupported())? {
         SettlementRoute::New => settlements.start().await?,
-        SettlementRoute::Result(id, page) => settlements.result(&id, page).await?,
-        SettlementRoute::Confirm(id) => settlements.confirm(&id).await?,
-        SettlementRoute::Discard(id) => settlements.discard(&id).await?,
-        SettlementRoute::Recalculate(id) => settlements.recalculate(&id).await?,
+        SettlementRoute::Result(id, page) => {
+            settlements
+                .result(id.as_option().ok_or_else(unsupported)?, *page)
+                .await?
+        }
+        SettlementRoute::Confirm(id) => {
+            settlements
+                .confirm(id.as_option().ok_or_else(unsupported)?)
+                .await?
+        }
+        SettlementRoute::Discard(id) => settlements.discard(id).await?,
+        SettlementRoute::Recalculate(id) => settlements.recalculate(id).await?,
         SettlementRoute::View(id, view, page) => {
             let view = match view {
-                SettlementViewAction::Known(view) => Some(view),
-                SettlementViewAction::Unsupported => None,
+                SettlementViewAction::Known(view) => Some(*view),
+                SettlementViewAction::Unsupported(_) => None,
             };
             settlements
-                .view(&id, view, page)
+                .view(id, view, *page)
                 .await?
-                .ok_or(Problem::Ui(ja!("interaction.unsupported")))?
+                .ok_or_else(unsupported)?
         }
     };
     view::screen(&store.book()?, &screen)
