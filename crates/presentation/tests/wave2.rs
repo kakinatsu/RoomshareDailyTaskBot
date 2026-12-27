@@ -872,10 +872,14 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         "確認",
         &text,
         COLOR_DANGER,
-        None,
+        Some(danger_button("取消", "v1:u:confirm:test")),
         vec![],
         |page| format!("v1:e:preview:test:{page}"),
         1,
+    );
+    assert_eq!(
+        rows(&middle),
+        json!([[["次のページ", 2], ["前のページ", 2]]])
     );
     let buttons = &middle["components"][0]["components"];
     assert_eq!(

@@ -305,6 +305,8 @@ fn 入力の準備の識別子は元に戻り取消だけが定期支払いの�
         assert_eq!(R::parse(&id, MessageComponent), Ok(R::Prepare(entry)));
         assert_eq!(intercept_billing_draft(&id), intercepted, "{id}");
     }
+    assert!(intercept_billing_draft("v1:r:broken"));
+    assert!(!intercept_billing_draft("v1:r:broken:cancel"));
 }
 
 #[test]
