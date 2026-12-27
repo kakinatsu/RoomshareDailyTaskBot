@@ -47,6 +47,7 @@ async function fixture(t,bindings={}) {
         if(fault.postResponse !== undefined)return new MockResponse(JSON.stringify(fault.postResponse),{status});
         if(status!==200)return new MockResponse('{}',{status});
         const m={...payload,id:fault.messageId??String(messageSerial++),author:{id:app,bot:true}};messages.set(m.id,m);
+        if(fault.postReplyDelayMs)await new Promise(done=>setTimeout(done,fault.postReplyDelayMs));
         return new MockResponse(JSON.stringify(m));
       }
       if(url.pathname===`/api/v10/channels/${accounting}/messages`)return new MockResponse(JSON.stringify([...messages.values()].reverse()));

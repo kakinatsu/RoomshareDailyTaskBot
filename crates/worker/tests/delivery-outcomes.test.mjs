@@ -100,3 +100,20 @@ for (const {name, status, response, expected} of [
       [expected]);
   });
 }
+
+test('精算の投稿が届いて応答だけ間に合わなければ_精算は確定し_投稿は送信中のまま二度送らない', async t => {
+  const f = await fixture(t);
+  const {screen} = await f.fill(await f.prepare());
+  await press(f, screen, 'この内容で登録');
+  const plan = await act(f, 'v1:s:new');
+  const before = f.posts.length;
+  f.fault.postReplyDelayMs = 2500;
+  const result = await press(f, plan, 'この案で精算を確定');
+  assert.match(JSON.stringify(result), /S-1/);
+  assert.match(JSON.stringify(result), /精算は確定しています/);
+  await press(f, plan, 'この案で精算を確定');
+  assert.equal(f.posts.length, before + 1);
+  assert.deepEqual(await rows(f, `SELECT p.status,p.message_id FROM ledger_posts p
+    JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.kind='settlement_confirmed'`),
+    [{status: 'sending', message_id: null}]);
+});
