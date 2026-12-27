@@ -1,5 +1,6 @@
 //! 立替・残高調整のフォームと、フォームから届いた値の厳密な読み取り。
 use super::expense_form;
+use super::route::submit_id;
 use crate::discord::validation::{validate_modal, wire_fields_valid};
 use crate::error::{Problem, UiResult};
 use crate::member_display::label as member_label;
@@ -89,7 +90,8 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
         let mut c = text(id, value, max);
         c["style"] = json!(2);
         c["required"] = json!(s.stage == Stage::CancelOther);
-        let v = json!({"custom_id":format!("v1:m:{}",s.id),"title":title,"components":[label(label_text,c)]});
+        let v =
+            json!({"custom_id":submit_id(&s.id),"title":title,"components":[label(label_text,c)]});
         validate_modal(&v)?;
         return Ok(v);
     }
@@ -127,7 +129,7 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
             });
             fields.push(label(&member_label(m, &s.members, 45), c));
         }
-        let form = json!({"custom_id":format!("v1:m:{}",s.id),"title":if ratio {ja!("expense.ratio_input")}else{ja!("expense.amounts_input")},"components":fields});
+        let form = json!({"custom_id":submit_id(&s.id),"title":if ratio {ja!("expense.ratio_input")}else{ja!("expense.amounts_input")},"components":fields});
         validate_modal(&form)?;
         return Ok(form);
     }
@@ -168,7 +170,7 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
             )
         })
         .collect::<Vec<_>>();
-    let form = json!({"custom_id":format!("v1:m:{}",s.id),"title":ja!("expense.form_title"),"components":[
+    let form = json!({"custom_id":submit_id(&s.id),"title":ja!("expense.form_title"),"components":[
         label(ja!("expense.field.title"),text("title",&form.title,100)),
         label(ja!("expense.field.amount"),text("amount",&form.amount,100)),
         label(ja!("expense.field.payer"),json!({"type":3,"custom_id":"payer","options":payer,"min_values":1,"max_values":1})),
@@ -380,7 +382,8 @@ fn adjustment_modal(s: &FormSession, a: &AdjustmentDraft) -> UiResult<Value> {
     let mut reason = text("adjustment_reason", &a.form.reason, 200);
     reason["style"] = json!(2);
     fields.push(label(ja!("adjustment.reason"), reason));
-    let v = json!({"custom_id":format!("v1:m:{}",s.id),"title":ja!("adjustment.open"),"components":fields});
+    let v =
+        json!({"custom_id":submit_id(&s.id),"title":ja!("adjustment.open"),"components":fields});
     validate_modal(&v)?;
     Ok(v)
 }

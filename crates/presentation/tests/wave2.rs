@@ -198,8 +198,7 @@ fn 半円と帯分数は確認と登録と残高だけ整数部を強調し精�
             )
             .unwrap();
         let confirmation = drafts.prepare(draft.guard(), &members(), at()).unwrap();
-        let p02 = record::confirmation(&confirmation, "confirmation", &session(form.clone()), None)
-            .unwrap();
+        let p02 = record::confirmation(&confirmation, &session(form.clone()), None).unwrap();
         let l01 = record::public_post(&receipt(&form, 1), by()).unwrap();
         let people =
             format!("> **なつ**　{share}（{positive}）\n> **たろう**　{share}（{negative}）");
@@ -853,7 +852,8 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         "確認",
         &text,
         COLOR_DANGER,
-        vec![vec![danger_button("取消", "v1:u:confirm:test")]],
+        Some(danger_button("取消", "v1:u:confirm:test")),
+        vec![],
         |page| format!("v1:e:preview:test:{page}"),
         0,
     );
@@ -862,7 +862,8 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         "確認",
         &text,
         COLOR_DANGER,
-        vec![vec![danger_button("取消", "v1:u:confirm:test")]],
+        Some(danger_button("取消", "v1:u:confirm:test")),
+        vec![],
         |page| format!("v1:e:preview:test:{page}"),
         99,
     );
@@ -871,6 +872,7 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         "確認",
         &text,
         COLOR_DANGER,
+        None,
         vec![],
         |page| format!("v1:e:preview:test:{page}"),
         1,

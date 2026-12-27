@@ -57,6 +57,7 @@ pub fn confirmation_page(
         ja!("billing.confirm_title"),
         &sections.join("\n\n"),
         COLOR_CONFIRM,
+        None,
         vec![
             vec![success_button(
                 ja!("billing.create"),
@@ -110,6 +111,7 @@ pub fn end_confirmation(
                 }
             ),
             COLOR_DANGER,
+            None,
             vec![
                 vec![danger_button(
                     ja!("billing.confirm_end"),

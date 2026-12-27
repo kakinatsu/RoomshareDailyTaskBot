@@ -211,6 +211,7 @@ pub fn occurrence_detail(
             ),
             &lines.join("\n"),
             color,
+            None,
             vec![
                 primary,
                 skip,

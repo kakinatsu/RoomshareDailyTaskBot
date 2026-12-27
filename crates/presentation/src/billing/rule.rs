@@ -266,6 +266,7 @@ pub fn detail(
             } else {
                 COLOR_ACCOUNTING
             },
+            None,
             vec![
                 selection,
                 primary,

@@ -5,6 +5,7 @@
 use crate::amount::emphasized;
 pub use crate::amount::{grouped_number, mixed, yen};
 use crate::delivery::delivery_text;
+use crate::discord::route::{MenuRoute, RouteInput};
 pub use crate::discord::{button, disabled, message, problem};
 use crate::discord::{
     embed_message, message_rows, paged_embed_message, primary_button, COLOR_ACCOUNTING,
@@ -12,15 +13,15 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::settlement::route::SettlementRoute;
-use roomshare_application::draft::DraftGuard;
+use roomshare_application::draft::ConfirmationId;
 use roomshare_application::error::*;
 pub use roomshare_application::ids::SessionId;
 use roomshare_application::record::flow::{Entry, RecordScreen};
 use roomshare_application::record::query::BalanceRow;
 use roomshare_application::record::*;
-use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::ExpenseForm;
 use roomshare_domain::ledger::{RecordFamily, RecordNo};
+use route::{confirm_id, open_id, prepare_id, BrowseRoute, RecordDetailView};
 use serde_json::Value;
 
 mod change;
@@ -43,25 +44,6 @@ pub use post::{change_post, public_post};
 pub use summary::summary;
 pub(crate) use summary::summary_details;
 
-/// 準備を開くボタンに書く、どの画面から始めるか。
-pub fn entry_code(entry: &Entry) -> String {
-    match entry {
-        Entry::New => "new".into(),
-        Entry::Adjustment(None) => "adjust".into(),
-        Entry::Adjustment(Some(id)) => format!("adjust:{}", id.as_str()),
-        Entry::Change(id, intent) => format!(
-            "change:{}:{}",
-            id.as_str(),
-            match intent {
-                ChangeIntent::Cancel => "cancel",
-                ChangeIntent::Correct => "correct",
-            }
-        ),
-        Entry::Resume => "resume".into(),
-        Entry::Known(g, s) => format!("d:{}:{s}", guard_code(g), s = stage_code(*s)),
-    }
-}
-
 pub fn screen(screen: RecordScreen<Problem>) -> UiResult<Value> {
     match screen {
         RecordScreen::DraftChoice(d) => Ok(draft_choice(&d)),
@@ -71,36 +53,19 @@ pub fn screen(screen: RecordScreen<Problem>) -> UiResult<Value> {
         RecordScreen::CancelChoice(choices) => Ok(cancel_choice(&choices)),
         RecordScreen::Ready(session) => Ok(ready(&session)),
         RecordScreen::Draft(d) => Ok(draft_screen(&d)),
-        RecordScreen::Progress { entry, problem } => {
-            Ok(progress(&entry_code(&entry), problem.text()))
-        }
+        RecordScreen::Progress { entry, problem } => Ok(progress(&entry, problem.text())),
         RecordScreen::CancelConfirmation { confirmation, page } => {
             cancel_confirmation_page(&confirmation, page)
         }
         RecordScreen::Result(r) => Ok(result(&r)),
         RecordScreen::Discarded => Ok(message(
             ja!("draft.discarded"),
-            vec![button(ja!("menu.back_to_home"), "v1:n:home")],
+            vec![button(
+                ja!("menu.back_to_home"),
+                &MenuRoute::Home.custom_id(),
+            )],
         )),
     }
-}
-
-/// フォームの段の、ボタンに書く名前。
-pub fn stage_code(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Basic => "basic",
-        Stage::Ratio => "ratio",
-        Stage::Amounts => "amounts",
-        Stage::Details => "details",
-        Stage::Reason => "reason",
-        Stage::CancelOther => "cancel_other",
-        Stage::Replace => "replace",
-    }
-}
-
-/// 下書きの版の、ボタンに書く形（`{下書き}:{版}`）。
-pub fn guard_code(g: &DraftGuard) -> String {
-    format!("{}:{}", g.draft().as_str(), g.revision().get())
 }
 
 /// 記録の表示の番号（E-n・A-n）。
@@ -148,13 +113,13 @@ pub(crate) fn amount_text(p: &Preview) -> String {
     }
 }
 
-pub fn progress(entry: &str, reason: &str) -> Value {
+pub fn progress(entry: &Entry, reason: &str) -> Value {
     // DBを読む前に分かる操作だけを示す。既知の下書きの続きも再開として扱う。
-    let operation = match entry.split(':').next() {
-        Some("new") => ja!("expense.register"),
-        Some("adjust") => ja!("adjustment.open"),
-        Some("change") => ja!("preparation.change"),
-        _ => ja!("menu.resume_draft"),
+    let operation = match entry {
+        Entry::New => ja!("expense.register"),
+        Entry::Adjustment(_) => ja!("adjustment.open"),
+        Entry::Change(..) => ja!("preparation.change"),
+        Entry::Resume | Entry::Known(..) => ja!("menu.resume_draft"),
     };
     let mut content = ja!("preparation.progress", operation = operation);
     if !reason.is_empty() {
@@ -162,8 +127,8 @@ pub fn progress(entry: &str, reason: &str) -> Value {
         content.push_str(reason);
     }
     let rows = vec![vec![
-        button(ja!("preparation.recheck"), &format!("v1:r:{entry}")),
-        button(ja!("preparation.leave"), "v1:n:home"),
+        button(ja!("preparation.recheck"), &prepare_id(entry)),
+        button(ja!("preparation.leave"), &MenuRoute::Home.custom_id()),
     ]];
     if !reason.is_empty() {
         return embed_message(ja!("message.error_title"), &content, COLOR_DANGER, rows);
@@ -178,34 +143,34 @@ pub fn ready(session: &FormSession) -> Value {
             RecordForm::Expense(_) | RecordForm::Recurring(_, _) => ja!("preparation.ready"),
         },
         vec![vec![
-            primary_button(ja!("form.open"), &format!("v1:o:{}", session.id)),
-            button(ja!("preparation.leave"), "v1:n:home"),
+            primary_button(ja!("form.open"), &open_id(&session.id)),
+            button(ja!("preparation.leave"), &MenuRoute::Home.custom_id()),
         ]],
     )
 }
 
-pub fn open_retry(id: &str) -> Value {
+pub fn open_retry(form: &SessionId) -> Value {
     message_rows(
         ja!("preparation.retry_title"),
-        vec![vec![primary_button(
-            ja!("form.retry_open"),
-            &format!("v1:o:{id}"),
-        )]],
+        vec![vec![primary_button(ja!("form.retry_open"), &open_id(form))]],
     )
 }
 
 pub fn result(r: &Receipt) -> Value {
     let mut buttons = vec![button(
         ja!("expense.detail"),
-        &format!("v1:e:detail:{}", r.record().as_str()),
+        &BrowseRoute::detail(r.record(), RecordDetailView::Top).custom_id(),
     )];
     if r.delivery != Delivery::Sent {
         buttons.push(primary_button(
             ja!("result.recheck"),
-            &format!("v1:u:confirm:{}", r.confirmation.as_str()),
+            &confirm_id(&RouteInput::Valid(r.confirmation.clone())),
         ));
     }
-    buttons.push(button(ja!("menu.back_to_home"), "v1:n:home"));
+    buttons.push(button(
+        ja!("menu.back_to_home"),
+        &MenuRoute::Home.custom_id(),
+    ));
     let target = match &r.preview {
         Preview::Expense { expense, .. } => ja!(
             "result.target",
@@ -279,7 +244,10 @@ pub fn balances(people: &[BalanceRow]) -> Value {
                 ja!("balance.settle"),
                 &SettlementRoute::New.custom_id(),
             )],
-            vec![button(ja!("menu.back_to_account"), "v1:n:account")],
+            vec![button(
+                ja!("menu.back_to_account"),
+                &MenuRoute::Account.custom_id(),
+            )],
         ],
     )
 }
@@ -294,11 +262,12 @@ pub fn change_event_detail(r: &Receipt, page: usize) -> UiResult<Value> {
             summary = change_confirmation_body(ch, &r.preview)?
         ),
         COLOR_ACCOUNTING,
+        None,
         vec![vec![button(
             ja!("change.back_detail"),
-            &format!("v1:e:detail:{}", r.record().as_str()),
+            &BrowseRoute::detail(r.record(), RecordDetailView::Top).custom_id(),
         )]],
-        |page| format!("v1:e:event:{}:{page}", r.confirmation.as_str()),
+        |page| BrowseRoute::event(&r.confirmation, page).custom_id(),
         page,
     ))
 }
@@ -308,7 +277,7 @@ pub fn recheck(text: &str, retry_id: &str) -> Value {
         text,
         vec![
             button(ja!("result.recheck"), retry_id),
-            button(ja!("menu.back_to_home"), "v1:n:home"),
+            button(ja!("menu.back_to_home"), &MenuRoute::Home.custom_id()),
         ],
     )
 }
@@ -317,6 +286,6 @@ pub fn recheck_timeout(retry_id: &str) -> Value {
     recheck(ja!("preparation.timeout"), retry_id)
 }
 
-pub fn confirm_recheck(text: &str, cid: &str) -> Value {
-    recheck(text, &format!("v1:u:confirm:{cid}"))
+pub fn confirm_recheck(text: &str, id: &RouteInput<ConfirmationId>) -> Value {
+    recheck(text, &confirm_id(id))
 }

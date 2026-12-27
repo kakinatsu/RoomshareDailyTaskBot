@@ -12,7 +12,7 @@ use futures_util::{
 };
 use roomshare_application::billing::{delivery::BillingRequestStore, BillingStore};
 use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
-use roomshare_application::ids::{IdUnavailable, SessionId};
+use roomshare_application::ids::{IdUnavailable, InteractionId, SessionId};
 use roomshare_application::record::delivery::RecordPostStore;
 use roomshare_application::record::flow::{
     Entry, Frontend, Opening, RecordStore, Records, Runtime, Scope, Submission,
@@ -109,9 +109,9 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
                     }
                     BrowseRoute::CancelPick(sid) => ui::screen(records.pick_cancel(&sid).await?),
                     BrowseRoute::Replace(sid) => ui::screen(records.replace(&sid).await?),
-                    BrowseRoute::Detail(record, page) => history::expense_detail(
+                    BrowseRoute::Detail(record, view) => history::expense_detail(
                         &queries.record_detail(record.as_option()).await?,
-                        page,
+                        view.page(),
                     ),
                 }
             };
@@ -137,7 +137,7 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
             } else {
                 4
             },
-            ui::progress(&ui::entry_code(&entry), ""),
+            ui::progress(&entry, ""),
         );
         self.schedule_prepare(entry, ctx);
         Response::from_json(&initial)
@@ -146,7 +146,6 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
     fn schedule_prepare(self, entry: Entry, ctx: &Context) {
         ctx.wait_until(async move {
             let Self { context, reply } = self;
-            let code = ui::entry_code(&entry);
             let delivery = context.delivery();
             let records = context.records(&delivery);
             let work = async { ui::screen(records.prepare(&entry).await?) };
@@ -154,8 +153,8 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
             pin_mut!(work, timer);
             let screen = match select(timer, work).await {
                 Either::Right((Ok(s), _)) => s,
-                Either::Right((Err(e), _)) => ui::progress(&code, e.text()),
-                Either::Left(_) => ui::progress(&code, ja!("preparation.timeout")),
+                Either::Right((Err(e), _)) => ui::progress(&entry, e.text()),
+                Either::Left(_) => ui::progress(&entry, ja!("preparation.timeout")),
             };
             patch(
                 &reply.app,
@@ -190,13 +189,13 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
             Some(Ok(OpenPayload::Expired(entry))) => {
                 let initial = callback(
                     self.update_kind(),
-                    ui::progress(&ui::entry_code(&entry), ja!("preparation.resume_expired")),
+                    ui::progress(&entry, ja!("preparation.resume_expired")),
                 );
                 self.schedule_prepare(entry, ctx);
                 initial
             }
             Some(Err(e)) => callback(4, ui::problem(e.text())),
-            None => callback(4, ui::open_retry(session_id.as_str())),
+            None => callback(4, ui::open_retry(&session_id)),
         };
         console_log!(
             "stage=open elapsed_ms={} session_reads=1 callback={}",
@@ -241,20 +240,26 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
         if !self.reply.owned {
             return refuse(ja!("interaction.open_menu"));
         }
-        let MutationInput { guard, request } = match input {
-            RouteInput::Valid(input) => input,
-            RouteInput::Malformed { .. } => return refuse(ja!("interaction.unsupported")),
+        let RouteInput::Valid(MutationInput { guard, request }) = input else {
+            return refuse(ja!("interaction.unsupported"));
         };
-        let request_text = request
-            .map(|r| r.to_string())
-            .unwrap_or_else(|| interaction_id.to_string());
+        let Some(request) = request.or_else(|| InteractionId::parse(interaction_id)) else {
+            return Response::error("Invalid request key", 400);
+        };
+        let request_text = request.to_string();
         let (Ok(request_number), Some(request_key)) = (
             request_text.parse::<u64>(),
             RequestKey::parse(&request_text),
         ) else {
             return Response::error("Invalid request key", 400);
         };
-        let retry_id = ui::route::mutation_retry_id(action, &guard, &request_text);
+        let retry_id = ui::route::mutation_id(
+            action,
+            &MutationInput {
+                guard: guard.clone(),
+                request: Some(request),
+            },
+        );
         let mut bytes = [0; 16];
         bytes[..8].copy_from_slice(&request_number.to_be_bytes());
         bytes[8..].copy_from_slice(b"replace1");
@@ -262,10 +267,7 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
         let initial = match action {
             DraftMutation::Replace => {
                 let entry = Entry::Known(DraftGuard::first(new_id.clone()), Stage::Basic);
-                callback(
-                    self.update_kind(),
-                    ui::progress(&ui::entry_code(&entry), ""),
-                )
+                callback(self.update_kind(), ui::progress(&entry, ""))
             }
             DraftMutation::Discard => callback(6, json!({})),
         };
@@ -308,18 +310,18 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
         ctx.wait_until(async move {
             let Self { context, reply } = self;
             let delivery = context.delivery();
-            let cid = match &cid {
+            let name = match &cid {
                 RouteInput::Valid(cid) => cid.as_str(),
                 RouteInput::Malformed { raw } => raw.as_str(),
             };
             let screen = match context
                 .records(&delivery)
-                .confirm(cid)
+                .confirm(name)
                 .await
                 .map(ui::screen)
             {
                 Ok(Ok(s)) => s,
-                Ok(Err(e)) | Err(e) => ui::confirm_recheck(e.text(), cid),
+                Ok(Err(e)) | Err(e) => ui::confirm_recheck(e.text(), &cid),
             };
             patch(
                 &reply.app,

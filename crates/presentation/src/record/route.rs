@@ -7,6 +7,8 @@ use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
 
+pub const HISTORY_PICK: &str = "v1:e:history:pick";
+
 /// 1〜256 バイトの ASCII 英数字・`_`・`-` だけでできているか。満たす値は URL やルートの区切りにそのまま置ける。
 pub fn segment(v: &str) -> bool {
     !v.is_empty()
@@ -123,7 +125,26 @@ pub enum BrowseRoute {
     Preview(RouteInput<ConfirmationId>, usize),
     CancelPick(SessionId),
     Replace(SessionId),
-    Detail(RouteInput<RecordKey>, usize),
+    Detail(RouteInput<RecordKey>, RecordDetailView),
+}
+
+/// 記録の詳細を、どこから開くか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordDetailView {
+    Top,
+    /// 履歴の行から開く。同じ記録の行が並んでも選択肢の値が重ならないように、イベントの番号を付ける。
+    HistoryRow(u64),
+    /// 長い本文のページ。
+    Text(usize),
+}
+
+impl RecordDetailView {
+    pub fn page(self) -> usize {
+        match self {
+            Self::Top | Self::HistoryRow(_) => 0,
+            Self::Text(page) => page,
+        }
+    }
 }
 
 impl BrowseRoute {
@@ -177,17 +198,64 @@ impl BrowseRoute {
                 .next()
                 .filter(|s| segment(s))
                 .ok_or(RouteParseError::MalformedArguments)?;
-            let page = route
+            let view = route
                 .split(":text:")
                 .nth(1)
-                .and_then(|p| p.parse().ok())
-                .unwrap_or(0);
+                .and_then(|page| page.parse().ok())
+                .map(RecordDetailView::Text)
+                .or_else(|| {
+                    let (_, seq) = code.split_once(':')?;
+                    seq.parse().ok().map(RecordDetailView::HistoryRow)
+                })
+                .unwrap_or(RecordDetailView::Top);
             return Ok(Self::Detail(
                 RouteInput::parse(record, RecordKey::parse),
-                page,
+                view,
             ));
         }
         Err(RouteParseError::Unsupported)
+    }
+
+    pub fn event(id: &ConfirmationId, page: usize) -> Self {
+        Self::Event(RouteInput::Valid(id.clone()), page)
+    }
+
+    pub fn preview(id: &ConfirmationId, page: usize) -> Self {
+        Self::Preview(RouteInput::Valid(id.clone()), page)
+    }
+
+    pub fn detail(record: &RecordKey, view: RecordDetailView) -> Self {
+        Self::Detail(RouteInput::Valid(record.clone()), view)
+    }
+
+    pub fn custom_id(&self) -> String {
+        match self {
+            Self::Balances => "v1:e:balances".into(),
+            Self::History(page) => format!("v1:e:history:{page}"),
+            Self::Event(id, page) => {
+                format!("v1:e:event:{}:{page}", raw(id, ConfirmationId::as_str))
+            }
+            Self::Preview(id, page) => {
+                format!("v1:e:preview:{}:{page}", raw(id, ConfirmationId::as_str))
+            }
+            Self::CancelPick(form) => format!("v1:e:cancel_pick:{form}"),
+            Self::Replace(form) => format!("v1:e:replace:{form}"),
+            Self::Detail(record, view) => {
+                let record = raw(record, RecordKey::as_str);
+                match view {
+                    RecordDetailView::Top => format!("v1:e:detail:{record}"),
+                    RecordDetailView::HistoryRow(seq) => format!("v1:e:detail:{record}:{seq}"),
+                    RecordDetailView::Text(page) => format!("v1:e:detail:{record}:text:{page}"),
+                }
+            }
+        }
+    }
+}
+
+fn raw<T>(input: &RouteInput<T>, text: impl Fn(&T) -> &str) -> &str {
+    match input {
+        RouteInput::Valid(value) => text(value),
+        RouteInput::Malformed { raw } => raw,
     }
 }
 
@@ -258,10 +326,66 @@ pub fn intercept_billing_draft(id: &str) -> bool {
     id.starts_with("v1:r:") && !id.ends_with(":cancel")
 }
 
-pub fn mutation_retry_id(action: DraftMutation, guard: &DraftGuard, request: &str) -> String {
-    let operation = match action {
+fn guard_code(guard: &DraftGuard) -> String {
+    format!("{}:{}", guard.draft().as_str(), guard.revision().get())
+}
+
+fn stage_code(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Basic => "basic",
+        Stage::Ratio => "ratio",
+        Stage::Amounts => "amounts",
+        Stage::Details => "details",
+        Stage::Reason => "reason",
+        Stage::CancelOther => "cancel_other",
+        Stage::Replace => "replace",
+    }
+}
+
+/// 入力の準備を始めるボタン。
+pub fn prepare_id(entry: &Entry) -> String {
+    match entry {
+        Entry::New => "v1:r:new".into(),
+        Entry::Adjustment(None) => "v1:r:adjust".into(),
+        Entry::Adjustment(Some(record)) => format!("v1:r:adjust:{}", record.as_str()),
+        Entry::Change(record, intent) => {
+            let intent = match intent {
+                ChangeIntent::Cancel => "cancel",
+                ChangeIntent::Correct => "correct",
+            };
+            format!("v1:r:change:{}:{intent}", record.as_str())
+        }
+        Entry::Resume => "v1:r:resume".into(),
+        Entry::Known(guard, stage) => {
+            format!("v1:r:d:{}:{}", guard_code(guard), stage_code(*stage))
+        }
+    }
+}
+
+/// 準備できた入力フォームを開くボタン。
+pub fn open_id(form: &SessionId) -> String {
+    format!("v1:o:{form}")
+}
+
+/// 入力フォーム自身の識別子。
+pub fn submit_id(form: &SessionId) -> String {
+    format!("v1:m:{form}")
+}
+
+/// 下書きの更新のボタン。再確認では、最初の要求の ID を付けて同じ操作を照会する。
+pub fn mutation_id(action: DraftMutation, input: &MutationInput) -> String {
+    let action = match action {
         DraftMutation::Replace => "replace",
         DraftMutation::Discard => "discard",
     };
-    format!("v1:u:{operation}:{}:{request}", super::guard_code(guard))
+    let guard = guard_code(&input.guard);
+    match &input.request {
+        Some(request) => format!("v1:u:{action}:{guard}:{request}"),
+        None => format!("v1:u:{action}:{guard}"),
+    }
+}
+
+/// 確認の内容で確定するボタン。
+pub fn confirm_id(id: &RouteInput<ConfirmationId>) -> String {
+    format!("v1:u:confirm:{}", raw(id, ConfirmationId::as_str))
 }

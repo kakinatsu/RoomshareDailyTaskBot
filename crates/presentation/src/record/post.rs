@@ -3,6 +3,7 @@ use super::change::{
     change_person, changed_fields, changed_shares, delta_summary, reason_line, total,
     with_settled_notice,
 };
+use super::route::{BrowseRoute, RecordDetailView};
 use super::summary::{expense_person, preview_name, summary};
 use super::{amount_text, expense_of, invalid};
 use crate::amount::grouped_number;
@@ -54,7 +55,7 @@ pub fn public_post(r: &Receipt, by: roomshare_domain::Actor) -> UiResult<Value> 
         COLOR_SUCCESS,
         vec![vec![button(
             ja!("expense.detail"),
-            &format!("v1:e:detail:{}", r.record().as_str()),
+            &BrowseRoute::detail(r.record(), RecordDetailView::Top).custom_id(),
         )]],
     );
     validate_message(&v)?;
@@ -133,11 +134,11 @@ fn change_post_inner(r: &Receipt, by: roomshare_domain::Actor) -> UiResult<Value
         let buttons = vec![
             button(
                 ja!("expense.detail"),
-                &format!("v1:e:detail:{}", r.record().as_str()),
+                &BrowseRoute::detail(r.record(), RecordDetailView::Top).custom_id(),
             ),
             button(
                 ja!("change.event_detail"),
-                &format!("v1:e:event:{}:0", r.confirmation.as_str()),
+                &BrowseRoute::event(&r.confirmation, 0).custom_id(),
             ),
         ];
         let v = embed_message(
@@ -286,7 +287,7 @@ fn adjustment_post(r: &Receipt, by: roomshare_domain::Actor) -> UiResult<Value> 
         color,
         vec![vec![button(
             ja!("expense.detail"),
-            &format!("v1:e:detail:{}", r.record().as_str()),
+            &BrowseRoute::detail(r.record(), RecordDetailView::Top).custom_id(),
         )]],
     );
     validate_message(&v)?;
