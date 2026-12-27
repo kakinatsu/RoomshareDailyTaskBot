@@ -305,7 +305,7 @@ fn maximum_precision_screens_and_many_targets_fit_discord_without_truncating() {
     let p = settlements::plan("guild", &m, &events).unwrap();
     assert_carry(&p);
     let first = settlement_ui::preview(&p, "cid", 0).unwrap();
-    roomshare_presentation::record::validate_message(&first).unwrap();
+    roomshare_presentation::discord::validation::validate_message(&first).unwrap();
     let targets = settlement_ui::targets(
         &book("guild").unwrap(),
         &p,
@@ -318,10 +318,10 @@ fn maximum_precision_screens_and_many_targets_fit_discord_without_truncating() {
     close(&mut events, p.clone(), 1);
     let receipt = settlement_from_json(&events[12].body).unwrap();
     let post = settlement_ui::public_post(&receipt).unwrap();
-    roomshare_presentation::record::validate_message(&post).unwrap();
+    roomshare_presentation::discord::validation::validate_message(&post).unwrap();
     assert_eq!(post["allowed_mentions"], serde_json::json!({"parse":[]}));
     for page in 0..12 {
-        roomshare_presentation::record::validate_message(
+        roomshare_presentation::discord::validation::validate_message(
             &settlement_ui::result(
                 &book("guild").unwrap(),
                 &receipt,

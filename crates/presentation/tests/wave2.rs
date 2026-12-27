@@ -19,6 +19,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::{Actor, BookId, ExactAmount, MemberId, SettlementId};
+use roomshare_presentation::discord::validation;
 use roomshare_presentation::{discord::*, error::Problem, history, record, settlement};
 use serde_json::{json, Value};
 
@@ -225,7 +226,7 @@ fn 半円と帯分数は確認と登録と残高だけ整数部を強調し精�
             "> なつ：{plain_negative}\n> たろう：{plain_positive}"
         )));
         for screen in [p02, l01, s00, s01, l03] {
-            assert_eq!(record::validate_message(&screen), Ok(()));
+            assert_eq!(validation::validate_message(&screen), Ok(()));
             assert!(!body(&screen).contains("****"));
         }
     }
@@ -258,7 +259,7 @@ fn 残高は桁を区切った青カードで同名の人だけ固定idを添え
         duplicate[1].member.participation(),
     );
     assert_eq!(body(&record::balances(&duplicate)), "> **なつ（M-1）**　**＋12,345**¹⁄₂円\n> **なつ（M-2）**　**−12,345**¹⁄₂円\n\n-# ＋受取／−支払");
-    assert_eq!(record::validate_message(&record::balances(&[])), Ok(()));
+    assert_eq!(validation::validate_message(&record::balances(&[])), Ok(()));
 }
 
 #[test]
@@ -407,7 +408,7 @@ fn 会計履歴は0件と10件と11件でページ数と選択肢と戻り先を
                 .unwrap()["custom_id"],
             "v1:n:account"
         );
-        assert_eq!(record::validate_message(&v), Ok(()));
+        assert_eq!(validation::validate_message(&v), Ok(()));
     }
     let v = render_history(events("1201", 1), 0).unwrap();
     assert_eq!(body(&v), "登録 **牛乳**　1,201円 ・ <t:1:d>");
@@ -454,7 +455,7 @@ fn 精算と請求なしの履歴は記録idと操作者を出さず選択値に
         v["components"][0]["components"][0]["options"][1]["value"],
         "v1:b:occurrence:1:2026-11:2"
     );
-    assert_eq!(record::validate_message(&v), Ok(()));
+    assert_eq!(validation::validate_message(&v), Ok(()));
     assert_eq!(
         v["components"][0]["components"][0]["options"][2]["description"],
         "たろう → なつ 600円"
@@ -506,7 +507,7 @@ fn 精算履歴の補足は送金額か送金なしを示し長い名前でも10
         .unwrap();
     assert_eq!(description.encode_utf16().count(), 100);
     assert!(description.ends_with('…'));
-    assert_eq!(record::validate_message(&v), Ok(()));
+    assert_eq!(validation::validate_message(&v), Ok(()));
 }
 
 #[test]
@@ -748,7 +749,7 @@ fn 選択メニューはutf16上限とascii識別子と件数と一意性と行�
     for (pointer, value, expected) in cases {
         let mut v = valid.clone();
         *v.pointer_mut(pointer).unwrap() = value;
-        assert_eq!(record::validate_message(&v), expected, "{v}");
+        assert_eq!(validation::validate_message(&v), expected, "{v}");
     }
     assert_eq!(
         shortened(&"😀".repeat(60), 100),
@@ -818,7 +819,7 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
     let mut descriptions = String::new();
     loop {
         let v = render_detail(&es, "record1", page).unwrap();
-        assert_eq!(record::validate_message(&v), Ok(()));
+        assert_eq!(validation::validate_message(&v), Ok(()));
         descriptions.push_str(&body(&v));
         let next = v["components"]
             .as_array()
@@ -841,11 +842,11 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
     )
     .unwrap();
     assert_eq!(
-        record::validate_message(&record::cancel_confirmation(&c).unwrap()),
+        validation::validate_message(&record::cancel_confirmation(&c).unwrap()),
         Ok(())
     );
     let text = "長い行\n".repeat(3000);
-    let first = record::paged_embed_message(
+    let first = paged_embed_message(
         "確認",
         &text,
         COLOR_DANGER,
@@ -854,7 +855,7 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         0,
     );
     assert_eq!(rows(&first), json!([[["次のページ", 2]]]));
-    let last = record::paged_embed_message(
+    let last = paged_embed_message(
         "確認",
         &text,
         COLOR_DANGER,
@@ -927,5 +928,5 @@ fn 長い履歴の選択肢にも件名と金額を残し同じ記録のイベ�
         options[0]["label"],
         format!("{}…　1,201円", "😀".repeat(46))
     );
-    assert_eq!(record::validate_message(&v), Ok(()));
+    assert_eq!(validation::validate_message(&v), Ok(()));
 }

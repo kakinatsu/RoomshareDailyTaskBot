@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use roomshare_application::record::Member;
 use roomshare_domain::{billing::*, expense::ExpenseForm, expense::SplitMethod, MemberId};
-use roomshare_presentation::{billing as ui, discord::*, record::validate_message};
+use roomshare_presentation::{billing as ui, discord::validation::validate_message, discord::*};
 
 fn members() -> Vec<Member> {
     vec![Member::new(
@@ -575,7 +575,7 @@ fn 定期モーダルは全入力段階で検証を通り金額と予定に入�
         ),
     ] {
         let v = ui::modal(&session(stage)).unwrap();
-        roomshare_presentation::record::validate_modal(&v).unwrap();
+        roomshare_presentation::discord::validation::validate_modal(&v).unwrap();
         for (id, example) in examples {
             let c = &v["components"]
                 .as_array()
@@ -596,7 +596,7 @@ fn 定期モーダルは全入力段階で検証を通り金額と予定に入�
         ..s
     })
     .unwrap();
-    roomshare_presentation::record::validate_modal(&v).unwrap();
+    roomshare_presentation::discord::validation::validate_modal(&v).unwrap();
     assert_eq!(v["components"][0]["component"]["placeholder"], "例：12000");
 }
 #[test]
@@ -614,7 +614,7 @@ fn 立替と残高調整の金額欄は例を示し長過ぎる例は検証で�
     for input in [s.input.clone(), adjustment] {
         let v = roomshare_presentation::record::modal(&record::FormSession { input, ..s.clone() })
             .unwrap();
-        roomshare_presentation::record::validate_modal(&v).unwrap();
+        roomshare_presentation::discord::validation::validate_modal(&v).unwrap();
         assert_eq!(
             v["components"]
                 .as_array()
@@ -627,7 +627,7 @@ fn 立替と残高調整の金額欄は例を示し長過ぎる例は検証で�
     }
     let mut v = roomshare_presentation::record::modal(&s).unwrap();
     v["components"][1]["component"]["placeholder"] = json!("a".repeat(101));
-    assert!(roomshare_presentation::record::validate_modal(&v).is_err());
+    assert!(roomshare_presentation::discord::validation::validate_modal(&v).is_err());
 }
 
 #[test]

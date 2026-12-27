@@ -11,6 +11,7 @@ use roomshare_application::record::*;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::revision::EventSeq;
+use roomshare_presentation::discord::validation;
 use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
 
@@ -86,7 +87,7 @@ fn closed_record_notice_keeps_public_heading_first_and_confirmation_before_commi
         let mut r = receipt(old, new, cancel, "確認した理由");
         settle(&mut r);
         let post = ui::change_post(&r, actor("999")).unwrap();
-        ui::validate_message(&post).unwrap();
+        validation::validate_message(&post).unwrap();
         assert!(post["embeds"][0]["title"]
             .as_str()
             .unwrap()

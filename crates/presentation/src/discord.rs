@@ -2,8 +2,8 @@
 use serde_json::{json, Value};
 
 pub mod route;
+pub mod validation;
 
-pub const COLOR_MENU: u32 = 0x5865F2;
 pub const COLOR_ACCOUNTING: u32 = 0x3B82F6;
 pub const COLOR_TASK: u32 = 0x0EA5E9;
 pub const COLOR_CONFIRM: u32 = 0xF59E0B;
@@ -153,5 +153,57 @@ pub fn problem(reason: &str) -> Value {
         reason,
         COLOR_DANGER,
         vec![vec![button(ja!("menu.back_to_home"), "v1:n:home")]],
+    )
+}
+
+pub fn paged_embed_message(
+    title: &str,
+    text: &str,
+    color: u32,
+    mut rows: Vec<Vec<Value>>,
+    route: &str,
+    page: usize,
+) -> Value {
+    let title_units = title.encode_utf16().count();
+    let heading_units = if title_units > 256 {
+        title_units + 262
+    } else {
+        title_units
+    };
+    let pages = text_parts(
+        text,
+        5500.min(5900_usize.saturating_sub(heading_units).max(1)),
+    );
+    if pages.len() <= 1 {
+        return embed_message(title, text, color, rows);
+    }
+    let page = page.min(pages.len() - 1);
+    let mut navigation = vec![];
+    if page + 1 < pages.len() {
+        for row in &mut rows {
+            row.retain(|b| {
+                !b["custom_id"].as_str().is_some_and(|id| {
+                    id.starts_with("v1:u:confirm:") || id.starts_with("v1:s:confirm:")
+                })
+            });
+        }
+        navigation.push(button(ja!("change.next"), &format!("{route}:{}", page + 1)));
+    }
+    if page > 0 {
+        navigation.push(button(
+            ja!("change.previous"),
+            &format!("{route}:{}", page - 1),
+        ));
+    }
+    rows.push(navigation);
+    embed_message(
+        title,
+        &format!(
+            "{}\n{}",
+            ja!("message.page", count = pages.len(), page = page + 1),
+            pages[page]
+        ),
+        color,
+        rows,
     )
 }

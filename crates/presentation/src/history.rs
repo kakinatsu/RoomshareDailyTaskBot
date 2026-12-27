@@ -1,14 +1,14 @@
 //! 台帳の履歴の画面（記録の詳細・履歴の一覧）。
 //!
 //! アプリ層の台帳（[`LedgerEvent`]）を受けて JSON を作るだけで、時計も保存先も使わない。
+use crate::discord::validation::validate_message;
 use crate::discord::{
-    button, danger_button, embed_message, primary_button, select_menu, select_option, shortened,
-    COLOR_ACCOUNTING, COLOR_DANGER,
+    button, danger_button, embed_message, paged_embed_message, primary_button, select_menu,
+    select_option, shortened, COLOR_ACCOUNTING, COLOR_DANGER,
 };
 use crate::error::{Problem, UiResult};
 use crate::record::{
-    amount_text, grouped_number, paged_embed_message, reason_line, receipt_label, seconds,
-    summary_details, validate_message,
+    amount_text, grouped_number, reason_line, receipt_label, seconds, summary_details,
 };
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::SessionId;
