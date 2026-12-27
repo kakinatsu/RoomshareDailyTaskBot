@@ -1,4 +1,5 @@
 use crate::discord::{button, message_rows, primary_button};
+use crate::task::route::TaskEntry;
 use serde_json::Value;
 
 pub fn menu() -> Value {
@@ -6,7 +7,7 @@ pub fn menu() -> Value {
         ja!("menu.home_title"),
         vec![
             vec![
-                primary_button(ja!("task.tasks"), "v1:t:menu"),
+                primary_button(ja!("task.tasks"), &TaskEntry::Menu.custom_id()),
                 primary_button(ja!("menu.accounting"), "v1:n:account"),
             ],
             vec![button(ja!("menu.resume_draft"), "v1:r:resume")],

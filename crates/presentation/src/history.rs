@@ -10,6 +10,7 @@ use crate::discord::{
 use crate::error::{Problem, UiResult};
 use crate::record::{amount_text, reason_line, receipt_label, summary_details};
 use crate::settlement::route::SettlementRoute;
+use crate::task::route::{HISTORY_PICK, LIST_PICK};
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent as Event;
@@ -285,10 +286,10 @@ pub fn selection(data: &Value) -> Option<String> {
         _ => {}
     }
     let task_selection = match (data["custom_id"].as_str()?, parts.as_slice()) {
-        ("v1:t:list:pick", ["v1", "t", "detail", task, "0"]) => {
+        (LIST_PICK, ["v1", "t", "detail", task, "0"]) => {
             task.strip_prefix("T-").and_then(SessionId::parse).is_some()
         }
-        ("v1:t:history:pick", ["v1", "t", "from", seq]) => seq
+        (HISTORY_PICK, ["v1", "t", "from", seq]) => seq
             .parse::<u64>()
             .is_ok_and(|n| n > 0 && n.to_string() == *seq),
         ("v1:e:history:pick", _) => false,

@@ -8,6 +8,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::Revision;
 use roomshare_domain::task::*;
 use roomshare_domain::time::Timestamp;
+use roomshare_presentation::task::route::TaskPreparation;
 use roomshare_presentation::{discord::validation::validate_message, discord::*, task as ui};
 use serde_json::{json, Value};
 
@@ -308,10 +309,10 @@ fn 準備確認結果と復旧の全画面は状態に応じた形式で上限�
     for v in [
         ui::menu(),
         ui::open_menu(),
-        ui::progress("v1:t:prepare:new"),
-        ui::progress("v1:t:prepare:edit:T-a:1"),
-        ui::progress("v1:t:prepare:cancel:T-a:1"),
-        ui::open_retry("v1:t:open:a"),
+        ui::progress(&TaskPreparation::New),
+        ui::progress(&TaskPreparation::Edit(t.id().clone(), t.revision())),
+        ui::progress(&TaskPreparation::Cancel(t.id().clone(), t.revision())),
+        ui::open_retry(&SessionId::from_bytes([1; 16])),
         ui::screen(&TaskScreen::Reason(record(1))),
         ui::screen(&TaskScreen::Retry(key)),
         ui::screen(&TaskScreen::CancelConfirmation(form(FormStage::Cancel(
@@ -321,7 +322,7 @@ fn 準備確認結果と復旧の全画面は状態に応じた形式で上限�
         check(&v);
     }
     assert_eq!(
-        ui::progress("v1:t:prepare:new")["content"],
+        ui::progress(&TaskPreparation::New)["content"],
         "⏳ 準備中...\n**通常タスク**"
     );
     for stage in [
@@ -388,10 +389,10 @@ fn 通り道の画面は枠なしで主操作と戻る行を分ける() {
         })
     );
     assert_eq!(
-        ui::open_retry("v1:t:open:a"),
+        ui::open_retry(&SessionId::from_bytes([1; 16])),
         json!({
             "content":"⏳ 読み込みに時間がかかっています", "embeds":[], "allowed_mentions":{"parse":[]},
-            "components":[{"type":1,"components":[{"type":2,"style":1,"label":"もう一度開く","custom_id":"v1:t:open:a"}]}]
+            "components":[{"type":1,"components":[{"type":2,"style":1,"label":"もう一度開く","custom_id":format!("v1:t:open:{}", SessionId::from_bytes([1; 16]))}]}]
         })
     );
     let invalid = ui::screen(&TaskScreen::Ready {
