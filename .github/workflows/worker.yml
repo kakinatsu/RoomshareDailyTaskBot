@@ -5,11 +5,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  # main を本番に出す。deploy は production 環境の承認を待つ。
+  workflow_dispatch:
 permissions:
   contents: read
 
+# 本番の承認を待つ間も main の検査と試験環境へのデプロイが進むよう、手動の実行は別のグループにする
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
@@ -68,3 +71,68 @@ jobs:
       - run: pnpm run verify:scripts
       - run: pnpm run verify:rust
       - run: pnpm run verify:worker
+      # deploy には、ここで検査した成果物をそのまま渡す
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: worker-build
+          path: crates/worker/build
+          if-no-files-found: error
+
+  # main への push は試験環境へ、手動の実行は本番へ出す。値は、それぞれの環境の Secrets に置く。
+  deploy:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'production' || 'test' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      # v4.4.0。Secrets を扱うジョブなので、第三者の action はコミットで固定する
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+        with:
+          version: '10'
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: worker-build
+          path: crates/worker/build
+      - name: Write the deployment config
+        env:
+          WORKER_NAME: ${{ secrets.WORKER_NAME }}
+          D1_DATABASE_NAME: ${{ secrets.D1_DATABASE_NAME }}
+          D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+          DISCORD_APPLICATION_ID: ${{ secrets.DISCORD_APPLICATION_ID }}
+          DISCORD_GUILD_ID: ${{ secrets.DISCORD_GUILD_ID }}
+          ACCOUNTING_CHANNEL_ID: ${{ secrets.ACCOUNTING_CHANNEL_ID }}
+          TASK_CHANNEL_ID: ${{ secrets.TASK_CHANNEL_ID }}
+          OPERATION_CHANNEL_ID: ${{ secrets.OPERATION_CHANNEL_ID }}
+          DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+        run: node crates/worker/deploy-config.mjs
+      - name: Apply D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm exec wrangler d1 migrations apply DB --config crates/worker/wrangler.deploy.toml --remote
+      # Worker の URL と、wrangler が途中で切って表示する公開鍵は、自動では伏せられない。公開のログに出る前に伏せる
+      - name: Deploy the Worker
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
+        run: |
+          pnpm exec wrangler deploy --config crates/worker/wrangler.deploy.toml 2>&1 \
+            | sed -E -e 's#[A-Za-z0-9.-]+\.workers\.dev#***.workers.dev#g' \
+                     -e 's#(DISCORD_PUBLIC_KEY \(")[^"]*#\1***#'
+      - name: Check that the deployed Worker responds
+        shell: bash
+        run: |
+          url=$(jq -r 'select(.type == "deploy") | .targets[] | select(endswith(".workers.dev"))' "$RUNNER_TEMP/wrangler-output.ndjson")
+          body=$(curl --silent --fail --retry 5 --retry-all-errors --max-time 10 "$url/health") || { echo '::error::/health が応答しません'; exit 1; }
+          [ "$body" = 'roomshare tasks + accounting' ] || { echo '::error::/health の応答が違います'; exit 1; }

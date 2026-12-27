@@ -5,3 +5,4 @@
 .dev.vars*
 !.dev.vars.example
 wrangler.local.toml
+wrangler.deploy.toml
