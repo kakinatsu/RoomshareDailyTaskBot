@@ -27,7 +27,7 @@ export default {
       return systemBytes(purpose);
     };
     let reads=0;
-    const original=env.FAKE_DB;
+    const original=env.DB;
     const statements=new WeakMap();
     const snapshot=async()=>{
       const result={};
@@ -324,7 +324,7 @@ export default {
         };
       }
     });
-    const response=await worker.fetch(request,{...env,FAKE_DB:database},ctx);
+    const response=await worker.fetch(request,{...env,DB:database},ctx);
     const result=new Response(response.body,response);
     result.headers.set('X-Test-Session-Reads',String(reads));
     return result;
