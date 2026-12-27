@@ -1,20 +1,22 @@
 //! 通常タスクの画面（Discord のメッセージとフォーム）と、ボタン・フォームから届いた値の読み取り。
 //!
 //! アプリ層の型（[`TaskScreen`] など）を受けて JSON を作るだけで、時計も保存先も使わない。
+use crate::discord::route::MenuRoute;
 use crate::discord::{
     button, danger_button, embed_message, message, message_rows, primary_button, problem,
     select_menu, select_option, success_button, COLOR_CONFIRM, COLOR_DANGER, COLOR_SUCCESS,
     COLOR_TASK,
 };
-use roomshare_application::ids::{InteractionId, SessionId};
+use roomshare_application::ids::SessionId;
 use roomshare_application::task::{
-    Detail, FormFields, FormStage, MalformedFields, OperationKey, OriginalKey, Outcome,
-    OutcomeKind, Page, RecordSeq, Rejection, StoreError, TaskForm, TaskProblem, TaskRecord,
-    TaskScreen, Toggle, PAGE_SIZE,
+    Detail, FormFields, FormStage, MalformedFields, OperationKey, Outcome, OutcomeKind, Page,
+    Rejection, StoreError, TaskForm, TaskProblem, TaskRecord, TaskScreen, Toggle, PAGE_SIZE,
 };
-use roomshare_domain::revision::Revision;
 use roomshare_domain::task::{InputError, Task, TaskEventKind, TaskId, TaskInput, TaskState};
 use roomshare_domain::time::Timestamp;
+use route::{
+    TaskEntry, TaskPreparation, TaskRoute, HISTORY_PICK, LIST_PICK, RECURRING_UNAVAILABLE,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -63,16 +65,37 @@ fn problem_text(p: &TaskProblem) -> &'static str {
     }
 }
 
+fn list_id() -> String {
+    TaskRoute::List(Page::FIRST).custom_id()
+}
+
+fn history_id() -> String {
+    TaskRoute::History(Page::FIRST).custom_id()
+}
+
+fn detail_id(task: &TaskId) -> String {
+    TaskRoute::Detail(task.clone(), Page::FIRST).custom_id()
+}
+
+fn toggle_id(t: &Task, to: Toggle) -> String {
+    TaskRoute::Toggle {
+        to,
+        task: t.id().clone(),
+        expected: t.revision(),
+    }
+    .custom_id()
+}
+
 /// 失敗の画面。古い版のときは、そのタスクの詳細へ戻れる。ほかは一覧へ戻る。
 pub fn problem_screen(p: &TaskProblem) -> Value {
     let back = match p {
-        TaskProblem::Stale(task) => format!("v1:t:detail:{}:0", task.as_str()),
+        TaskProblem::Stale(task) => detail_id(task),
         TaskProblem::IdUnavailable
         | TaskProblem::Store(_)
         | TaskProblem::Missing
         | TaskProblem::Unavailable
         | TaskProblem::Expired
-        | TaskProblem::Malformed => "v1:t:list:0".into(),
+        | TaskProblem::Malformed => list_id(),
     };
     let label = match p {
         TaskProblem::Stale(_) => ja!("task.view_detail"),
@@ -92,18 +115,20 @@ pub fn problem_screen(p: &TaskProblem) -> Value {
 }
 
 pub fn menu() -> Value {
-    // 文言を変えても、既存の準備中ボタンの識別子は保つ。
-    let mut recurring = button(ja!("task.recurring"), "v1:n:unused599cd3f1f39b342");
+    let mut recurring = button(ja!("task.recurring"), RECURRING_UNAVAILABLE);
     recurring["disabled"] = json!(true);
     message_rows(
         ja!("task.menu"),
         vec![
             vec![
-                primary_button(ja!("task.normal"), "v1:t:list:0"),
+                primary_button(ja!("task.normal"), &list_id()),
                 recurring,
-                button(ja!("task.history"), "v1:t:history:0"),
+                button(ja!("task.history"), &history_id()),
             ],
-            vec![button(ja!("menu.back_to_home"), "v1:n:home")],
+            vec![button(
+                ja!("menu.back_to_home"),
+                &MenuRoute::Home.custom_id(),
+            )],
         ],
     )
 }
@@ -114,30 +139,34 @@ pub fn open_menu() -> Value {
 }
 
 /// 準備を始めたことを、すぐに返す画面（準備の結果は後で差し替える）。
-pub fn progress(custom_id: &str) -> Value {
+pub fn progress(preparation: &TaskPreparation) -> Value {
     message(
         &ja!(
             "task.progress",
-            operation = if custom_id.starts_with("v1:t:prepare:edit:") {
-                ja!("task.edit_operation")
-            } else if custom_id.starts_with("v1:t:prepare:cancel:") {
-                ja!("task.skip")
-            } else {
-                ja!("task.normal")
+            operation = match preparation {
+                TaskPreparation::New => ja!("task.normal"),
+                TaskPreparation::Edit(..) => ja!("task.edit_operation"),
+                TaskPreparation::Cancel(..) => ja!("task.skip"),
             }
         ),
         vec![
-            button(ja!("preparation.recheck"), custom_id),
-            button(ja!("preparation.leave"), "v1:t:menu"),
+            button(
+                ja!("preparation.recheck"),
+                &TaskRoute::Prepare(preparation.clone()).custom_id(),
+            ),
+            button(ja!("preparation.leave"), &TaskEntry::Menu.custom_id()),
         ],
     )
 }
 
 /// フォームの準備を読むのが遅れたとき。同じボタンで開き直せる。
-pub fn open_retry(custom_id: &str) -> Value {
+pub fn open_retry(form: &SessionId) -> Value {
     message(
         ja!("task.open_retry"),
-        vec![primary_button(ja!("form.retry_open"), custom_id)],
+        vec![primary_button(
+            ja!("form.retry_open"),
+            &TaskEntry::Open(form.clone()).custom_id(),
+        )],
     )
 }
 
@@ -221,19 +250,12 @@ fn list_summary(t: &Task) -> String {
 }
 
 /// 前後のページへのボタン。次のページは、保存先が 1 件多く返したときだけ。
-fn pages(buttons: &mut Vec<Value>, prefix: &str, page: Page, more: bool) {
-    let page = page.get();
-    if page > 0 {
-        buttons.push(button(
-            ja!("change.previous"),
-            &format!("{prefix}:{}", page - 1),
-        ));
+fn pages(buttons: &mut Vec<Value>, route: impl Fn(Page) -> TaskRoute, page: Page, more: bool) {
+    if let Some(previous) = page.get().checked_sub(1).and_then(Page::new) {
+        buttons.push(button(ja!("change.previous"), &route(previous).custom_id()));
     }
-    if more {
-        buttons.push(button(
-            ja!("change.next"),
-            &format!("{prefix}:{}", page + 1),
-        ));
+    if let Some(next) = Page::new(page.get() + 1).filter(|_| more) {
+        buttons.push(button(ja!("change.next"), &route(next).custom_id()));
     }
 }
 
@@ -256,7 +278,7 @@ fn list(tasks: &[Task], page: Page, total: u64) -> Value {
         .collect::<Vec<_>>();
     if !tasks.is_empty() {
         rows.push(vec![select_menu(
-            "v1:t:list:pick",
+            LIST_PICK,
             ja!("task.pick"),
             tasks
                 .iter()
@@ -277,19 +299,18 @@ fn list(tasks: &[Task], page: Page, total: u64) -> Value {
                     } else {
                         info.join("／")
                     };
-                    select_option(
-                        title(t),
-                        &format!("v1:t:detail:{}:0", t.id().as_str()),
-                        &info,
-                    )
+                    select_option(title(t), &detail_id(t.id()), &info)
                 })
                 .collect(),
         )]);
     }
-    rows.push(vec![primary_button(ja!("task.add"), "v1:t:prepare:new")]);
+    rows.push(vec![primary_button(
+        ja!("task.add"),
+        &TaskRoute::Prepare(TaskPreparation::New).custom_id(),
+    )]);
     let mut nav = vec![];
-    pages(&mut nav, "v1:t:list", page, tasks.len() > PAGE_SIZE);
-    nav.push(button(ja!("task.back_menu"), "v1:t:menu"));
+    pages(&mut nav, TaskRoute::List, page, tasks.len() > PAGE_SIZE);
+    nav.push(button(ja!("task.back_menu"), &TaskEntry::Menu.custom_id()));
     rows.push(nav);
     embed_message(
         &heading,
@@ -341,7 +362,7 @@ fn history(records: &[TaskRecord], page: Page, total: u64) -> Value {
     let mut rows = vec![];
     if !records.is_empty() {
         rows.push(vec![select_menu(
-            "v1:t:history:pick",
+            HISTORY_PICK,
             ja!("task.pick"),
             records
                 .iter()
@@ -349,7 +370,7 @@ fn history(records: &[TaskRecord], page: Page, total: u64) -> Value {
                 .map(|r| {
                     select_option(
                         title(r.event().after()),
-                        &format!("v1:t:from:{}", r.seq().get()),
+                        &TaskRoute::FromRecord(r.seq()).custom_id(),
                         action(r.event().kind()),
                     )
                 })
@@ -362,8 +383,13 @@ fn history(records: &[TaskRecord], page: Page, total: u64) -> Value {
         .map(record_line)
         .collect::<Vec<_>>();
     let mut nav = vec![];
-    pages(&mut nav, "v1:t:history", page, records.len() > PAGE_SIZE);
-    nav.push(button(ja!("task.back_menu"), "v1:t:menu"));
+    pages(
+        &mut nav,
+        TaskRoute::History,
+        page,
+        records.len() > PAGE_SIZE,
+    );
+    nav.push(button(ja!("task.back_menu"), &TaskEntry::Menu.custom_id()));
     rows.push(nav);
     embed_message(
         &heading,
@@ -378,15 +404,11 @@ fn history(records: &[TaskRecord], page: Page, total: u64) -> Value {
 }
 
 fn change_buttons(t: &Task) -> [Value; 2] {
-    let (id, revision) = (t.id().as_str(), t.revision().get());
     [
-        success_button(
-            ja!("task.complete"),
-            &format!("v1:t:a:complete:{id}:{revision}"),
-        ),
+        success_button(ja!("task.complete"), &toggle_id(t, Toggle::Complete)),
         button(
             ja!("task.edit"),
-            &format!("v1:t:prepare:edit:{id}:{revision}"),
+            &TaskRoute::Prepare(TaskPreparation::Edit(t.id().clone(), t.revision())).custom_id(),
         ),
     ]
 }
@@ -426,23 +448,25 @@ fn detail(d: &Detail) -> Value {
             main.push(complete);
             main.push(primary_button(
                 ja!("task.edit"),
-                &format!("v1:t:prepare:edit:{id}:{}", t.revision().get()),
+                &TaskRoute::Prepare(TaskPreparation::Edit(t.id().clone(), t.revision()))
+                    .custom_id(),
             ));
             main.push(danger_button(
                 ja!("task.skip"),
-                &format!("v1:t:prepare:cancel:{id}:{}", t.revision().get()),
+                &TaskRoute::Prepare(TaskPreparation::Cancel(t.id().clone(), t.revision()))
+                    .custom_id(),
             ));
         }
         TaskState::Done | TaskState::Cancelled => main.push(primary_button(
             ja!("task.reopen"),
-            &format!("v1:t:a:reopen:{id}:{}", t.revision().get()),
+            &toggle_id(t, Toggle::Reopen),
         )),
     }
     let mut rows = vec![main];
     if d.post_pending {
         rows.push(vec![button(
             ja!("task.recheck_post"),
-            &format!("v1:t:sync:{id}"),
+            &TaskRoute::Resync(t.id().clone()).custom_id(),
         )]);
     }
     let reasons = d
@@ -467,7 +491,7 @@ fn detail(d: &Detail) -> Value {
                     number = reason_buttons.len() + 1
                 )
             };
-            reason_buttons.push(button(&label, &format!("v1:t:event:{}", r.seq().get())));
+            reason_buttons.push(button(&label, &TaskRoute::Reason(r.seq()).custom_id()));
         }
     }
     // 最大10件の理由を2行へ収める。主操作・整理待ち・ナビを足しても5行。
@@ -475,12 +499,12 @@ fn detail(d: &Detail) -> Value {
     let mut nav = vec![];
     pages(
         &mut nav,
-        &format!("v1:t:detail:{id}"),
+        |page| TaskRoute::Detail(t.id().clone(), page),
         d.page,
         d.records.len() > PAGE_SIZE,
     );
-    nav.push(button(ja!("task.back_list"), "v1:t:list:0"));
-    nav.push(button(ja!("task.history"), "v1:t:history:0"));
+    nav.push(button(ja!("task.back_list"), &list_id()));
+    nav.push(button(ja!("task.history"), &history_id()));
     rows.push(nav);
     lines.push(ja!("task.id", id = id));
     embed_message(&heading, &lines.join("\n"), color, rows)
@@ -499,7 +523,7 @@ fn reason(r: &TaskRecord) -> Value {
         COLOR_TASK,
         vec![vec![button(
             ja!("task.back_detail"),
-            &format!("v1:t:detail:{}:0", r.event().after().id().as_str()),
+            &detail_id(r.event().after().id()),
         )]],
     )
 }
@@ -530,10 +554,7 @@ pub fn public_post(t: &Task) -> Value {
         vec![vec![
             complete,
             edit,
-            button(
-                ja!("task.public_detail"),
-                &format!("v1:t:detail:{}:0", t.id().as_str()),
-            ),
+            button(ja!("task.public_detail"), &detail_id(t.id())),
         ]],
     )
 }
@@ -550,20 +571,10 @@ pub fn identifies_public_post(message: &Value, task: &TaskId, bot: &str) -> bool
                 .flatten()
                 .any(|button| {
                     button["type"] == 2
-                        && button["custom_id"].as_str().is_some_and(|id| {
-                            ["v1:t:a:complete:", "v1:t:prepare:edit:"]
-                                .iter()
-                                .any(|prefix| {
-                                    id.strip_prefix(prefix)
-                                        .and_then(|s| s.rsplit_once(':'))
-                                        .is_some_and(|(target, revision)| {
-                                            target == task.as_str()
-                                                && revision.parse::<u64>().is_ok_and(|r| {
-                                                    r > 0 && r.to_string() == revision
-                                                })
-                                        })
-                                })
-                        })
+                        && button["custom_id"]
+                            .as_str()
+                            .and_then(TaskRoute::parse_button)
+                            .is_some_and(|route| route.changes_open_task(task))
                 })
         })
 }
@@ -571,15 +582,15 @@ pub fn identifies_public_post(message: &Value, task: &TaskId, bot: &str) -> bool
 fn ready(f: &TaskForm, problem: Option<Rejection>) -> Value {
     let mut rows = vec![vec![primary_button(
         ja!("form.open"),
-        &format!("v1:t:open:{}", f.id.as_str()),
+        &TaskEntry::Open(f.id.clone()).custom_id(),
     )]];
     if let FormStage::Edit(revision) = f.stage {
         rows.push(vec![danger_button(
             ja!("task.cancel_task"),
-            &format!("v1:t:prepare:cancel:{}:{}", f.task.as_str(), revision.get()),
+            &TaskRoute::Prepare(TaskPreparation::Cancel(f.task.clone(), revision)).custom_id(),
         )]);
     }
-    rows.push(vec![button(ja!("task.back_list"), "v1:t:list:0")]);
+    rows.push(vec![button(ja!("task.back_list"), &list_id())]);
     match problem {
         Some(p) => embed_message(
             ja!("task.input_problem_title"),
@@ -640,7 +651,7 @@ pub fn modal(f: &TaskForm) -> Value {
             ),
         ]
     };
-    json!({"title":if cancel {ja!("task.skip")} else {ja!("task.form_title")},"custom_id":format!("v1:t:submit:{}",f.id.as_str()),"components":components})
+    json!({"title":if cancel {ja!("task.skip")} else {ja!("task.form_title")},"custom_id":TaskRoute::Submit(f.id.clone()).custom_id(),"components":components})
 }
 
 /// フォームから届いた欄を、欄の ID と種類で読む。`expected` の欄がちょうど 1 つずつあること。
@@ -714,9 +725,9 @@ fn cancel_confirmation(f: &TaskForm) -> Value {
         vec![
             vec![danger_button(
                 ja!("task.confirm_cancel"),
-                &format!("v1:t:cancel:{}", f.id.as_str()),
+                &TaskRoute::ConfirmCancel(f.id.clone()).custom_id(),
             )],
-            vec![button(ja!("task.back_list"), "v1:t:list:0")],
+            vec![button(ja!("task.back_list"), &list_id())],
         ],
     )
 }
@@ -747,22 +758,19 @@ fn outcome(o: &Outcome) -> Value {
             | TaskEventKind::Undo
             | TaskEventKind::UndoCreate => ja!("task.undo"),
         };
-        main.push(button(label, &format!("v1:t:undo:{}", original_key(key))));
+        main.push(button(label, &TaskRoute::Undo(key.clone()).custom_id()));
     }
     if o.post_pending {
         main.push(primary_button(
             ja!("task.recheck_post"),
-            &format!("v1:t:sync:{}", t.id().as_str()),
+            &TaskRoute::Resync(t.id().clone()).custom_id(),
         ));
     }
     let rows = vec![
         main,
         vec![
-            button(
-                ja!("task.view_detail"),
-                &format!("v1:t:detail:{}:0", t.id().as_str()),
-            ),
-            button(ja!("task.back_list"), "v1:t:list:0"),
+            button(ja!("task.view_detail"), &detail_id(t.id())),
+            button(ja!("task.back_list"), &list_id()),
         ],
     ];
     let description = std::iter::once(text)
@@ -796,9 +804,9 @@ fn retry(key: &OperationKey) -> Value {
         vec![
             vec![primary_button(
                 ja!("task.retry_operation"),
-                &format!("v1:t:retry:{}", operation_key(key)),
+                &TaskRoute::Retry(key.clone()).custom_id(),
             )],
-            vec![button(ja!("task.history"), "v1:t:history:0")],
+            vec![button(ja!("task.history"), &history_id())],
         ],
     )
 }
@@ -820,127 +828,7 @@ pub fn screen(s: &TaskScreen) -> Value {
     }
 }
 
-/// ボタンとフォームの送信が求める操作（`v1:t:` の後ろ）。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TaskRoute {
-    List(Page),
-    History(Page),
-    Detail(TaskId, Page),
-    /// 履歴の 1 行から、そのタスクの詳細へ。
-    FromRecord(RecordSeq),
-    Reason(RecordSeq),
-    PrepareNew,
-    PrepareChange {
-        task: TaskId,
-        seen: Revision,
-        cancel: bool,
-    },
-    Submit(SessionId),
-    ConfirmCancel(SessionId),
-    Toggle {
-        to: Toggle,
-        task: TaskId,
-        expected: Revision,
-    },
-    Undo(OriginalKey),
-    Retry(OperationKey),
-    Resync(TaskId),
-}
-
-/// タスクの ID は `T-` とフォームの ID。
-fn task_id(s: &str) -> Option<TaskId> {
-    s.strip_prefix("T-")
-        .and_then(SessionId::parse)
-        .and_then(|_| TaskId::parse(s))
-}
-
-/// 版と通し番号。先頭に 0 を付けない数字。
-fn number(s: &str) -> Option<u64> {
-    if s.starts_with('0') || !s.bytes().all(|b| b.is_ascii_digit()) {
-        None
-    } else {
-        s.parse().ok()
-    }
-}
-
-fn page(s: &str) -> Option<Page> {
-    s.parse().ok().and_then(Page::new)
-}
-
-fn original_key(key: &OriginalKey) -> String {
-    match key {
-        OriginalKey::Form(id) => format!("f:{id}"),
-        OriginalKey::Interaction(id) => format!("i:{id}"),
-    }
-}
-
-fn operation_key(key: &OperationKey) -> String {
-    match key {
-        OperationKey::Original(key) => original_key(key),
-        OperationKey::Undo(key) => format!("u:{}", original_key(key)),
-    }
-}
-
-fn parse_original_key(value: &str) -> Option<OriginalKey> {
-    if let Some(id) = value.strip_prefix("f:") {
-        return SessionId::parse(id).map(OriginalKey::Form);
-    }
-    value
-        .strip_prefix("i:")
-        .and_then(InteractionId::parse)
-        .map(OriginalKey::Interaction)
-}
-
-fn parse_operation_key(value: &str) -> Option<OperationKey> {
-    match value.strip_prefix("u:") {
-        Some(original) => parse_original_key(original).map(OperationKey::Undo),
-        None => parse_original_key(value).map(OperationKey::Original),
-    }
-}
-
-impl TaskRoute {
-    /// `submit` だけがフォームの送信（`modal`）で、ほかはボタンの押下。
-    pub fn parse(route: &str, modal: bool) -> Option<Self> {
-        let p: Vec<_> = route.split(':').collect();
-        let revision = |s: &str| number(s).and_then(Revision::new);
-        let seq = |s: &str| number(s).and_then(RecordSeq::new);
-        if modal {
-            return match p.as_slice() {
-                ["submit", sid] => SessionId::parse(sid).map(Self::Submit),
-                _ => None,
-            };
-        }
-        Some(match p.as_slice() {
-            ["list", n] => Self::List(page(n)?),
-            ["history", n] => Self::History(page(n)?),
-            ["detail", id, n] => Self::Detail(task_id(id)?, page(n)?),
-            ["from", s] => Self::FromRecord(seq(s)?),
-            ["event", s] => Self::Reason(seq(s)?),
-            ["prepare", "new"] => Self::PrepareNew,
-            ["prepare", stage @ ("edit" | "cancel"), id, rev] => Self::PrepareChange {
-                task: task_id(id)?,
-                seen: revision(rev)?,
-                cancel: *stage == "cancel",
-            },
-            ["cancel", sid] => Self::ConfirmCancel(SessionId::parse(sid)?),
-            ["a", to @ ("complete" | "reopen"), id, rev] => Self::Toggle {
-                to: if *to == "complete" {
-                    Toggle::Complete
-                } else {
-                    Toggle::Reopen
-                },
-                task: task_id(id)?,
-                expected: revision(rev)?,
-            },
-            ["undo", rest @ ..] => {
-                Self::Undo(parse_operation_key(&rest.join(":"))?.original()?.clone())
-            }
-            ["retry", rest @ ..] => Self::Retry(parse_operation_key(&rest.join(":"))?),
-            ["sync", id] => Self::Resync(task_id(id)?),
-            _ => return None,
-        })
-    }
-}
+pub mod route;
 
 #[cfg(test)]
 mod tests;

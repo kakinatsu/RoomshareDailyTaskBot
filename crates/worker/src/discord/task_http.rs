@@ -18,7 +18,8 @@ use roomshare_application::task::{
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::{Duration as Length, Timestamp};
 use roomshare_presentation::discord::route::RouteInteractionKind;
-use roomshare_presentation::task::{self as ui, TaskRoute};
+use roomshare_presentation::task as ui;
+use roomshare_presentation::task::route::{TaskEntry, TaskPreparation, TaskRoute};
 use serde_json::{json, Value};
 use std::time::Duration;
 use worker::*;
@@ -77,13 +78,13 @@ pub(crate) async fn respond(
     };
     let app = var(&env, "DISCORD_APPLICATION_ID");
     let token = v["token"].as_str().unwrap_or_default().to_string();
-    let id = v["data"]["custom_id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    let route = id.strip_prefix("v1:t:").unwrap_or_default().to_string();
+    let modal = kind == RouteInteractionKind::ModalSubmit;
+    let id = v["data"]["custom_id"].as_str().unwrap_or_default();
+    let id = id.strip_prefix("v1:t:").unwrap_or_default();
+    let entry = TaskEntry::parse(id).filter(|_| !modal);
+    let route = TaskRoute::parse(id, modal);
     let store = crate::wiring::tasks(&env, guild, actor)?;
-    if kind == RouteInteractionKind::MessageComponent && route == "menu" {
+    if entry == Some(TaskEntry::Menu) {
         return Response::from_json(&callback(if owned { 7 } else { 4 }, ui::menu()));
     }
     // 公開のボタンは、この Bot がタスクのチャンネルに出した投稿のものだけを受ける。
@@ -96,19 +97,11 @@ pub(crate) async fn respond(
             .as_str()
             .and_then(MessageId::parse)
             .is_some();
-    if kind == RouteInteractionKind::MessageComponent
-        && !owned
-        && !(public
-            && (route.starts_with("a:complete:")
-                || route.starts_with("prepare:edit:")
-                || route.starts_with("detail:")))
-    {
+    let public = public && route.as_ref().is_some_and(TaskRoute::is_public);
+    if !(modal || owned || public) {
         return Response::from_json(&callback(4, ui::open_menu()));
     }
-    if kind == RouteInteractionKind::MessageComponent && route.starts_with("open:") {
-        let Some(sid) = route.strip_prefix("open:").and_then(SessionId::parse) else {
-            return Response::error("Invalid session", 400);
-        };
+    if let Some(TaskEntry::Open(sid)) = entry {
         let runtime = WorkerRuntime { env: &env };
         let delivery = Delivery {
             store: &store,
@@ -131,15 +124,15 @@ pub(crate) async fn respond(
                 ui::problem_screen(&TaskProblem::Expired),
             ),
             Either::Right((Err(e), _)) => callback(4, ui::problem_screen(&e)),
-            Either::Left(_) => callback(4, ui::open_retry(&id)),
+            Either::Left(_) => callback(4, ui::open_retry(&sid)),
         };
         return Response::from_json(&response);
     }
     // D1 や業務の処理は、先に応答を返してから行う。
-    let initial = if kind == RouteInteractionKind::ModalSubmit {
+    let initial = if modal {
         callback(if owned { 6 } else { 5 }, json!({}))
-    } else if route.starts_with("prepare:") {
-        callback(if owned { 7 } else { 4 }, ui::progress(&id))
+    } else if let Some(TaskRoute::Prepare(preparation)) = &route {
+        callback(if owned { 7 } else { 4 }, ui::progress(preparation))
     } else {
         callback(if owned { 6 } else { 5 }, json!({}))
     };
@@ -151,14 +144,7 @@ pub(crate) async fn respond(
             env: &env,
         };
         let tasks = Tasks::new(&store, &runtime, &delivery, scope);
-        let screen = work(
-            &tasks,
-            &route,
-            kind == RouteInteractionKind::ModalSubmit,
-            &data,
-            interaction,
-        )
-        .await;
+        let screen = work(&tasks, route, &data, interaction).await;
         patch(&app, &token, &screen, now().saturating_add(10_000)).await;
     });
     Response::from_json(&initial)
@@ -166,12 +152,11 @@ pub(crate) async fn respond(
 
 async fn work<S: TaskStore + TaskPostStore>(
     tasks: &Handler<'_, S>,
-    route: &str,
-    modal: bool,
+    route: Option<TaskRoute>,
     data: &Value,
     interaction: InteractionId,
 ) -> Value {
-    let Some(route) = TaskRoute::parse(route, modal) else {
+    let Some(route) = route else {
         return ui::problem_screen(&TaskProblem::Malformed);
     };
     let result = match route {
@@ -180,9 +165,12 @@ async fn work<S: TaskStore + TaskPostStore>(
         TaskRoute::Detail(id, page) => tasks.detail(&id, page).await,
         TaskRoute::FromRecord(seq) => tasks.detail_of_record(seq).await,
         TaskRoute::Reason(seq) => tasks.reason(seq).await,
-        TaskRoute::PrepareNew => tasks.prepare_new().await,
-        TaskRoute::PrepareChange { task, seen, cancel } => {
-            tasks.prepare_change(&task, seen, cancel).await
+        TaskRoute::Prepare(TaskPreparation::New) => tasks.prepare_new().await,
+        TaskRoute::Prepare(TaskPreparation::Edit(task, seen)) => {
+            tasks.prepare_change(&task, seen, false).await
+        }
+        TaskRoute::Prepare(TaskPreparation::Cancel(task, seen)) => {
+            tasks.prepare_change(&task, seen, true).await
         }
         TaskRoute::Submit(sid) => tasks.submit(&sid, ui::parse(data)).await,
         TaskRoute::ConfirmCancel(sid) => tasks.confirm_cancel(&sid).await,

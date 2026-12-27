@@ -1,4 +1,6 @@
 use super::*;
+use roomshare_application::task::{OriginalKey, RecordSeq};
+use roomshare_domain::revision::Revision;
 
 const SESSION: &str = "AAAAAAAAAAAAAAAAAAAAAA";
 const TASK: &str = "T-AAAAAAAAAAAAAAAAAAAAAA";
@@ -81,22 +83,14 @@ fn routes_read_every_button_the_screens_make() {
         ),
         ("from:7", TaskRoute::FromRecord(RecordSeq::new(7).unwrap())),
         ("event:7", TaskRoute::Reason(RecordSeq::new(7).unwrap())),
-        ("prepare:new", TaskRoute::PrepareNew),
+        ("prepare:new", TaskRoute::Prepare(TaskPreparation::New)),
         (
             &format!("prepare:edit:{TASK}:3"),
-            TaskRoute::PrepareChange {
-                task: task(),
-                seen: rev(3),
-                cancel: false,
-            },
+            TaskRoute::Prepare(TaskPreparation::Edit(task(), rev(3))),
         ),
         (
             &format!("prepare:cancel:{TASK}:3"),
-            TaskRoute::PrepareChange {
-                task: task(),
-                seen: rev(3),
-                cancel: true,
-            },
+            TaskRoute::Prepare(TaskPreparation::Cancel(task(), rev(3))),
         ),
         (
             &format!("cancel:{SESSION}"),
@@ -128,13 +122,52 @@ fn routes_read_every_button_the_screens_make() {
         ),
         (&format!("sync:{TASK}"), TaskRoute::Resync(task())),
     ] {
+        assert_eq!(want.custom_id(), format!("v1:t:{route}"));
         assert_eq!(TaskRoute::parse(route, false), Some(want), "{route}");
         assert_eq!(TaskRoute::parse(route, true), None, "{route}");
     }
+    let submit = TaskRoute::Submit(session.clone());
+    assert_eq!(submit.custom_id(), format!("v1:t:submit:{SESSION}"));
     assert_eq!(
         TaskRoute::parse(&format!("submit:{SESSION}"), true),
-        Some(TaskRoute::Submit(session))
+        Some(submit)
     );
+    for (route, want) in [
+        ("menu", TaskEntry::Menu),
+        (&format!("open:{SESSION}"), TaskEntry::Open(session)),
+    ] {
+        assert_eq!(want.custom_id(), format!("v1:t:{route}"));
+        assert_eq!(TaskEntry::parse(route), Some(want), "{route}");
+    }
+    for route in ["", "menu:", "open", "open:", "open:short", "list:0"] {
+        assert_eq!(TaskEntry::parse(route), None, "{route}");
+    }
+}
+
+#[test]
+fn 公開の投稿から押せるのは完了と変更と詳細だけ() {
+    for (route, public) in [
+        (format!("a:complete:{TASK}:1"), true),
+        (format!("prepare:edit:{TASK}:1"), true),
+        (format!("detail:{TASK}:0"), true),
+        (format!("a:reopen:{TASK}:1"), false),
+        (format!("prepare:cancel:{TASK}:1"), false),
+        ("prepare:new".into(), false),
+        ("list:0".into(), false),
+        ("history:0".into(), false),
+        ("from:1".into(), false),
+        ("event:1".into(), false),
+        (format!("cancel:{SESSION}"), false),
+        (format!("undo:f:{SESSION}"), false),
+        (format!("retry:f:{SESSION}"), false),
+        (format!("sync:{TASK}"), false),
+    ] {
+        assert_eq!(
+            TaskRoute::parse(&route, false).unwrap().is_public(),
+            public,
+            "{route}"
+        );
+    }
 }
 
 #[test]
