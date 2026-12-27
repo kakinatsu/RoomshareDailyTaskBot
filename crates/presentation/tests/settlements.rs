@@ -258,10 +258,12 @@ fn closed_expense_correction_keeps_original_close_and_only_difference_is_next_ta
     close(&mut events, p, 2);
     let empty = settlements::plan("guild", &m, &events).unwrap();
     assert!(empty.targets.is_empty());
-    assert!(settlement_ui::preview(&empty, "confirmation", 0)
-        .unwrap()
-        .to_string()
-        .contains("新しい未精算イベントはありません"));
+    assert!(
+        settlement_ui::preview(&empty, &SessionId::from_bytes([1; 16]), 0)
+            .unwrap()
+            .to_string()
+            .contains("新しい未精算イベントはありません")
+    );
 }
 #[test]
 fn corrupt_plan_is_rejected_on_ledger_replay_and_zero_transfers_can_close() {
@@ -304,17 +306,20 @@ fn maximum_precision_screens_and_many_targets_fit_discord_without_truncating() {
         .collect::<Vec<_>>();
     let p = settlements::plan("guild", &m, &events).unwrap();
     assert_carry(&p);
-    let first = settlement_ui::preview(&p, "cid", 0).unwrap();
+    let plan_id = SessionId::from_bytes([1; 16]);
+    let first = settlement_ui::preview(&p, &plan_id, 0).unwrap();
     roomshare_presentation::discord::validation::validate_message(&first).unwrap();
     let targets = settlement_ui::targets(
         &book("guild").unwrap(),
         &p,
         &decode(&events).unwrap(),
-        "cid",
+        &plan_id,
         0,
     )
     .unwrap();
-    assert!(targets.to_string().contains("v1:s:targets:cid:1"));
+    assert!(targets
+        .to_string()
+        .contains(&format!("v1:s:targets:{plan_id}:1")));
     close(&mut events, p.clone(), 1);
     let receipt = settlement_from_json(&events[12].body).unwrap();
     let post = settlement_ui::public_post(&receipt).unwrap();

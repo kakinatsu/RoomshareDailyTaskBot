@@ -51,3 +51,31 @@ impl RouteInteractionKind {
         }
     }
 }
+
+/// 保存した内容を読まないメニュー（`v1:n:`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuRoute {
+    Home,
+    Account,
+    Temporary,
+}
+
+impl MenuRoute {
+    pub fn parse(id: &str) -> Option<Self> {
+        match id {
+            "v1:n:home" => Some(Self::Home),
+            "v1:n:account" => Some(Self::Account),
+            "v1:n:temporary" => Some(Self::Temporary),
+            _other => None,
+        }
+    }
+
+    pub fn custom_id(self) -> String {
+        match self {
+            Self::Home => "v1:n:home",
+            Self::Account => "v1:n:account",
+            Self::Temporary => "v1:n:temporary",
+        }
+        .into()
+    }
+}

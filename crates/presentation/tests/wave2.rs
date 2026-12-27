@@ -146,6 +146,9 @@ fn changed(input: &RecordForm, intent: ChangeIntent) -> Receipt {
     };
     r
 }
+fn plan_id() -> SessionId {
+    SessionId::from_bytes([4; 16])
+}
 fn session(input: RecordForm) -> FormSession {
     FormSession {
         id: SessionId::from_bytes([2; 16]),
@@ -214,7 +217,7 @@ fn 半円と帯分数は確認と登録と残高だけ整数部を強調し精�
             body(&s00),
             format!("> **なつ**　{positive}\n> **たろう**　{negative}\n\n-# ＋受取／−支払")
         );
-        let s01 = settlement::preview(&p, "plan", 0).unwrap();
+        let s01 = settlement::preview(&p, &plan_id(), 0).unwrap();
         assert!(body(&s01).contains(&format!(
             "> **なつ**　{plain_positive}\n> **たろう**　{plain_negative}"
         )));
@@ -265,7 +268,7 @@ fn 残高は桁を区切った青カードで同名の人だけ固定idを添え
 #[test]
 fn 精算案は送金と残高と補足の順に並べ三行で確定と破棄を離す() {
     let p = plan(&events("1201", 1));
-    let v = settlement::preview(&p, "plan", 0).unwrap();
+    let v = settlement::preview(&p, &plan_id(), 0).unwrap();
     assert_eq!(
         v["embeds"],
         json!([{"title":"今回の精算案", "color":COLOR_CONFIRM, "description":"**送金案**\n> **たろう → なつ　600円**\n\n**差引残高**（＋受取／−支払）\n> **なつ**　＋600¹⁄₂円\n> **たろう**　−600¹⁄₂円\n\n-# 対象 1件 ・ 前回精算 なし（初回） ～ 最終立替 <t:1:f>"}])
@@ -282,11 +285,11 @@ fn 精算案は送金と残高と補足の順に並べ三行で確定と破棄�
     changes_only.latest_expense_at = None;
     changes_only.previous_at = Some(at());
     assert!(
-        body(&settlement::preview(&changes_only, "plan", 0).unwrap())
+        body(&settlement::preview(&changes_only, &plan_id(), 0).unwrap())
             .ends_with("前回精算 <t:1:f> ～ 最終立替 なし（訂正・取消・調整のみ）")
     );
     assert!(
-        body(&settlement::preview(&plan(&events("1", 1)), "plan", 0).unwrap())
+        body(&settlement::preview(&plan(&events("1", 1)), &plan_id(), 0).unwrap())
             .starts_with("**送金案**\n送金はありません。")
     );
 }
@@ -302,7 +305,7 @@ fn 対象と結果と公開投稿の繰越は端数があるときだけ表示�
     ] {
         let es = events(amount, 1);
         let p = plan(&es);
-        let target = settlement::targets(&book(), &p, &es, "plan", 0).unwrap();
+        let target = settlement::targets(&book(), &p, &es, &plan_id(), 0).unwrap();
         let expected = if amount == "1200" {
             "登録 **牛乳** ・ <t:1:f>\n> **なつ**　＋600円\n> **たろう**　−600円"
         } else {
@@ -356,7 +359,7 @@ fn 対象と結果と公開投稿の繰越は端数があるときだけ表示�
         }
         let mut empty = r.plan;
         empty.targets.clear();
-        let v = settlement::preview(&empty, "plan", 0).unwrap();
+        let v = settlement::preview(&empty, &plan_id(), 0).unwrap();
         assert_eq!(
             body(&v),
             format!("新しい未精算イベントはありません。{carry}")
@@ -368,7 +371,7 @@ fn 対象と結果と公開投稿の繰越は端数があるときだけ表示�
     }
     let es = events("24690", 1);
     assert!(
-        body(&settlement::targets(&book(), &plan(&es), &es, "plan", 0).unwrap())
+        body(&settlement::targets(&book(), &plan(&es), &es, &plan_id(), 0).unwrap())
             .contains("＋12,345円")
     );
     assert_eq!(
@@ -851,7 +854,7 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         &text,
         COLOR_DANGER,
         vec![vec![danger_button("取消", "v1:u:confirm:test")]],
-        "v1:e:preview:test",
+        |page| format!("v1:e:preview:test:{page}"),
         0,
     );
     assert_eq!(rows(&first), json!([[["次のページ", 2]]]));
@@ -860,7 +863,7 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         &text,
         COLOR_DANGER,
         vec![vec![danger_button("取消", "v1:u:confirm:test")]],
-        "v1:e:preview:test",
+        |page| format!("v1:e:preview:test:{page}"),
         99,
     );
     assert_eq!(rows(&last), json!([[["取消", 4]], [["前のページ", 2]]]));
@@ -886,8 +889,8 @@ fn 同名でも精算の公開投稿と対象に出ない人は固定id判定に
         None,
         roomshare_domain::member::Participation::Active,
     ));
-    assert!(body(&settlement::preview(&p, "plan", 0).unwrap()).contains("なつ（M-1）"));
-    assert!(!body(&settlement::targets(&book(), &p, &es, "plan", 0).unwrap()).contains("M-1"));
+    assert!(body(&settlement::preview(&p, &plan_id(), 0).unwrap()).contains("なつ（M-1）"));
+    assert!(!body(&settlement::targets(&book(), &p, &es, &plan_id(), 0).unwrap()).contains("M-1"));
     assert_eq!(
         body(&settlement::public_post(&settled(p.clone())).unwrap()),
         "> **たろう → なつ　600円**\n\n-# <@1> ・ <t:1:f>"

@@ -8,7 +8,7 @@ use roomshare_application::error::AppError;
 use roomshare_application::ids::{ChannelId, GuildId};
 use roomshare_application::record::flow::Scope;
 use roomshare_domain::member::DiscordUserId;
-use roomshare_presentation::discord::route::RouteInteractionKind;
+use roomshare_presentation::discord::route::{MenuRoute, RouteInteractionKind};
 use roomshare_presentation::discord::validation;
 use roomshare_presentation::error::Text;
 use roomshare_presentation::record::route::segment;
@@ -143,12 +143,11 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
         return crate::discord::task_http::respond(v, kind, env, ctx, is_owned, started).await;
     }
     if kind == RouteInteractionKind::MessageComponent {
-        let screen = match id {
-            "v1:n:home" => Some(ui::menu()),
-            "v1:n:account" => Some(ui::account()),
-            "v1:n:temporary" => Some(ui::temporary()),
-            _ => None,
-        };
+        let screen = MenuRoute::parse(id).map(|route| match route {
+            MenuRoute::Home => ui::menu(),
+            MenuRoute::Account => ui::account(),
+            MenuRoute::Temporary => ui::temporary(),
+        });
         if let Some(screen) = screen {
             return Response::from_json(&callback(update_kind, screen));
         }

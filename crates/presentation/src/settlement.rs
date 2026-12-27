@@ -1,5 +1,6 @@
 //! 精算の画面。アプリ層の手順の結果（[`SettlementScreen`]）を受けて JSON を作るだけで、時計も保存先も使わない。
 use crate::amount::{grouped_number, mixed};
+use crate::discord::route::{MenuRoute, RouteResult};
 use crate::discord::validation::validate_message;
 use crate::discord::{
     button, danger_button, embed_message, message, message_rows, paged_embed_message,
@@ -8,22 +9,24 @@ use crate::discord::{
 use crate::error::{Problem, UiResult};
 use crate::history::event_label;
 use roomshare_application::error::{AppError, StorageError};
+use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent;
-use roomshare_application::settlement::flow::{PostStatus, SettlementScreen};
+use roomshare_application::settlement::flow::{PlanView, PostStatus, SettlementScreen};
 use roomshare_application::settlement::{Plan, Settlement};
 use roomshare_domain::{BookId, ExactAmount, MemberId};
+use route::{SettlementRoute, SettlementViewAction};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub fn screen(book: &BookId, screen: &SettlementScreen) -> UiResult<Value> {
     match screen {
-        SettlementScreen::Preview { plan, id, page } => preview(plan, id.as_str(), *page),
+        SettlementScreen::Preview { plan, id, page } => preview(plan, id, *page),
         SettlementScreen::Targets {
             plan,
             events,
             id,
             page,
-        } => targets(book, plan, events, id.as_str(), *page),
+        } => targets(book, plan, events, id, *page),
         SettlementScreen::Result {
             settlement,
             events,
@@ -32,7 +35,10 @@ pub fn screen(book: &BookId, screen: &SettlementScreen) -> UiResult<Value> {
         } => result(book, settlement, events, *post, *page),
         SettlementScreen::Discarded => Ok(message(
             ja!("settlement.discarded"),
-            vec![button(ja!("menu.back_to_account"), "v1:n:account")],
+            vec![button(
+                ja!("menu.back_to_account"),
+                &MenuRoute::Account.custom_id(),
+            )],
         )),
     }
 }
@@ -119,13 +125,24 @@ fn carry_section(p: &Plan) -> UiResult<String> {
         ))
     }
 }
-pub fn preview(p: &Plan, id: &str, page: usize) -> UiResult<Value> {
+
+fn view_id(id: &SessionId, view: PlanView, page: usize) -> String {
+    SettlementRoute::View(id.clone(), SettlementViewAction::Known(view), page).custom_id()
+}
+
+pub fn preview(p: &Plan, id: &SessionId, page: usize) -> UiResult<Value> {
     if p.targets.is_empty() {
         return Ok(message_rows(
             &ja!("settlement.carry_only", carry = carry_section(p)?),
             vec![
-                vec![primary_button(ja!("settlement.recalculate"), "v1:s:new")],
-                vec![button(ja!("menu.back_to_account"), "v1:n:account")],
+                vec![primary_button(
+                    ja!("settlement.recalculate"),
+                    &SettlementRoute::New.custom_id(),
+                )],
+                vec![button(
+                    ja!("menu.back_to_account"),
+                    &MenuRoute::Account.custom_id(),
+                )],
             ],
         ));
     }
@@ -151,21 +168,24 @@ pub fn preview(p: &Plan, id: &str, page: usize) -> UiResult<Value> {
         vec![
             vec![success_button(
                 ja!("settlement.confirm"),
-                &format!("v1:s:confirm:{id}"),
+                &SettlementRoute::confirm(id).custom_id(),
             )],
             vec![
-                button(ja!("settlement.targets"), &format!("v1:s:targets:{id}:0")),
+                button(
+                    ja!("settlement.targets"),
+                    &view_id(id, PlanView::Targets, 0),
+                ),
                 button(
                     ja!("settlement.recalculate"),
-                    &format!("v1:s:recalculate:{id}"),
+                    &SettlementRoute::Recalculate(id.clone()).custom_id(),
                 ),
             ],
             vec![danger_button(
                 ja!("settlement.discard"),
-                &format!("v1:s:discard:{id}"),
+                &SettlementRoute::Discard(id.clone()).custom_id(),
             )],
         ],
-        &format!("v1:s:preview:{id}"),
+        |page| view_id(id, PlanView::Preview, page),
         page,
     );
     validate_message(&v)?;
@@ -233,7 +253,7 @@ pub fn targets(
     book: &BookId,
     p: &Plan,
     events: &[LedgerEvent],
-    id: &str,
+    id: &SessionId,
     page: usize,
 ) -> UiResult<Value> {
     let body = ja!(
@@ -247,9 +267,9 @@ pub fn targets(
         COLOR_ACCOUNTING,
         vec![vec![button(
             ja!("settlement.back_to_plan"),
-            &format!("v1:s:preview:{id}:0"),
+            &view_id(id, PlanView::Preview, 0),
         )]],
-        &format!("v1:s:targets:{id}"),
+        |page| view_id(id, PlanView::Targets, page),
         page,
     );
     validate_message(&v)?;
@@ -294,10 +314,10 @@ pub fn result(
             ],
             vec![
                 button(ja!("settlement.details_history"), "v1:e:history:0"),
-                button(ja!("menu.back_to_account"), "v1:n:account"),
+                button(ja!("menu.back_to_account"), &MenuRoute::Account.custom_id()),
             ],
         ],
-        &format!("v1:s:result:{}", r.confirmation.as_str()),
+        |page| SettlementRoute::result(&r.confirmation, page).custom_id(),
         page,
     );
     validate_message(&v)?;
@@ -333,7 +353,7 @@ pub fn public_post(r: &Settlement) -> UiResult<Value> {
         COLOR_SUCCESS,
         vec![vec![button(
             ja!("expense.detail"),
-            &format!("v1:s:result:{}:0", r.confirmation.as_str()),
+            &SettlementRoute::result(&r.confirmation, 0).custom_id(),
         )]],
     );
     validate_message(&v)?;
@@ -342,11 +362,24 @@ pub fn public_post(r: &Settlement) -> UiResult<Value> {
 
 pub mod route;
 
-pub fn problem_screen(route: &str, text: &str) -> Value {
+/// 失敗の理由。結果の表示と確定では、同じ案を見直すボタンも出す。
+pub fn problem_screen(route: &RouteResult<SettlementRoute>, text: &str) -> Value {
     use crate::discord::COLOR_DANGER;
-    let mut buttons = vec![primary_button(ja!("settlement.recalculate"), "v1:s:new")];
-    if route.starts_with("result:") || route.starts_with("confirm:") {
-        buttons.push(button(ja!("result.recheck"), &format!("v1:s:{route}")));
+    let mut buttons = vec![primary_button(
+        ja!("settlement.recalculate"),
+        &SettlementRoute::New.custom_id(),
+    )];
+    match route {
+        Ok(route @ (SettlementRoute::Result(..) | SettlementRoute::Confirm(_))) => {
+            buttons.push(button(ja!("result.recheck"), &route.custom_id()));
+        }
+        Ok(
+            SettlementRoute::New
+            | SettlementRoute::Discard(_)
+            | SettlementRoute::Recalculate(_)
+            | SettlementRoute::View(..),
+        )
+        | Err(_) => {}
     }
     embed_message(
         ja!("message.error_title"),
@@ -354,7 +387,10 @@ pub fn problem_screen(route: &str, text: &str) -> Value {
         COLOR_DANGER,
         vec![
             buttons,
-            vec![button(ja!("menu.back_to_account"), "v1:n:account")],
+            vec![button(
+                ja!("menu.back_to_account"),
+                &MenuRoute::Account.custom_id(),
+            )],
         ],
     )
 }

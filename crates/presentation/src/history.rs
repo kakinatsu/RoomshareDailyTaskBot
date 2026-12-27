@@ -9,6 +9,7 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::record::{amount_text, reason_line, receipt_label, summary_details};
+use crate::settlement::route::SettlementRoute;
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent as Event;
@@ -118,7 +119,7 @@ pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
             COLOR_ACCOUNTING
         },
         rows,
-        &format!("v1:e:detail:{id}:text"),
+        |page| format!("v1:e:detail:{id}:text:{page}"),
         page,
     );
     validate_message(&v)?;
@@ -157,7 +158,7 @@ pub fn accounting_history(history: &HistoryPage) -> UiResult<Value> {
             lines.push(ja!("settlement.history", at = seconds(r.at)));
             options.push(select_option(
                 ja!("settlement.history_option"),
-                &format!("v1:s:result:{}:0", r.confirmation.as_str()),
+                &SettlementRoute::result(&r.confirmation, 0).custom_id(),
                 &crate::settlement::history_description(&r.plan),
             ));
             continue;

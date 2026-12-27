@@ -74,7 +74,7 @@ pub fn confirmation_page(
                 &format!("v1:b:discard:{}", s.id),
             )],
         ],
-        &format!("v1:b:previewtext:{}", s.id),
+        |page| format!("v1:b:previewtext:{}:{page}", s.id),
         page,
     );
     validation::validate_message(&v)?;
@@ -120,7 +120,7 @@ pub fn end_confirmation(
                     &format!("v1:b:detail:{}", rule.get()),
                 )],
             ],
-            &format!("v1:b:endtext:{}", s.id),
+            |page| format!("v1:b:endtext:{}:{page}", s.id),
             page,
         ),
         rule,
