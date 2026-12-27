@@ -4,6 +4,15 @@ use roomshare_application::billing::BillingKind;
 use roomshare_application::ids::SessionId;
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 
+pub const LIST_PICK: &str = "v1:b:list:pick";
+pub const DETAIL_PICK: &str = "v1:b:detail:pick";
+pub const OCCURRENCES_PICK: &str = "v1:b:occurrences:pick";
+
+/// 会計履歴の「請求なし」の行の選択肢。同じ回の行が並んでも値が重ならないように、行の番号を付ける。
+pub fn history_row_value(no: BillingRuleNo, month: BillingMonth, row: usize) -> String {
+    format!("v1:b:occurrence:{}:{month}:{row}", no.get())
+}
+
 fn rule_no(text: &str) -> RouteResult<BillingRuleNo> {
     text.parse()
         .ok()
@@ -12,6 +21,9 @@ fn rule_no(text: &str) -> RouteResult<BillingRuleNo> {
 }
 fn session_id(text: &str) -> RouteResult<SessionId> {
     SessionId::parse(text).ok_or(RouteParseError::MalformedArguments)
+}
+fn session_input(text: &str) -> RouteInput<SessionId> {
+    RouteInput::parse(text, SessionId::parse)
 }
 fn rule_month(text: &str) -> RouteResult<(BillingRuleNo, BillingMonth)> {
     let (no, month) = text
@@ -30,22 +42,25 @@ pub enum BillingRoute {
     New,
     Kind(BillingKind),
     Occurrences(BillingRuleNo, usize),
-    Occurrence(BillingRuleNo, BillingMonth, usize),
+    /// ページは、長い本文を分けた画面から開くときだけ持つ。
+    Occurrence(BillingRuleNo, BillingMonth, Option<usize>),
     AmountOpen(RouteInput<SessionId>),
     Open(RouteInput<SessionId>),
-    AmountSubmit(SessionId),
+    AmountSubmit(RouteInput<SessionId>),
     Register(BillingRuleNo, BillingMonth),
     Skip(BillingRuleNo, BillingMonth, SkipSource),
-    SkipConfirm(SessionId),
-    Detail(BillingRuleNo, usize),
+    SkipConfirm(RouteInput<SessionId>),
+    /// ページは、長い本文を分けた画面から開くときだけ持つ。
+    Detail(BillingRuleNo, Option<usize>),
     End(BillingRuleNo),
-    Create(SessionId),
-    EndConfirm(SessionId),
-    Discard(SessionId),
+    Create(RouteInput<SessionId>),
+    EndConfirm(RouteInput<SessionId>),
+    Discard(RouteInput<SessionId>),
     EndPage(SessionId, usize),
     PreviewPage(SessionId, usize),
-    Resume(SessionId, DraftEditTarget),
-    Submit(SessionId),
+    Resume(SessionId),
+    Edit(SessionId, DraftEditTarget),
+    Submit(RouteInput<SessionId>),
 }
 
 impl BillingRoute {
@@ -55,13 +70,13 @@ impl BillingRoute {
             .strip_prefix("amountopen:")
             .filter(|_| kind == RouteInteractionKind::MessageComponent)
         {
-            return Ok(Self::AmountOpen(RouteInput::parse(sid, SessionId::parse)));
+            return Ok(Self::AmountOpen(session_input(sid)));
         }
         if let Some(sid) = route
             .strip_prefix("o:")
             .filter(|_| kind == RouteInteractionKind::MessageComponent)
         {
-            return Ok(Self::Open(RouteInput::parse(sid, SessionId::parse)));
+            return Ok(Self::Open(session_input(sid)));
         }
         match route {
             "quit" => return Ok(Self::Quit),
@@ -96,11 +111,13 @@ impl BillingRoute {
                     .ok_or(RouteParseError::MalformedArguments)?;
                 (
                     code,
-                    page.parse()
-                        .map_err(|_| RouteParseError::MalformedArguments)?,
+                    Some(
+                        page.parse()
+                            .map_err(|_| RouteParseError::MalformedArguments)?,
+                    ),
                 )
             } else {
-                (code, 0)
+                (code, None)
             };
             let (no, month) = rule_month(code)?;
             return Ok(Self::Occurrence(no, month, page));
@@ -109,7 +126,7 @@ impl BillingRoute {
             .strip_prefix("amountsubmit:")
             .filter(|_| kind == RouteInteractionKind::ModalSubmit)
         {
-            return Ok(Self::AmountSubmit(session_id(sid)?));
+            return Ok(Self::AmountSubmit(session_input(sid)));
         }
         if let Some(code) = route.strip_prefix("register:") {
             let (no, month) = rule_month(code)?;
@@ -128,10 +145,10 @@ impl BillingRoute {
             return Ok(Self::Skip(no, month, source));
         }
         if let Some(sid) = route.strip_prefix("skipconfirm:") {
-            return Ok(Self::SkipConfirm(session_id(sid)?));
+            return Ok(Self::SkipConfirm(session_input(sid)));
         }
         if let Some(no) = route.strip_prefix("detail:") {
-            return Ok(Self::Detail(rule_no(no)?, 0));
+            return Ok(Self::Detail(rule_no(no)?, None));
         }
         if let Some(code) = route.strip_prefix("detailtext:") {
             let (no, page) = code
@@ -139,8 +156,10 @@ impl BillingRoute {
                 .ok_or(RouteParseError::MalformedArguments)?;
             return Ok(Self::Detail(
                 rule_no(no)?,
-                page.parse()
-                    .map_err(|_| RouteParseError::MalformedArguments)?,
+                Some(
+                    page.parse()
+                        .map_err(|_| RouteParseError::MalformedArguments)?,
+                ),
             ));
         }
         if let Some(no) = route.strip_prefix("end:") {
@@ -148,9 +167,9 @@ impl BillingRoute {
         }
         let (action, code) = route.split_once(':').ok_or(RouteParseError::Unsupported)?;
         Ok(match action {
-            "create" => Self::Create(session_id(code)?),
-            "end_confirm" => Self::EndConfirm(session_id(code)?),
-            "discard" => Self::Discard(session_id(code)?),
+            "create" => Self::Create(session_input(code)),
+            "end_confirm" => Self::EndConfirm(session_input(code)),
+            "discard" => Self::Discard(session_input(code)),
             "endtext" | "previewtext" => {
                 let (sid, page) = code
                     .split_once(':')
@@ -165,22 +184,83 @@ impl BillingRoute {
                     Self::PreviewPage(sid, page)
                 }
             }
-            "schedule" => Self::Resume(session_id(code)?, DraftEditTarget::Schedule),
-            "resume" | "people" => Self::Resume(session_id(code)?, DraftEditTarget::People),
-            "m" if kind == RouteInteractionKind::ModalSubmit => Self::Submit(session_id(code)?),
+            "schedule" => Self::Edit(session_id(code)?, DraftEditTarget::Schedule),
+            "people" => Self::Edit(session_id(code)?, DraftEditTarget::People),
+            "resume" => Self::Resume(session_id(code)?),
+            "m" if kind == RouteInteractionKind::ModalSubmit => Self::Submit(session_input(code)),
             _action => return Err(RouteParseError::Unsupported),
         })
+    }
+
+    pub fn custom_id(&self) -> String {
+        match self {
+            Self::Quit => "v1:b:quit".into(),
+            Self::List(page) => format!("v1:b:list:{page}"),
+            Self::New => "v1:b:new".into(),
+            Self::Kind(BillingKind::Fixed) => "v1:b:fixed".into(),
+            Self::Kind(BillingKind::Variable) => "v1:b:variable".into(),
+            Self::Occurrences(no, page) => format!("v1:b:occurrences:{}:{page}", no.get()),
+            Self::Occurrence(no, month, None) => format!("v1:b:occurrence:{}:{month}", no.get()),
+            Self::Occurrence(no, month, Some(page)) => {
+                format!("v1:b:occurrencetext:{}:{month}:{page}", no.get())
+            }
+            Self::AmountOpen(form) => format!("v1:b:amountopen:{}", form.raw(SessionId::as_str)),
+            Self::Open(form) => format!("v1:b:o:{}", form.raw(SessionId::as_str)),
+            Self::AmountSubmit(form) => {
+                format!("v1:b:amountsubmit:{}", form.raw(SessionId::as_str))
+            }
+            Self::Register(no, month) => format!("v1:b:register:{}:{month}", no.get()),
+            Self::Skip(no, month, SkipSource::Request) => {
+                format!("v1:b:skip:{}:{month}", no.get())
+            }
+            Self::Skip(no, month, SkipSource::Detail) => {
+                format!("v1:b:skipdetail:{}:{month}", no.get())
+            }
+            Self::SkipConfirm(id) => format!("v1:b:skipconfirm:{}", id.raw(SessionId::as_str)),
+            Self::Detail(no, None) => format!("v1:b:detail:{}", no.get()),
+            Self::Detail(no, Some(page)) => format!("v1:b:detailtext:{}:{page}", no.get()),
+            Self::End(no) => format!("v1:b:end:{}", no.get()),
+            Self::Create(draft) => format!("v1:b:create:{}", draft.raw(SessionId::as_str)),
+            Self::EndConfirm(draft) => {
+                format!("v1:b:end_confirm:{}", draft.raw(SessionId::as_str))
+            }
+            Self::Discard(draft) => format!("v1:b:discard:{}", draft.raw(SessionId::as_str)),
+            Self::EndPage(draft, page) => format!("v1:b:endtext:{draft}:{page}"),
+            Self::PreviewPage(draft, page) => format!("v1:b:previewtext:{draft}:{page}"),
+            Self::Resume(draft) => format!("v1:b:resume:{draft}"),
+            Self::Edit(draft, DraftEditTarget::Schedule) => format!("v1:b:schedule:{draft}"),
+            Self::Edit(draft, DraftEditTarget::People) => format!("v1:b:people:{draft}"),
+            Self::Submit(form) => format!("v1:b:m:{}", form.raw(SessionId::as_str)),
+        }
+    }
+
+    /// 保存を書き換える確定と破棄は、本人向けの画面からだけ受ける。
+    fn is_owner_only(&self) -> bool {
+        match self {
+            Self::SkipConfirm(_) | Self::Create(_) | Self::EndConfirm(_) | Self::Discard(_) => true,
+            Self::Quit
+            | Self::List(_)
+            | Self::New
+            | Self::Kind(_)
+            | Self::Occurrences(..)
+            | Self::Occurrence(..)
+            | Self::AmountOpen(_)
+            | Self::Open(_)
+            | Self::AmountSubmit(_)
+            | Self::Register(..)
+            | Self::Skip(..)
+            | Self::Detail(..)
+            | Self::End(_)
+            | Self::EndPage(..)
+            | Self::PreviewPage(..)
+            | Self::Resume(_)
+            | Self::Edit(..)
+            | Self::Submit(_) => false,
+        }
     }
 }
 
 pub fn requires_owned(id: &str, kind: RouteInteractionKind) -> bool {
     kind == RouteInteractionKind::MessageComponent
-        && [
-            "v1:b:create:",
-            "v1:b:end_confirm:",
-            "v1:b:discard:",
-            "v1:b:skipconfirm:",
-        ]
-        .iter()
-        .any(|prefix| id.starts_with(prefix))
+        && BillingRoute::parse(id, kind).is_ok_and(|route| route.is_owner_only())
 }

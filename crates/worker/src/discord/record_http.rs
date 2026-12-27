@@ -101,10 +101,7 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
                         page,
                     ),
                     BrowseRoute::Preview(cid, page) => {
-                        let cid = match &cid {
-                            RouteInput::Valid(cid) => cid.as_str(),
-                            RouteInput::Malformed { raw } => raw.as_str(),
-                        };
+                        let cid = cid.raw(ConfirmationId::as_str);
                         ui::screen(records.preview(cid, page).await?)
                     }
                     BrowseRoute::CancelPick(sid) => ui::screen(records.pick_cancel(&sid).await?),
@@ -310,13 +307,9 @@ impl<S: AccountingStore + 'static> RecordRequest<S> {
         ctx.wait_until(async move {
             let Self { context, reply } = self;
             let delivery = context.delivery();
-            let name = match &cid {
-                RouteInput::Valid(cid) => cid.as_str(),
-                RouteInput::Malformed { raw } => raw.as_str(),
-            };
             let screen = match context
                 .records(&delivery)
-                .confirm(name)
+                .confirm(cid.raw(ConfirmationId::as_str))
                 .await
                 .map(ui::screen)
             {

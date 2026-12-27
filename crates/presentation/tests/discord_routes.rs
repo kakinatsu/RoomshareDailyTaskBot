@@ -471,7 +471,7 @@ fn ボタンとフォーム送信だけをルートの操作種別にする() {
 }
 
 #[test]
-fn 定期支払いは対象月と入力段階と戻り元を保って解析する() {
+fn 定期支払いの識別子は決まった文字列になり対象月と入力段階と戻り元を保って読める() {
     let no = BillingRuleNo::new(1).unwrap();
     let month = BillingMonth::parse("2026-11").unwrap();
     for (code, kind, expected) in [
@@ -496,12 +496,12 @@ fn 定期支払いは対象月と入力段階と戻り元を保って解析す�
         (
             "occurrence:1:2026-11".into(),
             MessageComponent,
-            B::Occurrence(no, month, 0),
+            B::Occurrence(no, month, None),
         ),
         (
             "occurrencetext:1:2026-11:3".into(),
             MessageComponent,
-            B::Occurrence(no, month, 3),
+            B::Occurrence(no, month, Some(3)),
         ),
         (
             format!("amountopen:{SID}"),
@@ -512,7 +512,7 @@ fn 定期支払いは対象月と入力段階と戻り元を保って解析す�
         (
             format!("amountsubmit:{SID}"),
             ModalSubmit,
-            B::AmountSubmit(sid()),
+            B::AmountSubmit(Valid(sid())),
         ),
         (
             "register:1:2026-11".into(),
@@ -532,21 +532,29 @@ fn 定期支払いは対象月と入力段階と戻り元を保って解析す�
         (
             format!("skipconfirm:{SID}"),
             MessageComponent,
-            B::SkipConfirm(sid()),
+            B::SkipConfirm(Valid(sid())),
         ),
-        ("detail:1".into(), MessageComponent, B::Detail(no, 0)),
-        ("detailtext:1:2".into(), MessageComponent, B::Detail(no, 2)),
+        ("detail:1".into(), MessageComponent, B::Detail(no, None)),
+        (
+            "detailtext:1:2".into(),
+            MessageComponent,
+            B::Detail(no, Some(2)),
+        ),
         ("end:1".into(), MessageComponent, B::End(no)),
-        (format!("create:{SID}"), MessageComponent, B::Create(sid())),
+        (
+            format!("create:{SID}"),
+            MessageComponent,
+            B::Create(Valid(sid())),
+        ),
         (
             format!("end_confirm:{SID}"),
             MessageComponent,
-            B::EndConfirm(sid()),
+            B::EndConfirm(Valid(sid())),
         ),
         (
             format!("discard:{SID}"),
             MessageComponent,
-            B::Discard(sid()),
+            B::Discard(Valid(sid())),
         ),
         (
             format!("endtext:{SID}:2"),
@@ -561,20 +569,31 @@ fn 定期支払いは対象月と入力段階と戻り元を保って解析す�
         (
             format!("schedule:{SID}"),
             MessageComponent,
-            B::Resume(sid(), DraftEditTarget::Schedule),
+            B::Edit(sid(), DraftEditTarget::Schedule),
         ),
-        (
-            format!("resume:{SID}"),
-            MessageComponent,
-            B::Resume(sid(), DraftEditTarget::People),
-        ),
+        (format!("resume:{SID}"), MessageComponent, B::Resume(sid())),
         (
             format!("people:{SID}"),
             MessageComponent,
-            B::Resume(sid(), DraftEditTarget::People),
+            B::Edit(sid(), DraftEditTarget::People),
         ),
-        (format!("m:{SID}"), ModalSubmit, B::Submit(sid())),
+        (format!("m:{SID}"), ModalSubmit, B::Submit(Valid(sid()))),
+        (
+            "create:broken".into(),
+            MessageComponent,
+            B::Create(Malformed {
+                raw: "broken".into(),
+            }),
+        ),
+        (
+            "m:broken".into(),
+            ModalSubmit,
+            B::Submit(Malformed {
+                raw: "broken".into(),
+            }),
+        ),
     ] {
+        assert_eq!(expected.custom_id(), format!("v1:b:{code}"));
         assert_eq!(
             B::parse(&format!("v1:b:{code}"), kind),
             Ok(expected),
@@ -862,7 +881,9 @@ fn 定期支払いの失敗は送信先ではなく同じフォームの起動�
             format!("v1:b:amountsubmit:{SID}"),
             format!("v1:b:amountopen:{SID}"),
         ),
+        ("v1:b:m:broken".into(), "v1:b:o:broken".into()),
         ("v1:b:detail:1".into(), "v1:b:detail:1".into()),
+        ("v1:b:unknown".into(), "v1:b:unknown".into()),
     ] {
         assert_eq!(
             billing::problem_screen(&id, "保存できませんでした"),
@@ -952,6 +973,7 @@ fn 定期支払いの書込みと公開精算の閲覧は操作元の条件を�
         ("v1:b:end_confirm:broken", MessageComponent, true),
         ("v1:b:discard:broken", MessageComponent, true),
         ("v1:b:skipconfirm:broken", MessageComponent, true),
+        ("v1:b:create", MessageComponent, false),
         ("v1:b:register:1:2026-11", MessageComponent, false),
         ("v1:b:create:broken", ModalSubmit, false),
     ] {

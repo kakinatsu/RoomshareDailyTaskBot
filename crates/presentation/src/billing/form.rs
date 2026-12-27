@@ -1,7 +1,9 @@
 //! 定期支払いの入力の準備とフォーム、届いた値の読み取り。
+use super::route::BillingRoute;
 use super::schedule::{format_jst_date, period};
 use super::terms::kind_label;
 use crate::amount::grouped_number;
+use crate::discord::route::{MenuRoute, RouteInput};
 use crate::discord::{button, message_rows, primary_button, validation};
 use crate::error::{Problem, UiResult};
 use crate::record;
@@ -14,10 +16,19 @@ pub fn choose_kind() -> Value {
         ja!("billing.choose_kind"),
         vec![
             vec![
-                primary_button(ja!("billing.fixed"), "v1:b:fixed"),
-                primary_button(ja!("billing.variable"), "v1:b:variable"),
+                primary_button(
+                    ja!("billing.fixed"),
+                    &BillingRoute::Kind(BillingKind::Fixed).custom_id(),
+                ),
+                primary_button(
+                    ja!("billing.variable"),
+                    &BillingRoute::Kind(BillingKind::Variable).custom_id(),
+                ),
             ],
-            vec![button(ja!("menu.back_to_account"), "v1:n:account")],
+            vec![button(
+                ja!("menu.back_to_account"),
+                &MenuRoute::Account.custom_id(),
+            )],
         ],
     )
 }
@@ -78,7 +89,7 @@ pub fn ready(s: &BillingSession) -> Value {
                 BillingKind::Variable => ja!("billing.ready.schedule_variable").into(),
             },
             ja!("billing.open_schedule"),
-            button(ja!("menu.back_to_account"), "v1:n:account"),
+            button(ja!("menu.back_to_account"), &MenuRoute::Account.custom_id()),
         ),
         BillingStage::People => (
             ja!(
@@ -87,7 +98,7 @@ pub fn ready(s: &BillingSession) -> Value {
                 summary = ready_schedule_summary(&s.input)
             ),
             ja!("billing.open_people"),
-            button(ja!("menu.back_to_account"), "v1:n:account"),
+            button(ja!("menu.back_to_account"), &MenuRoute::Account.custom_id()),
         ),
         BillingStage::Ratio => (
             ja!(
@@ -96,7 +107,7 @@ pub fn ready(s: &BillingSession) -> Value {
                 summary = ready_title_summary(&s.input)
             ),
             ja!("expense.ratio_input"),
-            button(ja!("menu.back_to_account"), "v1:n:account"),
+            button(ja!("menu.back_to_account"), &MenuRoute::Account.custom_id()),
         ),
         BillingStage::Amounts => (
             ja!(
@@ -105,7 +116,7 @@ pub fn ready(s: &BillingSession) -> Value {
                 summary = ready_title_summary(&s.input)
             ),
             ja!("expense.amounts_input"),
-            button(ja!("menu.back_to_account"), "v1:n:account"),
+            button(ja!("menu.back_to_account"), &MenuRoute::Account.custom_id()),
         ),
         BillingStage::End(no) => {
             let title = s.input.expense.title.replace(['\r', '\n'], " ");
@@ -119,7 +130,7 @@ pub fn ready(s: &BillingSession) -> Value {
                 ja!("billing.open_end"),
                 button(
                     ja!("change.back_detail"),
-                    &format!("v1:b:detail:{}", no.get()),
+                    &BillingRoute::Detail(no, None).custom_id(),
                 ),
             )
         }
@@ -127,7 +138,10 @@ pub fn ready(s: &BillingSession) -> Value {
     message_rows(
         &content,
         vec![
-            vec![primary_button(open_label, &format!("v1:b:o:{}", s.id))],
+            vec![primary_button(
+                open_label,
+                &BillingRoute::Open(RouteInput::Valid(s.id.clone())).custom_id(),
+            )],
             vec![back_button],
         ],
     )
@@ -226,7 +240,8 @@ pub fn modal(s: &BillingSession) -> UiResult<Value> {
                     .cloned()
                     .collect::<Vec<_>>());
             }
-            modal["custom_id"] = json!(format!("v1:b:m:{}", s.id));
+            modal["custom_id"] =
+                json!(BillingRoute::Submit(RouteInput::Valid(s.id.clone())).custom_id());
             if s.stage == BillingStage::People {
                 modal["title"] = json!(ja!("billing.modal.people"));
             }
@@ -248,7 +263,7 @@ pub fn modal(s: &BillingSession) -> UiResult<Value> {
         | BillingStage::Confirm
         | BillingStage::EndConfirm(..) => ja!("billing.modal.schedule"),
     };
-    let v = json!({"custom_id":format!("v1:b:m:{}",s.id),"title":modal_title,"components":fields});
+    let v = json!({"custom_id":BillingRoute::Submit(RouteInput::Valid(s.id.clone())).custom_id(),"title":modal_title,"components":fields});
     validation::validate_modal(&v)?;
     Ok(v)
 }
@@ -299,7 +314,7 @@ pub fn amount_modal(s: &FormSession) -> UiResult<Value> {
             return Err(Problem::Ui(ja!("confirmation.mismatch")))
         }
     };
-    let v = json!({"custom_id":format!("v1:b:amountsubmit:{}",s.id),"title":ja!("billing.register_amount"),"components":[field(ja!("expense.field.amount"),"amount",value,100,Some(ja!("billing.amount_example")))]});
+    let v = json!({"custom_id":BillingRoute::AmountSubmit(RouteInput::Valid(s.id.clone())).custom_id(),"title":ja!("billing.register_amount"),"components":[field(ja!("expense.field.amount"),"amount",value,100,Some(ja!("billing.amount_example")))]});
     validation::validate_modal(&v)?;
     Ok(v)
 }

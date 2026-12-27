@@ -7,7 +7,7 @@ use crate::{
 };
 use roomshare_application::billing::flow::{
     AmountOpening, AmountSubmission, BillingFrontend, BillingRuntime, BillingScope,
-    BillingSessionKind, Billings, ScheduleInput,
+    BillingSessionKind, Billings, DraftEditTarget, ScheduleInput,
 };
 use roomshare_application::billing::*;
 use roomshare_application::ids::{IdUnavailable, SessionId};
@@ -16,7 +16,7 @@ use roomshare_application::record::{AppResult, FormSession, RecordForm};
 use roomshare_domain::time::Timestamp;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::billing::route::BillingRoute;
-use roomshare_presentation::discord::route::RouteInteractionKind;
+use roomshare_presentation::discord::route::{RouteInput, RouteInteractionKind};
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use serde_json::{json, Value};
@@ -125,7 +125,7 @@ pub(crate) async fn respond(
         };
         let result = async {
             match billings(&store, &delivery, scope)
-                .open_amount(&sid.into_result().map_err(|_| view::unavailable())?)
+                .open_amount(&readable(sid)?)
                 .await?
             {
                 AmountOpening::Modal(form) => {
@@ -149,7 +149,7 @@ pub(crate) async fn respond(
         };
         let result = async {
             let s = billings(&store, &delivery, scope)
-                .open_session(&sid.into_result().map_err(|_| view::unavailable())?)
+                .open_session(&readable(sid)?)
                 .await?;
             view::modal(&s)
         }
@@ -176,6 +176,10 @@ pub(crate) async fn respond(
     Response::from_json(&interaction::callback(if owned { 6 } else { 5 }, json!({})))
 }
 
+fn readable(input: RouteInput<SessionId>) -> UiResult<SessionId> {
+    input.into_result().map_err(|_| view::unavailable())
+}
+
 async fn work(
     store: &impl AccountingStore,
     route: &str,
@@ -197,9 +201,10 @@ async fn work(
         BillingRoute::Kind(kind) => flow.start_kind(kind).await?,
         BillingRoute::Occurrences(no, page) => flow.occurrences(no, page).await?,
         BillingRoute::Occurrence(no, month, page) => {
-            flow.occurrence_detail(no, month, page).await?
+            flow.occurrence_detail(no, month, page.unwrap_or(0)).await?
         }
         BillingRoute::AmountSubmit(sid) => {
+            let sid = readable(sid)?;
             let amount = view::texts(data, &["amount"])?
                 .into_iter()
                 .next()
@@ -224,17 +229,19 @@ async fn work(
         }
         BillingRoute::Register(no, month) => flow.start_registration(no, month).await?,
         BillingRoute::Skip(no, month, source) => flow.start_skip(no, month, source).await?,
-        BillingRoute::SkipConfirm(sid) => flow.confirm_skip(&sid).await?,
-        BillingRoute::Detail(no, page) => flow.detail(no, page).await?,
+        BillingRoute::SkipConfirm(sid) => flow.confirm_skip(&readable(sid)?).await?,
+        BillingRoute::Detail(no, page) => flow.detail(no, page.unwrap_or(0)).await?,
         BillingRoute::End(no) => flow.start_end(no).await?,
-        BillingRoute::Create(sid) => flow.create(&sid).await?,
-        BillingRoute::EndConfirm(sid) => flow.confirm_end(&sid).await?,
-        BillingRoute::Discard(sid) => flow.discard(&sid).await?,
+        BillingRoute::Create(sid) => flow.create(&readable(sid)?).await?,
+        BillingRoute::EndConfirm(sid) => flow.confirm_end(&readable(sid)?).await?,
+        BillingRoute::Discard(sid) => flow.discard(&readable(sid)?).await?,
         BillingRoute::EndPage(sid, page) => flow.end_page(&sid, page).await?,
         BillingRoute::PreviewPage(sid, page) => flow.preview_page(&sid, page).await?,
-        BillingRoute::Resume(sid, target) => flow.resume_draft(&sid, target).await?,
+        BillingRoute::Resume(sid) => flow.resume_draft(&sid, DraftEditTarget::People).await?,
+        BillingRoute::Edit(sid, target) => flow.resume_draft(&sid, target).await?,
         BillingRoute::Open(..) | BillingRoute::AmountOpen(..) => return Err(view::unavailable()),
         BillingRoute::Submit(sid) => {
+            let sid = readable(sid)?;
             let session = flow.open_session(&sid).await?;
             match session.stage {
                 BillingStage::End(_) => {

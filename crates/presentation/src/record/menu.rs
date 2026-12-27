@@ -1,4 +1,5 @@
 use super::route::{prepare_id, BrowseRoute};
+use crate::billing::route::BillingRoute;
 use crate::discord::route::MenuRoute;
 use crate::discord::{button, message_rows, primary_button};
 use crate::task::route::TaskEntry;
@@ -33,7 +34,10 @@ pub fn account() -> Value {
                 primary_button(ja!("menu.balances"), &BrowseRoute::Balances.custom_id()),
             ],
             vec![
-                button(ja!("billing.list_title"), "v1:b:list:0"),
+                button(
+                    ja!("billing.list_title"),
+                    &BillingRoute::List(0).custom_id(),
+                ),
                 button(
                     ja!("accounting.history"),
                     &BrowseRoute::History(0).custom_id(),

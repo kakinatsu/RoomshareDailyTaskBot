@@ -1,14 +1,21 @@
 //! 請求回の一覧と詳細、請求なし。
+use super::route::{BillingRoute, OCCURRENCES_PICK};
 use super::rule::{option, paged_title, with_rule_id};
 use super::schedule::{format_jst_datetime, occurrence_period, plan};
+use crate::discord::route::RouteInput;
 use crate::discord::{
     button, danger_button, embed_message, paged_embed_message, primary_button, select_menu,
     COLOR_ACCOUNTING, COLOR_CONFIRM, COLOR_DANGER, COLOR_MUTED, COLOR_SUCCESS,
 };
 use crate::error::{Problem, UiResult};
-use roomshare_application::billing::flow::OccurrenceBlock;
+use crate::record::route::{prepare_id, BrowseRoute, RecordDetailView};
+use roomshare_application::billing::flow::{OccurrenceBlock, SkipSource};
 use roomshare_application::billing::*;
+use roomshare_application::ids::SessionId;
+use roomshare_application::record::flow::Entry;
 use roomshare_domain::billing::*;
+use roomshare_domain::change::ChangeIntent;
+use roomshare_domain::ledger::RecordKey;
 use serde_json::Value;
 
 pub fn occurrence_buttons(
@@ -20,17 +27,21 @@ pub fn occurrence_buttons(
     if allow_registration {
         buttons.push(primary_button(
             ja!("billing.register_amount"),
-            &format!("v1:b:register:{}:{}", o.rule.get(), o.month),
+            &BillingRoute::Register(o.rule, o.month).custom_id(),
         ));
     }
     buttons.push(button(
         ja!("billing.skip"),
-        &format!(
-            "v1:b:{}:{}:{}",
-            if detail { "skipdetail" } else { "skip" },
-            o.rule.get(),
-            o.month
-        ),
+        &BillingRoute::Skip(
+            o.rule,
+            o.month,
+            if detail {
+                SkipSource::Detail
+            } else {
+                SkipSource::Request
+            },
+        )
+        .custom_id(),
     ));
     buttons
 }
@@ -38,7 +49,7 @@ pub fn occurrence_buttons(
 pub fn skip_confirmation(
     rule: &BillingRule,
     o: BillingOccurrence,
-    id: &str,
+    id: &SessionId,
     detail: bool,
 ) -> UiResult<Value> {
     let at = rule
@@ -60,7 +71,7 @@ pub fn skip_confirmation(
             vec![
                 vec![danger_button(
                     ja!("billing.confirm_skip"),
-                    &format!("v1:b:skipconfirm:{id}"),
+                    &BillingRoute::SkipConfirm(RouteInput::Valid(id.clone())).custom_id(),
                 )],
                 vec![button(
                     if detail {
@@ -69,10 +80,11 @@ pub fn skip_confirmation(
                         ja!("billing.quit")
                     },
                     &if detail {
-                        format!("v1:b:occurrence:{}:{}", o.rule.get(), o.month)
+                        BillingRoute::Occurrence(o.rule, o.month, None)
                     } else {
-                        "v1:b:quit".into()
-                    },
+                        BillingRoute::Quit
+                    }
+                    .custom_id(),
                 )],
             ],
         ),
@@ -108,7 +120,7 @@ pub fn occurrences(
         ));
         options.push(option(
             &period,
-            &format!("v1:b:occurrence:{}:{}", no.get(), o.month),
+            &BillingRoute::Occurrence(no, o.month, None).custom_id(),
             state_text(*state),
         ));
     }
@@ -119,24 +131,24 @@ pub fn occurrences(
     if page > 0 {
         navigation.push(button(
             ja!("change.previous"),
-            &format!("v1:b:occurrences:{}:{}", no.get(), page - 1),
+            &BillingRoute::Occurrences(no, page - 1).custom_id(),
         ));
     }
     if (page + 1) * 5 < total {
         navigation.push(button(
             ja!("change.next"),
-            &format!("v1:b:occurrences:{}:{}", no.get(), page + 1),
+            &BillingRoute::Occurrences(no, page + 1).custom_id(),
         ));
     }
     navigation.push(button(
         ja!("billing.back"),
-        &format!("v1:b:detail:{}", no.get()),
+        &BillingRoute::Detail(no, None).custom_id(),
     ));
     let selection = if options.is_empty() {
         vec![]
     } else {
         vec![select_menu(
-            "v1:b:occurrences:pick",
+            OCCURRENCES_PICK,
             ja!("billing.occurrences_placeholder"),
             options,
         )]
@@ -161,7 +173,7 @@ pub fn occurrence_detail(
     rule: &BillingRule,
     o: BillingOccurrence,
     state: OccurrenceState,
-    key: Option<&str>,
+    record: Option<&RecordKey>,
     page: usize,
 ) -> UiResult<Value> {
     let scheduled = rule
@@ -174,16 +186,19 @@ pub fn occurrence_detail(
     if state == OccurrenceState::Pending && rule.ending.is_none_or(|last| o.month <= last) {
         primary.push(primary_button(
             ja!("billing.register_amount"),
-            &format!("v1:b:register:{}:{}", o.rule.get(), o.month),
+            &BillingRoute::Register(o.rule, o.month).custom_id(),
         ));
     }
-    if let Some(key) = key {
-        primary.push(button(ja!("expense.detail"), &format!("v1:e:detail:{key}")));
+    if let Some(record) = record {
+        primary.push(button(
+            ja!("expense.detail"),
+            &BrowseRoute::detail(record, RecordDetailView::Top).custom_id(),
+        ));
     }
     let skip = if state.allows_skip() {
         vec![danger_button(
             ja!("billing.skip"),
-            &format!("v1:b:skipdetail:{}:{}", o.rule.get(), o.month),
+            &BillingRoute::Skip(o.rule, o.month, SkipSource::Detail).custom_id(),
         )]
     } else {
         vec![]
@@ -217,10 +232,10 @@ pub fn occurrence_detail(
                 skip,
                 vec![button(
                     ja!("billing.back"),
-                    &format!("v1:b:detail:{}", o.rule.get()),
+                    &BillingRoute::Detail(o.rule, None).custom_id(),
                 )],
             ],
-            |page| format!("v1:b:occurrencetext:{}:{}:{page}", o.rule.get(), o.month),
+            |page| BillingRoute::Occurrence(o.rule, o.month, Some(page)).custom_id(),
             page,
         ),
         rule.no,
@@ -236,11 +251,11 @@ pub fn blocked(block: &OccurrenceBlock) -> UiResult<Value> {
             vec![
                 vec![button(
                     ja!("expense.detail"),
-                    &format!("v1:e:detail:{}", record.as_str()),
+                    &BrowseRoute::detail(record, RecordDetailView::Top).custom_id(),
                 )],
                 vec![danger_button(
                     ja!("change.cancel"),
-                    &format!("v1:r:change:{}:cancel", record.as_str()),
+                    &prepare_id(&Entry::Change(record.clone(), ChangeIntent::Cancel)),
                 )],
             ],
         ),
@@ -256,7 +271,7 @@ pub fn blocked(block: &OccurrenceBlock) -> UiResult<Value> {
             COLOR_CONFIRM,
             vec![vec![button(
                 ja!("expense.detail"),
-                &format!("v1:b:detail:{}", rule.get()),
+                &BillingRoute::Detail(*rule, None).custom_id(),
             )]],
         ),
         OccurrenceBlock::Ended { occurrence, last } => {

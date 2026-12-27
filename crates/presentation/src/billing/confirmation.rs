@@ -1,12 +1,15 @@
 //! 定期支払いの作成と終了の確認。
+use super::route::BillingRoute;
 use super::rule::with_rule_id;
 use super::schedule::{format_run_date, period};
 use super::terms::{kind_label, terms_summary};
+use crate::discord::route::RouteInput;
 use crate::discord::{
     button, danger_button, paged_embed_message, success_button, validation, COLOR_CONFIRM,
     COLOR_DANGER,
 };
 use crate::error::{Problem, UiResult};
+use roomshare_application::billing::flow::DraftEditTarget;
 use roomshare_application::billing::*;
 use roomshare_domain::billing::*;
 use serde_json::Value;
@@ -61,21 +64,24 @@ pub fn confirmation_page(
         vec![
             vec![success_button(
                 ja!("billing.create"),
-                &format!("v1:b:create:{}", s.id),
+                &BillingRoute::Create(RouteInput::Valid(s.id.clone())).custom_id(),
             )],
             vec![
                 button(
                     ja!("billing.edit_schedule"),
-                    &format!("v1:b:schedule:{}", s.id),
+                    &BillingRoute::Edit(s.id.clone(), DraftEditTarget::Schedule).custom_id(),
                 ),
-                button(ja!("expense.edit"), &format!("v1:b:people:{}", s.id)),
+                button(
+                    ja!("expense.edit"),
+                    &BillingRoute::Edit(s.id.clone(), DraftEditTarget::People).custom_id(),
+                ),
             ],
             vec![danger_button(
                 ja!("draft.discard"),
-                &format!("v1:b:discard:{}", s.id),
+                &BillingRoute::Discard(RouteInput::Valid(s.id.clone())).custom_id(),
             )],
         ],
-        |page| format!("v1:b:previewtext:{}:{page}", s.id),
+        |page| BillingRoute::PreviewPage(s.id.clone(), page).custom_id(),
         page,
     );
     validation::validate_message(&v)?;
@@ -115,14 +121,14 @@ pub fn end_confirmation(
             vec![
                 vec![danger_button(
                     ja!("billing.confirm_end"),
-                    &format!("v1:b:end_confirm:{}", s.id),
+                    &BillingRoute::EndConfirm(RouteInput::Valid(s.id.clone())).custom_id(),
                 )],
                 vec![button(
                     ja!("billing.back"),
-                    &format!("v1:b:detail:{}", rule.get()),
+                    &BillingRoute::Detail(rule, None).custom_id(),
                 )],
             ],
-            |page| format!("v1:b:endtext:{}:{page}", s.id),
+            |page| BillingRoute::EndPage(s.id.clone(), page).custom_id(),
             page,
         ),
         rule,
