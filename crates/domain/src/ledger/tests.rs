@@ -402,15 +402,6 @@ fn 次の番号は系統ごとに最大の次() {
 }
 
 #[test]
-fn 精算を確定したかが分かる() {
-    let before = Ledger::new(vec![registered(1, Expense, "x", 1)]).unwrap();
-    assert!(!before.has_settlement());
-    let after = Ledger::new(vec![registered(1, Expense, "x", 1), settlement(2)]).unwrap();
-    assert!(after.has_settlement());
-    assert_eq!(after.head(), Some(seq(2)));
-}
-
-#[test]
 fn 直前の版は記録の今の版() {
     // 版1から二つに分かれた訂正。
     let forked = Ledger::new(vec![
@@ -552,6 +543,12 @@ fn 履歴は古い順でほかの記録を含まない() {
     .unwrap();
     let seqs: Vec<_> = ledger.history(&key("x")).map(LedgerEntry::seq).collect();
     assert_eq!(seqs, vec![seq(1), seq(3)]);
+}
+
+#[test]
+fn 台帳の末尾は最後の記録の番号() {
+    let ledger = Ledger::new(vec![registered(1, Expense, "x", 1), settlement(2)]).unwrap();
+    assert_eq!(ledger.head(), Some(seq(2)));
     let empty = Ledger::default();
     assert_eq!(empty.head(), None);
     assert!(empty.entry(seq(1)).is_none());

@@ -226,7 +226,6 @@
   "change.full_refund": "全額返金",
   "change.other": "その他",
   "change.cancel_choice": "取消の理由を選んでください。",
-  "change.confirmation": "{kind}の確認 {id}{reason}\n\n{body}",
   "change.cancel_after": "取消済み（有効な立替なし）",
   "change.reason_line": "\n理由：{reason}",
   "change.delta_line": "> {name}：{delta}",

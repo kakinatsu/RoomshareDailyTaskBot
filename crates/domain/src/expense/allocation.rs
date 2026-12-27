@@ -64,13 +64,6 @@ impl AllocationSpec {
         parse_yen_input(value)
     }
 
-    pub fn equal_members(&self) -> Option<&[MemberId]> {
-        match &self.0 {
-            Allocation::Equal(members) => Some(members),
-            Allocation::Ratio(_) | Allocation::Amounts(_) => None,
-        }
-    }
-
     pub fn ratio_weights(&self) -> Option<&BTreeMap<MemberId, ExactAmount>> {
         match &self.0 {
             Allocation::Ratio(weights) => Some(weights),

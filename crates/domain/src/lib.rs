@@ -40,8 +40,7 @@ pub use ledger::{
     LedgerEvent, ManualBalanceAdjustment, Reason, RecordedEvent,
 };
 pub use settlement::{
-    SettlementCheckpoint, SettlementDetails, SettlementPlan, SettlementReceipt, SettlementTarget,
-    SettlementTransfer,
+    SettlementDetails, SettlementPlan, SettlementReceipt, SettlementTarget, SettlementTransfer,
 };
 pub use value::{
     Actor, BookId, ExactAmount, MemberId, OperationId, PositiveYen, RecordId, SettlementId,

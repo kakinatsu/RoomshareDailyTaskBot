@@ -42,10 +42,6 @@ impl MemberNo {
         MemberId::from_number(self.0)
     }
 
-    pub fn from_member_id(id: &MemberId) -> Option<Self> {
-        Self::parse(id.as_str())
-    }
-
     fn next(self) -> Option<Self> {
         self.get().checked_add(1).and_then(Self::new)
     }

@@ -29,5 +29,4 @@ pub enum AccountingError {
     InvalidSettlementTargets,
     InvalidSettlementTransfer,
     InvalidSettlementBalances,
-    InvalidCheckpoint,
 }

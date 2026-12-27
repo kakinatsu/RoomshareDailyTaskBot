@@ -396,6 +396,12 @@ fn a_correction_cannot_swap_people_or_change_the_origin_but_can_change_the_amoun
         check(&swapped).unwrap_err().text(),
         text("adjustment.fixed_terms")
     );
+    let mut only_decrease = input("100");
+    adj(&mut only_decrease).form.decrease = "M-3".into();
+    assert_eq!(
+        check(&only_decrease).unwrap_err().text(),
+        text("adjustment.fixed_terms")
+    );
     let mut origin = input("100");
     adj(&mut origin).reference = Some(Reference {
         target: ReferenceTarget::Record(RecordFamily::Expense, no(1)),

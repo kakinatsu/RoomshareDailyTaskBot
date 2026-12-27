@@ -119,13 +119,5 @@ pub fn checkpoint_balances(
     let guild = rows.first().map_or("guild", |r| r.guild.as_str());
     settlement::checkpoint_balances(&book(guild)?, &decode_in(guild, rows)?)
 }
-pub fn balances_from_checkpoint(
-    rows: &[Event],
-    through: roomshare_domain::revision::EventSeq,
-    carry: &[(MemberId, ExactAmount)],
-) -> AppResult<std::collections::BTreeMap<MemberId, ExactAmount>> {
-    let guild = rows.first().map_or("guild", |r| r.guild.as_str());
-    settlement::balances_from_checkpoint(&book(guild)?, &decode_in(guild, rows)?, through, carry)
-}
 /// 試験で記録する人。
 pub const ACTOR: &str = "1001";

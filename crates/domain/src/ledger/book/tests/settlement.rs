@@ -15,22 +15,32 @@ fn add_expense(state: &mut BookState, terms: ExpenseTerms) {
         .unwrap();
 }
 
+pub(super) fn confirm(
+    state: &mut BookState,
+    meta: EventMeta,
+    id: SettlementId,
+    details: SettlementDetails,
+) -> Result<(), AccountingError> {
+    state.append(
+        meta,
+        EventKind::SettlementConfirmed {
+            id,
+            details: Box::new(details),
+        },
+    )
+}
+
 pub(super) fn close(state: &mut BookState, n: u64) {
-    let plan = state.plan_settlement().unwrap();
-    state
-        .confirm_settlement(
-            meta(EventSeq::after(state.last_sequence()).unwrap().get()),
-            settlement_id(n),
-            &plan,
-        )
-        .unwrap();
+    let details = ready(state);
+    let next = EventSeq::after(state.last_sequence()).unwrap().get();
+    confirm(state, meta(next), settlement_id(n), details).unwrap();
 }
 
 fn transfer(sender: u64, receiver: u64, amount: i64) -> SettlementTransfer {
     SettlementTransfer::new(member(sender), member(receiver), yen(amount)).unwrap()
 }
 
-fn ready(state: &BookState) -> SettlementDetails {
+pub(super) fn ready(state: &BookState) -> SettlementDetails {
     let SettlementPlan::Ready(details) = state.plan_settlement().unwrap() else {
         panic!("expected business events to close");
     };
@@ -104,7 +114,7 @@ fn zero_delta_correction_invalidates_the_plan_without_changing_balances() {
     let mut state = BookState::new(book(), members()).unwrap();
     add_expense(&mut state, equal_two(1200));
     let before = state.clone();
-    let plan = state.plan_settlement().unwrap();
+    let details = ready(&state);
     assert_eq!(state, before);
 
     state
@@ -113,7 +123,7 @@ fn zero_delta_correction_invalidates_the_plan_without_changing_balances() {
     assert_eq!(state.balances(), before.balances());
     let after = state.clone();
     assert_eq!(
-        state.confirm_settlement(meta(3), settlement_id(1), &plan),
+        confirm(&mut state, meta(3), settlement_id(1), details),
         Err(AccountingError::StaleSettlementPlan)
     );
     assert_eq!(state, after);
@@ -127,31 +137,17 @@ fn zero_delta_correction_invalidates_the_plan_without_changing_balances() {
 }
 
 #[test]
-fn checkpoint_resume_matches_full_replay_with_prior_references() {
+fn replay_continues_from_the_carry_with_references_to_closed_records() {
     let mut state = BookState::new(book(), members()).unwrap();
     add_expense(&mut state, equal_two(1201));
     close(&mut state, 1);
-    let base = state.clone();
-    let checkpoint = base.latest_checkpoint().unwrap();
-    assert_eq!(checkpoint.through, EventSeq::new(2).unwrap());
-    assert_eq!(
-        checkpoint.balances,
-        Vec::from_iter(two_party(q(1, 2), q(-1, 2)))
-    );
+    assert_eq!(state.balances(), &three_party(q(1, 2), q(-1, 2), q(0, 1)));
 
     add_expense(&mut state, equal_two(200));
     assert_eq!(
         state.balances(),
         &three_party(q(201, 2), q(-201, 2), q(0, 1))
     );
-    let after_expense = base
-        .clone()
-        .resume_from_checkpoint(
-            &checkpoint,
-            state.events()[2..].iter().map(RecordedEvent::from),
-        )
-        .unwrap();
-    assert_eq!(after_expense, state);
 
     state
         .append(meta(4), correction(1, 1, equal_two(1001)))
@@ -168,27 +164,19 @@ fn checkpoint_resume_matches_full_replay_with_prior_references() {
         )
         .unwrap();
     close(&mut state, 2);
-    let resumed = base
-        .resume_from_checkpoint(
-            &checkpoint,
-            state.events()[2..].iter().map(RecordedEvent::from),
-        )
-        .unwrap();
-    let replayed = BookState::audit(
+    let replayed = BookState::replay(
         book(),
         members(),
         state.events().iter().map(RecordedEvent::from),
-        [checkpoint, state.latest_checkpoint().unwrap()],
     )
     .unwrap();
-    assert_eq!(resumed, replayed);
-    assert_eq!(resumed, state);
+    assert_eq!(replayed, state);
     assert_eq!(
-        resumed.assigned_settlement(&record(1)),
+        replayed.assigned_settlement(&record(1)),
         Some(&settlement_id(1))
     );
     assert_eq!(
-        resumed.assigned_settlement(&record(4)),
+        replayed.assigned_settlement(&record(4)),
         Some(&settlement_id(2))
     );
 }
@@ -197,6 +185,7 @@ fn checkpoint_resume_matches_full_replay_with_prior_references() {
 fn zero_transfers_still_close_business_events() {
     let mut state = BookState::new(book(), members()).unwrap();
     add_expense(&mut state, equal_two(1));
+    let closed = ready(&state);
     close(&mut state, 1);
     let receipt = state.settlement(&settlement_id(1)).unwrap();
     assert!(receipt.details.transfers.is_empty());
@@ -210,7 +199,7 @@ fn zero_transfers_still_close_business_events() {
         SettlementPlan::CarryOnly(two_party(q(1, 2), q(-1, 2)))
     );
     assert_eq!(
-        state.confirm_settlement(meta(3), settlement_id(2), &plan),
+        confirm(&mut state, meta(3), settlement_id(2), closed),
         Err(AccountingError::NoSettlementTargets)
     );
 
@@ -421,11 +410,10 @@ fn historic_tie_preserves_the_saved_recipient_and_carry() {
     );
     assert_eq!(state, before);
     state.apply(old).unwrap();
-    let replayed = BookState::audit(
+    let replayed = BookState::replay(
         book(),
         members(),
         state.events().iter().map(RecordedEvent::from),
-        [state.latest_checkpoint().unwrap()],
     )
     .unwrap();
     let receipt = replayed.settlement(&settlement_id(1)).unwrap();
@@ -444,8 +432,9 @@ fn historic_carry_alone_cannot_start_a_new_settlement() {
         ExpenseTerms::new(yen(1), member(1), allocation).unwrap(),
     );
     let carry = two_party(q(-3, 4), q(3, 4));
+    let closed = ready(&state);
     let old = historical_close(
-        ready(&state),
+        closed.clone(),
         vec![transfer(2, 1, 1)],
         carry.clone(),
         two_party(q(-1, 1), q(1, 1)),
@@ -455,7 +444,7 @@ fn historic_carry_alone_cannot_start_a_new_settlement() {
     assert_eq!(plan, SettlementPlan::CarryOnly(carry));
     let before = state.clone();
     assert_eq!(
-        state.confirm_settlement(meta(3), settlement_id(2), &plan),
+        confirm(&mut state, meta(3), settlement_id(2), closed),
         Err(AccountingError::NoSettlementTargets)
     );
     assert_eq!(state, before);
@@ -582,50 +571,17 @@ fn replay_rejects_invalid_closings_without_mutating_projections() {
 }
 
 #[test]
-fn audit_rejects_checkpoint_corruption_and_locally_consistent_history_tampering() {
+fn replay_rejects_a_closing_whose_saved_balances_agree_only_with_each_other() {
     let mut state = BookState::new(book(), members()).unwrap();
     add_expense(&mut state, equal_two(1201));
     close(&mut state, 1);
-    let checkpoint = state.latest_checkpoint().unwrap();
-    let changed_balance = Vec::from_iter(two_party(q(3, 4), q(-3, 4)));
-    let records = || state.events().iter().map(RecordedEvent::from);
-    for bad in [
-        SettlementCheckpoint {
-            through: EventSeq::FIRST,
-            ..checkpoint.clone()
-        },
-        SettlementCheckpoint {
-            settlement_id: settlement_id(2),
-            ..checkpoint.clone()
-        },
-        SettlementCheckpoint {
-            balances: changed_balance.clone(),
-            ..checkpoint.clone()
-        },
-    ] {
-        assert_eq!(
-            state.clone().resume_from_checkpoint(&bad, []),
-            Err(AccountingError::InvalidCheckpoint)
-        );
-        assert_eq!(
-            BookState::audit(book(), members(), records(), [bad]),
-            Err(AccountingError::InvalidCheckpoint)
-        );
-    }
-    assert_eq!(
-        BookState::audit(book(), members(), records(), []),
-        Err(AccountingError::InvalidCheckpoint)
-    );
-    let mut events: Vec<_> = records().collect();
+    let mut events: Vec<_> = state.events().iter().map(RecordedEvent::from).collect();
+    // 前残高 600³⁄₄ 円から 600 円を送ると繰越 ³⁄₄ 円。精算の中ではつり合うが、立替の残高 600¹⁄₂ 円と違う。
     let details = recorded_details(&mut events[1]);
     details.before = Vec::from_iter(two_party(q(2403, 4), q(-2403, 4)));
-    details.carry = changed_balance.clone();
-    let bad = SettlementCheckpoint {
-        balances: changed_balance,
-        ..checkpoint
-    };
+    details.carry = Vec::from_iter(two_party(q(3, 4), q(-3, 4)));
     assert_eq!(
-        BookState::audit(book(), members(), events, [bad]),
+        BookState::replay(book(), members(), events),
         Err(AccountingError::InvalidSettlementBalances)
     );
 }

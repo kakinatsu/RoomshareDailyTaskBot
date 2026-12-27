@@ -4,8 +4,7 @@ mod plan;
 
 pub(crate) use plan::{calculate, check_carry, transfer_delta, CURRENT_RULES};
 pub use plan::{
-    SettlementCheckpoint, SettlementDetails, SettlementPlan, SettlementReceipt, SettlementTarget,
-    SettlementTransfer,
+    SettlementDetails, SettlementPlan, SettlementReceipt, SettlementTarget, SettlementTransfer,
 };
 
 use crate::member::DiscordUserId;

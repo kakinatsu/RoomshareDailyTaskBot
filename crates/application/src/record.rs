@@ -16,9 +16,7 @@ use roomshare_domain::ledger::{RecordFamily, RecordKey, RecordNo, RecordStep};
 use roomshare_domain::member::{DiscordUserId, DisplayName, Participation};
 use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
-use roomshare_domain::{
-    ExactAmount, ExpenseTerms, ManualBalanceAdjustment, MemberId, SettlementId,
-};
+use roomshare_domain::{ExactAmount, MemberId, SettlementId};
 
 pub type AppResult<T> = Result<T, AppError>;
 
@@ -878,16 +876,6 @@ pub fn change_delta(before: &Preview, after: &Preview, intent: ChangeIntent) -> 
     roomshare_domain::change::change_delta(pairs(&before), after)
         .into_iter()
         .collect()
-}
-
-/// 立替の入力を、支払と配分の条件にする。
-pub fn expense_terms(form: &ExpenseForm) -> AppResult<ExpenseTerms> {
-    form.terms().map_err(AppError::from)
-}
-
-/// 残高調整の入力を確かめ、会計ドメインの条件にする。
-pub fn adjustment_terms(form: &AdjustmentForm) -> AppResult<ManualBalanceAdjustment> {
-    Ok(validate_adjustment(form)?.terms().clone())
 }
 
 pub mod delivery;

@@ -18,12 +18,12 @@ use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
-use roomshare_domain::{ExactAmount, SettlementId};
+use roomshare_domain::SettlementId;
 use roomshare_persistence::settlement::fixtures::{settlement_from_json, settlement_json};
 use roomshare_presentation::settlement as settlement_ui;
 
 mod settlements {
-    pub use super::common::{balances_from_checkpoint, checkpoint_balances, plan};
+    pub use super::common::{checkpoint_balances, plan};
 }
 
 fn members(n: u64) -> Vec<Member> {
@@ -333,8 +333,7 @@ fn maximum_precision_screens_and_many_targets_fit_discord_without_truncating() {
         )
         .unwrap();
     }
-    let cp = settlements::balances_from_checkpoint(&events, EventSeq::new(13).unwrap(), &p.carry)
-        .unwrap();
+    let cp = settlements::checkpoint_balances(&events).unwrap();
     let full = replay("guild", &m, &events).unwrap();
     for (id, a) in full.balances() {
         assert_eq!(
@@ -344,11 +343,6 @@ fn maximum_precision_screens_and_many_targets_fit_discord_without_truncating() {
             *a.as_rational()
         );
     }
-    let mut bad = p.carry.clone();
-    bad[0].1 = ExactAmount::new(999.into(), 1.into()).unwrap();
-    assert!(
-        settlements::balances_from_checkpoint(&events, EventSeq::new(13).unwrap(), &bad).is_err()
-    );
     let mut corrupted = events.clone();
     let mut r: serde_json::Value = serde_json::from_str(&corrupted[12].body).unwrap();
     r["plan"]["rule_version"] = serde_json::json!(2);

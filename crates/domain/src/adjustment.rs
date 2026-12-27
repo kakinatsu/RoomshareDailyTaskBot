@@ -74,13 +74,6 @@ impl AdjustmentForm {
             reason: self.reason.clone(),
         })
     }
-
-    /// 訂正で、増やす人と減らす人を変えていないか。人を替えるときは、取り消して登録し直す。
-    /// 打たれたままの文字列で比べる（`M-01` と `M-1` は別の人とみなす）。
-    /// 参照元を変えていないかは確かめない（呼ぶ側が確かめる）。
-    pub fn keeps_people_of(&self, before: &Self) -> bool {
-        self.increase == before.increase && self.decrease == before.decrease
-    }
 }
 
 impl Adjustment {

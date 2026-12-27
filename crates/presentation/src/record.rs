@@ -191,10 +191,6 @@ pub fn receipt_label(r: &Receipt) -> String {
     }
 }
 
-fn change_label(ch: &Change) -> String {
-    record_label(ch.family(), ch.no)
-}
-
 /// 秒（Discord の時刻の表示 `<t:秒>` に使う）。
 pub fn seconds(t: Timestamp) -> u64 {
     t.as_unix_millis().unwrap_or(0) / 1000
@@ -1415,18 +1411,6 @@ fn with_settled_notice(ch: &Change, body: String) -> String {
     } else {
         body
     }
-}
-pub fn change_summary(ch: &Change, after: &Preview) -> UiResult<String> {
-    Ok(with_settled_notice(
-        ch,
-        ja!(
-            "change.confirmation",
-            body = change_conditions(ch, after)?,
-            id = change_label(ch),
-            kind = change_kind(ch),
-            reason = reason_line(ch)
-        ),
-    ))
 }
 fn change_confirmation_body(ch: &Change, after: &Preview) -> UiResult<String> {
     let reason = if ch.reason.text.is_empty() {

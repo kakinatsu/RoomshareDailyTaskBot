@@ -85,15 +85,6 @@ pub struct SettlementReceipt<'a> {
     pub delta: &'a BalancedDelta,
 }
 
-/// A projection of a confirmed settlement. The sequence includes its closing delta.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SettlementCheckpoint {
-    pub book_id: BookId,
-    pub settlement_id: SettlementId,
-    pub through: EventSeq,
-    pub balances: Vec<(MemberId, ExactAmount)>,
-}
-
 pub(crate) fn calculate(
     balances: &Amounts,
 ) -> Result<(Vec<SettlementTransfer>, Amounts), AccountingError> {
