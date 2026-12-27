@@ -2,6 +2,9 @@
 //!
 //! アプリ層の台帳（[`LedgerEvent`]）を受けて JSON を作るだけで、時計も保存先も使わない。
 use crate::amount::grouped_number;
+use crate::billing::route::{
+    history_row_value, DETAIL_PICK, LIST_PICK as BILLING_LIST_PICK, OCCURRENCES_PICK,
+};
 use crate::discord::route::MenuRoute;
 use crate::discord::validation::validate_message;
 use crate::discord::{
@@ -158,12 +161,7 @@ pub fn accounting_history(history: &HistoryPage) -> UiResult<Value> {
                 ));
                 options.push(select_option(
                     &ja!("history.skip_option", period = period, title = s.title),
-                    &format!(
-                        "v1:b:occurrence:{}:{}:{}",
-                        s.occurrence.rule.get(),
-                        s.occurrence.month,
-                        index + 1
-                    ),
+                    &history_row_value(s.occurrence.rule, s.occurrence.month, index + 1),
                     ja!("billing.no_charge"),
                 ));
                 continue;
@@ -285,11 +283,11 @@ pub fn selection(data: &Value) -> Option<String> {
     };
     // メニューごとに閲覧先だけを許す。値を汎用のボタン経路として受け付けない。
     match data["custom_id"].as_str()? {
-        "v1:b:list:pick" => {
+        BILLING_LIST_PICK => {
             return matches!(parts.as_slice(), ["v1", "b", "detail", rule] if valid_rule(rule))
                 .then(|| route.to_string());
         }
-        "v1:b:detail:pick" => {
+        DETAIL_PICK => {
             let valid = match parts.as_slice() {
                 ["v1", "b", "occurrence", rule, month] => valid_occurrence(rule, month),
                 ["v1", "e", "detail", record] => crate::record::route::segment(record),
@@ -297,7 +295,7 @@ pub fn selection(data: &Value) -> Option<String> {
             };
             return valid.then(|| route.to_string());
         }
-        "v1:b:occurrences:pick" => {
+        OCCURRENCES_PICK => {
             return matches!(parts.as_slice(), ["v1", "b", "occurrence", rule, month] if valid_occurrence(rule, month))
                 .then(|| route.to_string());
         }

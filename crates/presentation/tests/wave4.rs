@@ -516,10 +516,14 @@ fn 請求なし確認は黄で赤確定と入口別の戻りを分ける() {
         (true, "請求回に戻る", "v1:b:occurrence:1:2026-11"),
         (false, "やめる", "v1:b:quit"),
     ] {
-        let v = ui::skip_confirmation(&r, o, "session", detail).unwrap();
+        let v = ui::skip_confirmation(&r, o, &SessionId::from_bytes([1; 16]), detail).unwrap();
         check(&v);
         assert_eq!(v["embeds"][0]["title"], "⚠️ 請求なしの確認");
         assert_eq!(v["embeds"][0]["color"], COLOR_CONFIRM);
+        assert_eq!(
+            v["components"][0]["components"][0]["custom_id"],
+            format!("v1:b:skipconfirm:{}", SessionId::from_bytes([1; 16]))
+        );
         assert_eq!(v["components"][0]["components"][0]["style"], 4);
         assert_eq!(v["components"][1]["components"][0]["label"], label);
         assert_eq!(v["components"][1]["components"][0]["custom_id"], route);
@@ -720,7 +724,7 @@ fn 境界内の請求回は青い登録と灰色の明細と別行の赤い請�
         &r,
         r.occurrence(month(0)).unwrap(),
         OccurrenceState::Pending,
-        Some("record"),
+        Some(&RecordKey::parse("record").unwrap()),
         0,
     )
     .unwrap();

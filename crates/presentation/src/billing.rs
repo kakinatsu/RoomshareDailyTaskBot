@@ -1,10 +1,15 @@
+use crate::discord::route::{MenuRoute, RouteInput, RouteInteractionKind};
 use crate::discord::{
     button, danger_button, embed_message, message, message_rows, primary_button, validation,
     COLOR_CONFIRM, COLOR_DANGER,
 };
 use crate::error::{Problem, UiResult};
+use crate::record::route::prepare_id;
 use roomshare_application::billing::flow::{BillingScreen, SkipSource};
+use roomshare_application::record::flow::Entry;
 use serde_json::Value;
+
+use route::BillingRoute;
 
 mod confirmation;
 mod form;
@@ -45,11 +50,11 @@ pub fn screen(screen: &BillingScreen) -> UiResult<Value> {
             vec![
                 vec![primary_button(
                     ja!("billing.resume"),
-                    &format!("v1:b:resume:{}", session.id),
+                    &BillingRoute::Resume(session.id.clone()).custom_id(),
                 )],
                 vec![danger_button(
                     ja!("draft.discard"),
-                    &format!("v1:b:discard:{}", session.id),
+                    &BillingRoute::Discard(RouteInput::Valid(session.id.clone())).custom_id(),
                 )],
             ],
         )),
@@ -57,7 +62,10 @@ pub fn screen(screen: &BillingScreen) -> UiResult<Value> {
             ja!("billing.draft_choice"),
             ja!("draft.already_exists"),
             COLOR_CONFIRM,
-            vec![vec![primary_button(ja!("billing.resume"), "v1:r:resume")]],
+            vec![vec![primary_button(
+                ja!("billing.resume"),
+                &prepare_id(&Entry::Resume),
+            )]],
         )),
         BillingScreen::Ready(session) => Ok(ready(session)),
         BillingScreen::Confirmation { session, now, page } => {
@@ -67,7 +75,7 @@ pub fn screen(screen: &BillingScreen) -> UiResult<Value> {
             ja!("billing.create_result"),
             vec![button(
                 ja!("expense.detail"),
-                &format!("v1:b:detail:{}", rule.get()),
+                &BillingRoute::Detail(*rule, None).custom_id(),
             )],
         )),
         BillingScreen::Detail {
@@ -85,11 +93,17 @@ pub fn screen(screen: &BillingScreen) -> UiResult<Value> {
         } => end_confirmation(session, after, *page),
         BillingScreen::Ended => Ok(message(
             ja!("billing.ended_result"),
-            vec![button(ja!("billing.back"), "v1:b:list:0")],
+            vec![button(
+                ja!("billing.back"),
+                &BillingRoute::List(0).custom_id(),
+            )],
         )),
         BillingScreen::Discarded => Ok(message(
             ja!("draft.discarded"),
-            vec![primary_button(ja!("billing.new"), "v1:b:new")],
+            vec![primary_button(
+                ja!("billing.new"),
+                &BillingRoute::New.custom_id(),
+            )],
         )),
         BillingScreen::Occurrences {
             rule,
@@ -104,13 +118,7 @@ pub fn screen(screen: &BillingScreen) -> UiResult<Value> {
             state,
             record,
             page,
-        } => occurrence_detail(
-            rule,
-            *occurrence,
-            *state,
-            record.as_ref().map(|k| k.as_str()),
-            *page,
-        ),
+        } => occurrence_detail(rule, *occurrence, *state, record.as_ref(), *page),
         BillingScreen::AmountReady {
             session,
             rule_title,
@@ -124,9 +132,12 @@ pub fn screen(screen: &BillingScreen) -> UiResult<Value> {
             vec![
                 vec![primary_button(
                     ja!("form.open"),
-                    &format!("v1:b:amountopen:{}", session.id),
+                    &BillingRoute::AmountOpen(RouteInput::Valid(session.id.clone())).custom_id(),
                 )],
-                vec![button(ja!("preparation.leave"), "v1:n:account")],
+                vec![button(
+                    ja!("preparation.leave"),
+                    &MenuRoute::Account.custom_id(),
+                )],
             ],
         )),
         BillingScreen::SkipConfirmation {
@@ -137,38 +148,41 @@ pub fn screen(screen: &BillingScreen) -> UiResult<Value> {
         } => skip_confirmation(
             rule,
             *occurrence,
-            confirmation.as_str(),
+            confirmation,
             matches!(source, SkipSource::Detail),
         ),
         BillingScreen::SkipResult { rule } => Ok(message(
             ja!("billing.skip_result"),
             vec![button(
                 ja!("expense.detail"),
-                &format!("v1:b:detail:{}", rule.get()),
+                &BillingRoute::Detail(*rule, None).custom_id(),
             )],
         )),
         BillingScreen::QuitSkip => Ok(message(
             ja!("billing.quit_result"),
-            vec![button(ja!("billing.back"), "v1:b:list:0")],
+            vec![button(
+                ja!("billing.back"),
+                &BillingRoute::List(0).custom_id(),
+            )],
         )),
         BillingScreen::Blocked(block) => blocked(block),
     }
 }
 
 pub fn problem_screen(id: &str, text: &str) -> Value {
-    let route = id.strip_prefix("v1:b:").unwrap_or("");
-    let retry = route
-        .strip_prefix("amountsubmit:")
-        .map(|sid| format!("amountopen:{sid}"))
-        .or_else(|| route.strip_prefix("m:").map(|sid| format!("o:{sid}")))
-        .unwrap_or_else(|| route.to_string());
+    // フォームの送信はやり直せないので、同じフォームを開くボタンに置き換える。
+    let retry = match BillingRoute::parse(id, RouteInteractionKind::ModalSubmit) {
+        Ok(BillingRoute::AmountSubmit(form)) => BillingRoute::AmountOpen(form).custom_id(),
+        Ok(BillingRoute::Submit(form)) => BillingRoute::Open(form).custom_id(),
+        Ok(_) | Err(_) => id.into(),
+    };
     embed_message(
         ja!("message.error_title"),
         text,
         COLOR_DANGER,
         vec![vec![
-            button(ja!("result.recheck"), &format!("v1:b:{retry}")),
-            button(ja!("billing.back"), "v1:b:list:0"),
+            button(ja!("result.recheck"), &retry),
+            button(ja!("billing.back"), &BillingRoute::List(0).custom_id()),
         ]],
     )
 }

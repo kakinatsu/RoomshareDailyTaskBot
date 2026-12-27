@@ -233,15 +233,15 @@ impl BrowseRoute {
             Self::Balances => "v1:e:balances".into(),
             Self::History(page) => format!("v1:e:history:{page}"),
             Self::Event(id, page) => {
-                format!("v1:e:event:{}:{page}", raw(id, ConfirmationId::as_str))
+                format!("v1:e:event:{}:{page}", id.raw(ConfirmationId::as_str))
             }
             Self::Preview(id, page) => {
-                format!("v1:e:preview:{}:{page}", raw(id, ConfirmationId::as_str))
+                format!("v1:e:preview:{}:{page}", id.raw(ConfirmationId::as_str))
             }
             Self::CancelPick(form) => format!("v1:e:cancel_pick:{form}"),
             Self::Replace(form) => format!("v1:e:replace:{form}"),
             Self::Detail(record, view) => {
-                let record = raw(record, RecordKey::as_str);
+                let record = record.raw(RecordKey::as_str);
                 match view {
                     RecordDetailView::Top => format!("v1:e:detail:{record}"),
                     RecordDetailView::HistoryRow(seq) => format!("v1:e:detail:{record}:{seq}"),
@@ -249,13 +249,6 @@ impl BrowseRoute {
                 }
             }
         }
-    }
-}
-
-fn raw<T>(input: &RouteInput<T>, text: impl Fn(&T) -> &str) -> &str {
-    match input {
-        RouteInput::Valid(value) => text(value),
-        RouteInput::Malformed { raw } => raw,
     }
 }
 
@@ -387,5 +380,5 @@ pub fn mutation_id(action: DraftMutation, input: &MutationInput) -> String {
 
 /// 確認の内容で確定するボタン。
 pub fn confirm_id(id: &RouteInput<ConfirmationId>) -> String {
-    format!("v1:u:confirm:{}", raw(id, ConfirmationId::as_str))
+    format!("v1:u:confirm:{}", id.raw(ConfirmationId::as_str))
 }

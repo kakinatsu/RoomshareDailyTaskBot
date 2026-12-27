@@ -1,5 +1,6 @@
 //! 定期支払いの公開投稿。
 use super::occurrence::occurrence_buttons;
+use super::route::BillingRoute;
 use super::schedule::{format_jst_datetime, occurrence_period, schedule_summary};
 use super::terms::{split_text, terms_details};
 use super::{checked, unavailable};
@@ -89,7 +90,7 @@ pub fn created(rule: &BillingRule) -> UiResult<Value> {
         COLOR_ACCOUNTING,
         vec![vec![button(
             ja!("expense.detail"),
-            &format!("v1:b:detail:{}", rule.no.get()),
+            &BillingRoute::Detail(rule.no, None).custom_id(),
         )]],
     ))
 }
@@ -114,7 +115,7 @@ pub fn ended(rule: &BillingRule, post: &BillingEndingPost) -> UiResult<Value> {
         COLOR_MUTED,
         vec![vec![button(
             ja!("expense.detail"),
-            &format!("v1:b:detail:{}", rule.no.get()),
+            &BillingRoute::Detail(rule.no, None).custom_id(),
         )]],
     ))
 }

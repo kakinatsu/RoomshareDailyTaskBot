@@ -70,14 +70,10 @@ impl SettlementRoute {
     }
 
     pub fn custom_id(&self) -> String {
-        let raw = |id: &RouteInput<SessionId>| match id {
-            RouteInput::Valid(id) => id.to_string(),
-            RouteInput::Malformed { raw } => raw.clone(),
-        };
         match self {
             Self::New => "v1:s:new".into(),
-            Self::Result(id, page) => format!("v1:s:result:{}:{page}", raw(id)),
-            Self::Confirm(id) => format!("v1:s:confirm:{}", raw(id)),
+            Self::Result(id, page) => format!("v1:s:result:{}:{page}", id.raw(SessionId::as_str)),
+            Self::Confirm(id) => format!("v1:s:confirm:{}", id.raw(SessionId::as_str)),
             Self::Discard(id) => format!("v1:s:discard:{id}"),
             Self::Recalculate(id) => format!("v1:s:recalculate:{id}"),
             Self::View(id, view, page) => {

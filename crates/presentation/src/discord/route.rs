@@ -28,6 +28,14 @@ impl<T> RouteInput<T> {
         }
     }
 
+    /// 識別子に書く文字列。読めなかった値は、元の入力のまま返す。
+    pub fn raw<'a>(&'a self, text: impl Fn(&'a T) -> &'a str) -> &'a str {
+        match self {
+            Self::Valid(value) => text(value),
+            Self::Malformed { raw } => raw,
+        }
+    }
+
     pub fn into_result(self) -> RouteResult<T> {
         match self {
             Self::Valid(value) => Ok(value),

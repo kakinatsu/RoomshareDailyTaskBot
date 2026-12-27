@@ -1,15 +1,18 @@
 //! 定期支払いの設定の一覧と詳細。
 use super::checked;
 use super::occurrence::state_text;
+use super::route::{BillingRoute, DETAIL_PICK, LIST_PICK};
 use super::schedule::{occurrence_period, plan, schedule_summary};
 use super::terms::terms_details;
 use crate::amount::grouped_number;
 use crate::delivery::delivery_text;
+use crate::discord::route::MenuRoute;
 use crate::discord::{
     button, danger_button, embed_message, paged_embed_message, primary_button, select_menu,
     select_option, shortened, text_parts, COLOR_ACCOUNTING, COLOR_MUTED,
 };
 use crate::error::{Problem, UiResult};
+use crate::record::route::{BrowseRoute, RecordDetailView};
 use roomshare_application::billing::*;
 use roomshare_domain::billing::*;
 use serde_json::{json, Value};
@@ -93,7 +96,7 @@ pub fn list(rules: &[(BillingRule, Option<ScheduledOccurrence>)], page: usize) -
         };
         options.push(option(
             &label,
-            &format!("v1:b:detail:{}", rule.no.get()),
+            &BillingRoute::Detail(rule.no, None).custom_id(),
             &description,
         ));
     }
@@ -104,21 +107,24 @@ pub fn list(rules: &[(BillingRule, Option<ScheduledOccurrence>)], page: usize) -
     if page > 0 {
         navigation.push(button(
             ja!("change.previous"),
-            &format!("v1:b:list:{}", page - 1),
+            &BillingRoute::List(page - 1).custom_id(),
         ));
     }
     if (page + 1) * 10 < rules.len() {
         navigation.push(button(
             ja!("change.next"),
-            &format!("v1:b:list:{}", page + 1),
+            &BillingRoute::List(page + 1).custom_id(),
         ));
     }
-    navigation.push(button(ja!("menu.back_to_account"), "v1:n:account"));
+    navigation.push(button(
+        ja!("menu.back_to_account"),
+        &MenuRoute::Account.custom_id(),
+    ));
     let selection = if options.is_empty() {
         vec![]
     } else {
         vec![select_menu(
-            "v1:b:list:pick",
+            LIST_PICK,
             ja!("billing.list_placeholder"),
             options,
         )]
@@ -129,7 +135,10 @@ pub fn list(rules: &[(BillingRule, Option<ScheduledOccurrence>)], page: usize) -
         COLOR_ACCOUNTING,
         vec![
             selection,
-            vec![primary_button(ja!("billing.new"), "v1:b:new")],
+            vec![primary_button(
+                ja!("billing.new"),
+                &BillingRoute::New.custom_id(),
+            )],
             navigation,
         ],
     ))
@@ -185,7 +194,7 @@ pub fn detail(
             .occurrence(*month)
             .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?;
         let period = occurrence_period(o)?;
-        let value = format!("v1:b:occurrence:{}:{month}", rule.no.get());
+        let value = BillingRoute::Occurrence(rule.no, *month, None).custom_id();
         if selected.insert(value.clone()) {
             history_lines.push(ja!(
                 "billing.occurrence_item",
@@ -210,7 +219,7 @@ pub fn detail(
             }
             roomshare_application::record::Preview::Adjustment { .. } => String::new(),
         };
-        let value = format!("v1:e:detail:{}", receipt.record().as_str());
+        let value = BrowseRoute::detail(receipt.record(), RecordDetailView::Top).custom_id();
         if selected.insert(value.clone()) {
             history_lines.push(ja!(
                 "billing.recent",
@@ -232,7 +241,7 @@ pub fn detail(
         vec![]
     } else {
         vec![select_menu(
-            "v1:b:detail:pick",
+            DETAIL_PICK,
             ja!("billing.detail_placeholder"),
             options,
         )]
@@ -240,7 +249,7 @@ pub fn detail(
     let primary = if rule.terms.kind() == BillingKind::Variable {
         vec![primary_button(
             ja!("billing.occurrences"),
-            &format!("v1:b:occurrences:{}:0", rule.no.get()),
+            &BillingRoute::Occurrences(rule.no, 0).custom_id(),
         )]
     } else {
         vec![]
@@ -252,7 +261,7 @@ pub fn detail(
     } else {
         vec![danger_button(
             ja!("billing.end"),
-            &format!("v1:b:end:{}", rule.no.get()),
+            &BillingRoute::End(rule.no).custom_id(),
         )]
     };
     status_lines.push(delivery_text(delivery).into());
@@ -271,9 +280,12 @@ pub fn detail(
                 selection,
                 primary,
                 destructive,
-                vec![button(ja!("billing.back"), "v1:b:list:0")],
+                vec![button(
+                    ja!("billing.back"),
+                    &BillingRoute::List(0).custom_id(),
+                )],
             ],
-            |page| format!("v1:b:detailtext:{}:{page}", rule.no.get()),
+            |page| BillingRoute::Detail(rule.no, Some(page)).custom_id(),
             page,
         ),
         rule.no,
