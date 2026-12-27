@@ -520,6 +520,10 @@ fn 請求なし確認は黄で赤確定と入口別の戻りを分ける() {
         check(&v);
         assert_eq!(v["embeds"][0]["title"], "⚠️ 請求なしの確認");
         assert_eq!(v["embeds"][0]["color"], COLOR_CONFIRM);
+        assert_eq!(
+            v["components"][0]["components"][0]["custom_id"],
+            format!("v1:b:skipconfirm:{}", SessionId::from_bytes([1; 16]))
+        );
         assert_eq!(v["components"][0]["components"][0]["style"], 4);
         assert_eq!(v["components"][1]["components"][0]["label"], label);
         assert_eq!(v["components"][1]["components"][0]["custom_id"], route);

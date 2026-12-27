@@ -882,6 +882,10 @@ fn 定期支払いの失敗は送信先ではなく同じフォームの起動�
             format!("v1:b:amountopen:{SID}"),
         ),
         ("v1:b:m:broken".into(), "v1:b:o:broken".into()),
+        (
+            "v1:b:amountsubmit:broken".into(),
+            "v1:b:amountopen:broken".into(),
+        ),
         ("v1:b:detail:1".into(), "v1:b:detail:1".into()),
         ("v1:b:unknown".into(), "v1:b:unknown".into()),
     ] {
