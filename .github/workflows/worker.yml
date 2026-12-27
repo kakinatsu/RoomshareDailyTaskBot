@@ -5,12 +5,12 @@ on:
   push:
     branches: [main]
   pull_request:
-  # main を本番に出す。deploy は production 環境の承認を待つ。
+  # main を本番に出す
   workflow_dispatch:
 permissions:
   contents: read
 
-# 本番の承認を待つ間も main の検査と試験環境へのデプロイが進むよう、手動の実行は別のグループにする
+# main への push と本番への手動の実行が、互いの待ちを取り消さないよう、別のグループにする
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
