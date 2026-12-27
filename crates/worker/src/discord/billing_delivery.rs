@@ -1,19 +1,22 @@
-use crate::{configuration::var, discord::client};
+use crate::discord::{
+    accounting_channel::{accepted_if_2xx, AccountingChannel},
+    client,
+};
 use roomshare_application::billing::{
     delivery::{
         BillingPostOutcome, BillingPostStore, BillingRequestOutcome, BillingRequestPhase,
         BillingRequestStore, BillingResultDelivery, BillingResultView,
     },
-    flow::PostDelivery,
+    flow::BillingPublisher,
     BillingRequestPost, BillingStore,
 };
-use roomshare_application::ids::{ChannelId, FailureResponseId, GuildId, MessageId};
-use roomshare_application::record::{delivery::PostOutcome, query::AccountingReadStore};
+use roomshare_application::ids::{FailureResponseId, GuildId, MessageId};
+use roomshare_application::record::query::AccountingReadStore;
 use roomshare_domain::billing::OccurrenceState;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::error::{Problem, UiResult};
 use serde_json::{json, Value};
-use worker::{Env, Method};
+use worker::Env;
 
 pub(crate) struct Delivery<'a, S> {
     pub(crate) store: &'a S,
@@ -21,8 +24,8 @@ pub(crate) struct Delivery<'a, S> {
     pub(crate) env: &'a Env,
 }
 
-impl<S: BillingStore + BillingPostStore + BillingRequestStore + AccountingReadStore> PostDelivery
-    for Delivery<'_, S>
+impl<S: BillingStore + BillingPostStore + BillingRequestStore + AccountingReadStore>
+    BillingPublisher for Delivery<'_, S>
 {
     type Error = Problem;
 
@@ -53,23 +56,11 @@ fn billing_post_outcome(status: u16, response: &Value) -> BillingPostOutcome {
     }
 }
 
-fn delivery_settings(env: &Env) -> UiResult<(String, String)> {
-    let channel = var(env, "ACCOUNTING_CHANNEL_ID");
-    if ChannelId::parse(&channel).is_none() {
-        return Err(Problem::Ui(ja!("delivery.invalid_channel")));
-    }
-    let token = env
-        .secret("DISCORD_BOT_TOKEN")
-        .map_err(|_| Problem::Ui(ja!("delivery.invalid_bot_settings")))?
-        .to_string();
-    Ok((channel, token))
-}
-
 pub(crate) async fn deliver_rules(
     store: &(impl BillingStore + BillingPostStore),
     env: &Env,
 ) -> UiResult<()> {
-    let (channel, token) = delivery_settings(env)?;
+    let channel = AccountingChannel::from_env(env)?;
     let pending = store.pending_billing_posts().await?;
     if pending.is_empty() {
         return Ok(());
@@ -84,14 +75,7 @@ pub(crate) async fn deliver_rules(
         if !store.claim_billing_post(rule.no).await? {
             continue;
         }
-        let result = client::json_request(
-            Method::Post,
-            &format!("channels/{channel}/messages"),
-            &token,
-            Some(&body),
-        )
-        .await;
-        if let Ok((status, body)) = result {
+        if let Ok((status, body)) = channel.post(&body).await {
             store
                 .billing_post_delivered(rule.no, billing_post_outcome(status, &body))
                 .await?;
@@ -109,7 +93,7 @@ pub(crate) async fn deliver_endings(
     if pending.is_empty() {
         return Ok(());
     }
-    let (channel, token) = delivery_settings(env)?;
+    let channel = AccountingChannel::from_env(env)?;
     let rules = store.rules().await?;
     for post in pending {
         let rule = rules
@@ -117,49 +101,20 @@ pub(crate) async fn deliver_endings(
             .find(|r| r.no == post.rule)
             .ok_or_else(view::unavailable)?;
         // 描画に失敗した場合は未配送のまま残す。
-        let mut body = view::ended(rule, &post)?;
-        if let Some(parent) = post.parent_message_id.as_ref() {
-            let result = client::json_request(
-                Method::Get,
-                &format!("channels/{channel}/messages/{parent}"),
-                &token,
-                None,
-            )
-            .await;
-            match result {
-                Ok((404, _)) => {}
-                Ok((200, _)) => {
-                    body["message_reference"] = json!({
-                        "message_id": parent.to_string(),
-                        "channel_id": channel,
-                        "guild_id": guild.to_string(),
-                        "fail_if_not_exists": true
-                    });
-                    body["allowed_mentions"]["replied_user"] = json!(false);
-                }
-                _ => continue,
-            }
-        }
+        let body = view::ended(rule, &post)?;
+        let body = match post.parent_message_id.as_ref() {
+            Some(parent) => match channel.reply_to(guild, parent, body).await {
+                Some(reply) => reply,
+                None => continue,
+            },
+            None => body,
+        };
         if !store.claim_billing_ending_post(post.rule).await? {
             continue;
         }
-        let result = client::json_request(
-            Method::Post,
-            &format!("channels/{channel}/messages"),
-            &token,
-            Some(&body),
-        )
-        .await;
-        if let Ok((status, response)) = result {
-            let outcome = if (200..300).contains(&status) {
-                PostOutcome::Sent {
-                    message_id: response["id"].as_str().and_then(MessageId::parse),
-                }
-            } else {
-                PostOutcome::Failed
-            };
+        if let Ok((status, response)) = channel.post(&body).await {
             store
-                .billing_ending_post_delivered(post.rule, outcome)
+                .billing_ending_post_delivered(post.rule, accepted_if_2xx(status, &response))
                 .await?;
         }
     }
@@ -174,7 +129,7 @@ pub(crate) async fn deliver_requests(
     if pending.is_empty() {
         return Ok(());
     }
-    let (channel, token) = delivery_settings(env)?;
+    let channel = AccountingChannel::from_env(env)?;
     let rules = store.rules().await?;
     let mut roster = None;
     let mut skips = None;
@@ -236,30 +191,24 @@ pub(crate) async fn deliver_requests(
             };
             (view::request_result(rule, o, resolution)?, result_view)
         };
-        let (phase, method, endpoint) = match row.post {
-            BillingRequestPost::Unpublished => (
-                BillingRequestPhase::Publish,
-                Method::Post,
-                format!("channels/{channel}/messages"),
-            ),
+        let (phase, published) = match row.post {
+            BillingRequestPost::Unpublished => (BillingRequestPhase::Publish, None),
             BillingRequestPost::Published { message_id } => {
                 body["allowed_mentions"] = json!({"parse":[]});
                 let Some(id) = message_id else {
                     continue;
                 };
-                (
-                    BillingRequestPhase::UpdateResult,
-                    Method::Patch,
-                    format!("channels/{channel}/messages/{id}"),
-                )
+                (BillingRequestPhase::UpdateResult, Some(id))
             }
         };
         if !store.claim_billing_request(o, phase).await? {
             continue;
         }
-        if let Ok((status, response)) =
-            client::json_request(method, &endpoint, &token, Some(&body)).await
-        {
+        let answer = match published {
+            None => channel.post(&body).await,
+            Some(id) => channel.edit(&id, &body).await,
+        };
+        if let Ok((status, response)) = answer {
             let delivered = match phase {
                 BillingRequestPhase::Publish => {
                     BillingRequestOutcome::Publish(billing_post_outcome(status, &response))

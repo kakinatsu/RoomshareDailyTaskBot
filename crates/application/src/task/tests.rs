@@ -265,7 +265,7 @@ impl Runtime for Clock {
 /// 公開投稿を、呼ばれたら整理済みにする。
 struct Posts<'a>(&'a Memory);
 
-impl PostDelivery for Posts<'_> {
+impl TaskPostReconciler for Posts<'_> {
     async fn reconcile(&self, task: &TaskId) {
         if let Some(dirty) = self.0.posts.borrow_mut().get_mut(task.as_str()) {
             *dirty = false;
