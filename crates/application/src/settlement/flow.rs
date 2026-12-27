@@ -33,10 +33,18 @@ pub struct PlanMembers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostStatus {
     Pending,
-    /// 送っている途中（ほかの要求が送っている）。
+    /// 送る役を取った後で、送った結果がまだ保存されていない。
     Sending,
     Sent,
     Failed,
+}
+
+/// 送ってみて分かったこと。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendResult {
+    Answered(PostOutcome),
+    /// 応答がなく、届いたか分からない。
+    Unknown,
 }
 
 /// 精算の保存先。すべて、この要求のサーバーと人のもの。
@@ -91,7 +99,7 @@ pub trait PostDelivery {
     fn render(&self, settlement: &Settlement) -> Result<Self::Post, Self::Error>;
     /// 送る。送る準備ができなければ誤り（送った結果は残さない）。
     /// HTTP 200 と投稿 ID が揃った場合に送信済みとする。
-    async fn send(&self, post: Self::Post) -> Result<PostOutcome, Self::Error>;
+    async fn send(&self, post: Self::Post) -> Result<SendResult, Self::Error>;
 }
 
 /// 次に出す画面。
@@ -178,8 +186,10 @@ where
         let s = self.commit(id).await?;
         let post = self.delivery.render(&s)?;
         if self.store.claim_post(id).await? {
-            let outcome = self.delivery.send(post).await?;
-            self.store.posted(id, outcome).await?;
+            match self.delivery.send(post).await? {
+                SendResult::Answered(outcome) => self.store.posted(id, outcome).await?,
+                SendResult::Unknown => {}
+            }
         }
         self.result_screen(id, s, 0).await
     }

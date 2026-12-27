@@ -263,6 +263,7 @@ struct Poster {
     no_channel: Cell<bool>,
     no_render: Cell<bool>,
     no_token: Cell<bool>,
+    no_answer: Cell<bool>,
     sent: RefCell<Vec<String>>,
 }
 
@@ -281,14 +282,17 @@ impl PostDelivery for Poster {
         }
         Ok(s.id.as_str().into())
     }
-    async fn send(&self, post: String) -> Result<PostOutcome, PostProblem> {
+    async fn send(&self, post: String) -> Result<SendResult, PostProblem> {
         if self.no_token.get() {
             return Err(PostProblem::TokenUnavailable);
         }
         self.sent.borrow_mut().push(post);
-        Ok(PostOutcome::Sent {
+        if self.no_answer.get() {
+            return Ok(SendResult::Unknown);
+        }
+        Ok(SendResult::Answered(PostOutcome::Sent {
             message_id: Some(MessageId::parse("400000000000000001").unwrap()),
-        })
+        }))
     }
 }
 
@@ -460,6 +464,22 @@ fn 投稿を作れなければ送る役を取らず_送れなければ送って�
         other => panic!("{other:?}"),
     }
     assert!(w.poster.sent.borrow().is_empty());
+}
+
+#[test]
+fn 投稿の応答がなければ_確定した精算を示し_送っている途中のまま二度送らない() {
+    let w = World::with_expense();
+    let id = w.start();
+    w.poster.no_answer.set(true);
+    for _ in 0..2 {
+        match block_on(w.flow().confirm(&id)).unwrap() {
+            SettlementScreen::Result {
+                settlement, post, ..
+            } => assert_eq!((settlement.id.as_str(), post), ("S-1", PostStatus::Sending)),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(*w.poster.sent.borrow(), ["S-1"]);
 }
 
 #[test]

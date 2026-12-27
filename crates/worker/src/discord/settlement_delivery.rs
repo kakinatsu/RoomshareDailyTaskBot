@@ -1,7 +1,7 @@
 use crate::{configuration::var, discord::client};
 use roomshare_application::ids::MessageId;
 use roomshare_application::record::delivery::PostOutcome;
-use roomshare_application::settlement::flow::PostDelivery;
+use roomshare_application::settlement::flow::{PostDelivery, SendResult};
 use roomshare_application::settlement::Settlement;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::settlement as view;
@@ -21,7 +21,7 @@ impl PostDelivery for Delivery<'_> {
     fn render(&self, settlement: &Settlement) -> UiResult<Value> {
         view::public_post(settlement)
     }
-    async fn send(&self, post: Value) -> UiResult<PostOutcome> {
+    async fn send(&self, post: Value) -> UiResult<SendResult> {
         let sent = client::json_request(
             Method::Post,
             &format!(
@@ -36,17 +36,17 @@ impl PostDelivery for Delivery<'_> {
             Some(&post),
         )
         .await;
-        let message_id = sent
-            .as_ref()
-            .ok()
-            .filter(|(status, _)| *status == 200)
-            .and_then(|(_, v)| v["id"].as_str())
-            .and_then(MessageId::parse);
-        Ok(match message_id {
-            Some(id) => PostOutcome::Sent {
-                message_id: Some(id),
-            },
-            None => PostOutcome::Failed,
+        Ok(match sent {
+            Err(_error) => SendResult::Unknown,
+            Ok((200, body)) => {
+                SendResult::Answered(match body["id"].as_str().and_then(MessageId::parse) {
+                    Some(id) => PostOutcome::Sent {
+                        message_id: Some(id),
+                    },
+                    None => PostOutcome::Failed,
+                })
+            }
+            Ok((_status, _body)) => SendResult::Answered(PostOutcome::Failed),
         })
     }
 }
