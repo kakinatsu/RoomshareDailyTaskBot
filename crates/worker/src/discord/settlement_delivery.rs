@@ -14,16 +14,16 @@ pub(crate) struct Delivery<'a> {
 
 impl SettlementPublisher for Delivery<'_> {
     type Error = Problem;
-    type Post = Value;
+    type Post = (AccountingChannel, Value);
     async fn check_posting(&self) -> UiResult<()> {
         Ok(client::check_posting(self.env).await?)
     }
-    fn render(&self, settlement: &Settlement) -> UiResult<Value> {
-        view::public_post(settlement)
+    fn prepare(&self, settlement: &Settlement) -> UiResult<Self::Post> {
+        let payload = view::public_post(settlement)?;
+        Ok((AccountingChannel::from_env(self.env)?, payload))
     }
-    async fn send(&self, post: Value) -> UiResult<SendResult> {
-        let channel = AccountingChannel::from_env(self.env)?;
-        Ok(match channel.post(&post).await {
+    async fn send(&self, (channel, payload): Self::Post) -> SendResult {
+        match channel.post(&payload).await {
             Err(_error) => SendResult::Unknown,
             Ok((200, body)) => {
                 SendResult::Answered(match body["id"].as_str().and_then(MessageId::parse) {
@@ -34,6 +34,6 @@ impl SettlementPublisher for Delivery<'_> {
                 })
             }
             Ok((_status, _body)) => SendResult::Answered(PostOutcome::Failed),
-        })
+        }
     }
 }

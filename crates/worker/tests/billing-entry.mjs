@@ -96,15 +96,18 @@ function database(env){
   }});
   return db;
 }
+function configured(env){
+ const applied={...env,...settings};if(settings.DISCORD_BOT_TOKEN===null)delete applied.DISCORD_BOT_TOKEN;
+ return applied;
+}
 export default {
  async fetch(request,env,ctx){
   const path=new URL(request.url).pathname;
   if(path==='/__test/settings'){settings=await request.json();return Response.json({});}
   if(path==='/__test/queries'){const result=executed;executed=[];return Response.json(result);}
-  return worker.fetch(request,{...env,DB:database(env)},ctx);
+  return worker.fetch(request,{...configured(env),DB:database(env)},ctx);
  },
  async scheduled(event,env,ctx){
-  const configured={...env,...settings};if(settings.DISCORD_BOT_TOKEN===null)delete configured.DISCORD_BOT_TOKEN;
-  scheduledClock=event.scheduledTime;try{return await worker.scheduled(event,{...configured,DB:database(env)},ctx);}finally{scheduledClock=undefined;}
+  scheduledClock=event.scheduledTime;try{return await worker.scheduled(event,{...configured(env),DB:database(env)},ctx);}finally{scheduledClock=undefined;}
  }
 };

@@ -95,11 +95,10 @@ pub trait SettlementPublisher {
     type Post;
     /// 公開する場所が使えるか（確定の前に確かめる）。
     async fn check_posting(&self) -> Result<(), Self::Error>;
-    /// 公開の投稿を作る。送る役を取る前に作る（作れなければ、送らないまま残す）。
-    fn render(&self, settlement: &Settlement) -> Result<Self::Post, Self::Error>;
-    /// 送る。送る準備ができなければ誤り（送った結果は残さない）。
-    /// HTTP 200 と投稿 ID が揃った場合に送信済みとする。
-    async fn send(&self, post: Self::Post) -> Result<SendResult, Self::Error>;
+    /// 投稿の中身と送り先をそろえる。送る役を取る前に行う（そろわなければ、送らないまま残す）。
+    fn prepare(&self, settlement: &Settlement) -> Result<Self::Post, Self::Error>;
+    /// 送る。HTTP 200 と投稿 ID が揃った場合に送信済みとする。
+    async fn send(&self, post: Self::Post) -> SendResult;
 }
 
 /// 次に出す画面。
@@ -184,9 +183,9 @@ where
             self.delivery.check_posting().await?;
         }
         let s = self.commit(id).await?;
-        let post = self.delivery.render(&s)?;
+        let post = self.delivery.prepare(&s)?;
         if self.store.claim_post(id).await? {
-            match self.delivery.send(post).await? {
+            match self.delivery.send(post).await {
                 SendResult::Answered(outcome) => self.store.posted(id, outcome).await?,
                 SendResult::Unknown => {}
             }

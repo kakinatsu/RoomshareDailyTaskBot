@@ -117,3 +117,29 @@ test('精算の投稿が届いて応答だけ間に合わなければ_精算は�
     JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.kind='settlement_confirmed'`),
     [{status: 'sending', message_id: null}]);
 });
+
+test('確定済みの精算は_投稿先の設定が誤っている間は投稿待ちのまま残り_直して開き直すと1回だけ投稿する', async t => {
+  const f = await fixture(t);
+  const configure = async settings => (await f.mf.getWorker()).fetch('http://test/__test/settings',
+    {method: 'POST', body: JSON.stringify(settings)});
+  const settlementPost = () => rows(f, `SELECT p.status FROM ledger_posts p
+    JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.kind='settlement_confirmed'`);
+  const {screen} = await f.fill(await f.prepare());
+  await press(f, screen, 'この内容で登録');
+  const plan = await act(f, 'v1:s:new');
+  await press(f, plan, 'この案で精算を確定');
+  // 確定の直後に処理が途切れ、投稿だけが残った状態にする。
+  await f.db.prepare(`UPDATE ledger_posts SET status='pending',message_id=NULL
+    WHERE seq=(SELECT seq FROM ledger_events WHERE kind='settlement_confirmed')`).run();
+  const before = f.posts.length;
+  for (const settings of [{ACCOUNTING_CHANNEL_ID: 'invalid'}, {DISCORD_BOT_TOKEN: null}]) {
+    await configure(settings);
+    await press(f, plan, 'この案で精算を確定');
+    assert.deepEqual(await settlementPost(), [{status: 'pending'}]);
+    assert.equal(f.posts.length, before);
+  }
+  await configure({});
+  for (let i = 0; i < 2; i++) await press(f, plan, 'この案で精算を確定');
+  assert.deepEqual(await settlementPost(), [{status: 'sent'}]);
+  assert.equal(f.posts.length, before + 1);
+});
