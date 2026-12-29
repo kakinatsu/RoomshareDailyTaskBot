@@ -16,7 +16,7 @@ include!(concat!(env!("OUT_DIR"), "/ja.rs"));
 
 pub mod amount;
 pub mod billing;
-mod delivery;
+pub mod delivery;
 pub mod discord;
 pub mod error;
 pub mod history;

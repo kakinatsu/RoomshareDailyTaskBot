@@ -7,8 +7,8 @@ mod common;
 use common::screens::*;
 use roomshare_application::draft::RequestKey;
 use roomshare_application::record::query::BalanceRow;
+use roomshare_application::record::Delivery;
 use roomshare_application::record::*;
-use roomshare_application::settlement::flow::PostStatus;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::{ExactAmount, MemberId};
 use roomshare_presentation::discord::validation;
@@ -169,19 +169,19 @@ fn 対象と結果と公開投稿の繰越は端数があるときだけ表示�
             format!("> **たろう → なつ　600円**{carry}\n\n-# <@1> ・ <t:1:f>")
         );
         for (status, color, title) in [
-            (PostStatus::Sent, COLOR_SUCCESS, "✅ 精算確定"),
+            (Delivery::Sent, COLOR_SUCCESS, "✅ 精算確定"),
             (
-                PostStatus::Pending,
+                Delivery::Pending,
                 COLOR_CONFIRM,
                 "⚠️ 精算確定（#会計への投稿未完了）",
             ),
             (
-                PostStatus::Sending,
+                Delivery::Sending,
                 COLOR_CONFIRM,
                 "⚠️ 精算確定（#会計への投稿未完了）",
             ),
             (
-                PostStatus::Failed,
+                Delivery::Failed,
                 COLOR_CONFIRM,
                 "⚠️ 精算確定（#会計への投稿未完了）",
             ),

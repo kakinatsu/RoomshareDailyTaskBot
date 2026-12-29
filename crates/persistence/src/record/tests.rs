@@ -298,6 +298,7 @@ fn 公開の投稿の状態を読む() {
 fn 公開投稿の保存行から確認と台帳番号とメッセージ識別子を復元する() {
     use roomshare_application::draft::ConfirmationId;
     use roomshare_application::ids::MessageId;
+    use roomshare_application::post::{Attempts, PostState};
     use roomshare_application::record::delivery::PublicPost;
 
     for (confirmation, seq, message_id) in [
@@ -310,11 +311,19 @@ fn 公開投稿の保存行から確認と台帳番号とメッセージ識別�
             seq,
             status: "sent".into(),
             message_id: message_id.map(str::to_owned),
+            first_tried: Some(1),
+            tried: Some(2),
         };
         let expected = PublicPost {
             confirmation: ConfirmationId::restore(confirmation).unwrap(),
             event_seq: EventSeq::new(seq).unwrap(),
-            delivery: Delivery::Sent,
+            state: PostState {
+                delivery: Delivery::Sent,
+                attempts: Some(Attempts {
+                    first: Timestamp::from_unix_millis(1).unwrap(),
+                    last: Timestamp::from_unix_millis(2).unwrap(),
+                }),
+            },
             message_id: message_id.map(|value| MessageId::parse(value).unwrap()),
         };
         assert_eq!(row.decode(), Ok(expected));
@@ -334,6 +343,8 @@ fn 公開投稿の保存行に不正な識別子があれば不正な保存内�
                 seq,
                 status: "sent".into(),
                 message_id: message_id.map(str::to_owned),
+                first_tried: Some(1),
+                tried: Some(2),
             }
             .decode(),
             Err(invalid()),

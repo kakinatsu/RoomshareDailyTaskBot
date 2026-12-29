@@ -12,6 +12,7 @@ use roomshare_application::error::{
 };
 use roomshare_application::ids::{GuildId, SessionId};
 use roomshare_application::ledger::{self, Journal, LedgerEvent};
+use roomshare_application::post::{Claim, UnsentPost};
 use roomshare_application::record::delivery::{PostOutcome, PublicPost, RecordPostStore};
 use roomshare_application::record::flow::{History, Lookup, Operation, RecordStore};
 use roomshare_application::record::query::AccountingReadStore;
@@ -23,6 +24,7 @@ use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
+use roomshare_domain::time::Timestamp;
 use roomshare_domain::BookId;
 use serde::{de::DeserializeOwned, Deserialize};
 use worker::wasm_bindgen::JsValue;
@@ -520,12 +522,28 @@ impl History for Ledger {
     }
 }
 
+/// 送る役を取る前に読んだ、最後に送ろうとした時刻。
+pub(crate) fn seen(claim: &Claim) -> AppResult<JsValue> {
+    Ok(match claim.seen() {
+        Some(at) => number(millis(at)?)?,
+        None => JsValue::NULL,
+    })
+}
+
 impl RecordPostStore for D1Accounting {
     async fn deliveries(&self, record: &RecordKey) -> AppResult<Vec<PublicPost>> {
-        self.sql("SELECT e.confirmation,p.seq,p.status,p.message_id FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.guild=?1 AND e.record=?2 ORDER BY p.seq",&[self.g(),record.as_str().into()])?.all().await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.results::<PublicPostRow>().map_err(|_|invalid())?.into_iter().map(PublicPostRow::decode).collect()
+        self.sql("SELECT e.confirmation,p.seq,p.status,p.message_id,p.first_tried,p.tried FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.guild=?1 AND e.record=?2 ORDER BY p.seq",&[self.g(),record.as_str().into()])?.all().await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.results::<PublicPostRow>().map_err(|_|invalid())?.into_iter().map(PublicPostRow::decode).collect()
     }
-    async fn claim_event(&self, id: &ConfirmationId, record: &RecordKey) -> AppResult<bool> {
-        Ok(self.sql("UPDATE ledger_posts SET status='sending' WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND record=?3) AND status='pending' AND NOT EXISTS(SELECT 1 FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE p.guild=?1 AND e.record=?3 AND p.seq<ledger_posts.seq AND p.status!='sent') RETURNING seq",&[self.g(),id.as_str().into(),record.as_str().into()])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
+    async fn unsent_posts(&self, since: Timestamp) -> AppResult<Vec<UnsentPost>> {
+        self.sql("SELECT e.record,e.confirmation,p.status,p.first_tried,p.tried FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE p.guild=?1 AND p.status!='sent' AND e.at>=?2 ORDER BY p.seq",&[self.g(),number(millis(since)?)?])?.all().await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.results::<UnsentPostRow>().map_err(|_|invalid())?.into_iter().map(UnsentPostRow::decode).collect()
+    }
+    async fn claim_event(
+        &self,
+        id: &ConfirmationId,
+        record: &RecordKey,
+        claim: &Claim,
+    ) -> AppResult<bool> {
+        Ok(self.sql("UPDATE ledger_posts SET status='sending',first_tried=COALESCE(first_tried,?4),tried=?4 WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND record=?3) AND status!='sent' AND tried IS ?5 AND NOT EXISTS(SELECT 1 FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE p.guild=?1 AND e.record=?3 AND p.seq<ledger_posts.seq AND p.status!='sent') RETURNING seq",&[self.g(),id.as_str().into(),record.as_str().into(),number(millis(claim.at())?)?,seen(claim)?])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
     }
     async fn event_delivered(&self, id: &ConfirmationId, outcome: PostOutcome) -> AppResult<()> {
         self.persist_event_delivery(id.as_str(), outcome).await

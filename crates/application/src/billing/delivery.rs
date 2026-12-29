@@ -1,21 +1,21 @@
 use super::{BillingEndingPost, BillingRequest};
 use crate::ids::{FailureResponseId, MessageId};
+use crate::post::{Claim, PostState};
 use crate::record::{delivery::PostOutcome, AppResult, Member};
 use roomshare_domain::billing::{BillingMonth, BillingOccurrence, BillingRuleNo, OccurrenceState};
 use roomshare_domain::ledger::RecordKey;
 
 #[expect(async_fn_in_trait, reason = "保存先の非同期処理に Send を要求しない")]
 pub trait BillingPostStore {
-    async fn pending_billing_posts(&self) -> AppResult<Vec<BillingRuleNo>>;
-    async fn pending_recurring_records(&self) -> AppResult<Vec<RecordKey>>;
-    async fn claim_billing_post(&self, no: BillingRuleNo) -> AppResult<bool>;
+    async fn unsent_billing_posts(&self) -> AppResult<Vec<(BillingRuleNo, PostState)>>;
+    async fn claim_billing_post(&self, no: BillingRuleNo, claim: &Claim) -> AppResult<bool>;
     async fn billing_post_delivered(
         &self,
         no: BillingRuleNo,
         outcome: BillingPostOutcome,
     ) -> AppResult<()>;
-    async fn pending_billing_ending_posts(&self) -> AppResult<Vec<BillingEndingPost>>;
-    async fn claim_billing_ending_post(&self, no: BillingRuleNo) -> AppResult<bool>;
+    async fn unsent_billing_ending_posts(&self) -> AppResult<Vec<(BillingEndingPost, PostState)>>;
+    async fn claim_billing_ending_post(&self, no: BillingRuleNo, claim: &Claim) -> AppResult<bool>;
     async fn billing_ending_post_delivered(
         &self,
         no: BillingRuleNo,
@@ -24,10 +24,10 @@ pub trait BillingPostStore {
 }
 
 /// 未公開の登録依頼と、公開済みの依頼の結果表示は別々に配送する。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BillingRequestPhase {
+#[derive(Debug, PartialEq, Eq)]
+pub enum BillingRequestClaim {
     /// 登録依頼の投稿を新しく作る。すでに結果が出ていれば最初から表示してよい。
-    Publish,
+    Publish(Claim),
     /// ある投稿に登録済み・請求なしなどの結果を反映する。
     UpdateResult,
 }
@@ -78,7 +78,7 @@ pub trait BillingRequestStore {
     async fn claim_billing_request(
         &self,
         occurrence: BillingOccurrence,
-        phase: BillingRequestPhase,
+        phase: &BillingRequestClaim,
     ) -> AppResult<bool>;
     async fn billing_request_sent(
         &self,

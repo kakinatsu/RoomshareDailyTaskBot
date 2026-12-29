@@ -13,7 +13,8 @@ use roomshare_application::error::{AppError, StorageError};
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::flow::Entry;
-use roomshare_application::settlement::flow::{PlanView, PostStatus, SettlementScreen};
+use roomshare_application::record::Delivery;
+use roomshare_application::settlement::flow::{PlanView, SettlementScreen};
 use roomshare_application::settlement::{Plan, Settlement};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::{BookId, ExactAmount, MemberId};
@@ -283,7 +284,7 @@ pub fn result(
     book: &BookId,
     r: &Settlement,
     events: &[LedgerEvent],
-    post: PostStatus,
+    post: Delivery,
     page: usize,
 ) -> UiResult<Value> {
     let body = ja!(
@@ -299,13 +300,13 @@ pub fn result(
     let record = RecordKey::parse(r.confirmation.as_str())
         .ok_or(Problem::App(AppError::Storage(StorageError::InvalidData)))?;
     let v = paged_embed_message(
-        if post == PostStatus::Sent {
+        if post == Delivery::Sent {
             ja!("settlement.result_title")
         } else {
             ja!("settlement.unsent_title")
         },
         &body,
-        if post == PostStatus::Sent {
+        if post == Delivery::Sent {
             COLOR_SUCCESS
         } else {
             COLOR_CONFIRM
@@ -336,11 +337,11 @@ pub fn result(
     validate_message(&v)?;
     Ok(v)
 }
-pub fn delivery_label(status: PostStatus) -> &'static str {
+pub fn delivery_label(status: Delivery) -> &'static str {
     match status {
-        PostStatus::Sent => ja!("settlement.delivery_sent"),
-        PostStatus::Pending => ja!("settlement.delivery_pending"),
-        PostStatus::Sending | PostStatus::Failed => ja!("settlement.delivery_unknown"),
+        Delivery::Sent => ja!("settlement.delivery_sent"),
+        Delivery::Pending => ja!("settlement.delivery_pending"),
+        Delivery::Sending | Delivery::Failed => ja!("settlement.delivery_unknown"),
     }
 }
 pub fn public_post(r: &Settlement) -> UiResult<Value> {

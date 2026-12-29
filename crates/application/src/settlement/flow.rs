@@ -5,8 +5,9 @@ use super::{Plan, Settlement};
 use crate::error::{AppError, SettlementError, StorageError};
 use crate::ids::{IdUnavailable, SessionId};
 use crate::ledger::LedgerEvent;
+use crate::post::{is_late, Claim, Occasion, PostState};
 use crate::record::delivery::PostOutcome;
-use crate::record::{AppResult, Member};
+use crate::record::{AppResult, Delivery, Member};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::settlement::{PlanCheck, SettlementConfirmation};
 use roomshare_domain::time::{Duration, Timestamp};
@@ -28,15 +29,6 @@ pub struct SavedPlan {
 pub struct PlanMembers {
     pub members: Vec<Member>,
     pub version: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PostStatus {
-    Pending,
-    /// 送る役を取った後で、送った結果がまだ保存されていない。
-    Sending,
-    Sent,
-    Failed,
 }
 
 /// 送ってみて分かったこと。
@@ -74,9 +66,9 @@ pub trait SettlementStore {
     async fn discard(&self, id: &SessionId) -> AppResult<()>;
     /// 保留中の確認・台帳・割当・投稿を一緒に確定する。照合が合わなかったら `false`。
     async fn commit(&self, id: &SessionId, at: Timestamp) -> AppResult<bool>;
-    async fn post_status(&self, id: &SessionId) -> AppResult<PostStatus>;
-    /// 送る役を取る。まだ送っていなければ `true`。
-    async fn claim_post(&self, id: &SessionId) -> AppResult<bool>;
+    async fn post_state(&self, id: &SessionId) -> AppResult<PostState>;
+    /// 送る役を取る。ほかの処理が先に取っていれば `false`。
+    async fn claim_post(&self, id: &SessionId, claim: &Claim) -> AppResult<bool>;
     async fn posted(&self, id: &SessionId, outcome: PostOutcome) -> AppResult<()>;
 }
 
@@ -96,7 +88,8 @@ pub trait SettlementPublisher {
     /// 公開する場所が使えるか（確定の前に確かめる）。
     async fn check_posting(&self) -> Result<(), Self::Error>;
     /// 投稿の中身と送り先をそろえる。送る役を取る前に行う（そろわなければ、送らないまま残す）。
-    fn prepare(&self, settlement: &Settlement) -> Result<Self::Post, Self::Error>;
+    /// `late` なら、遅れた投稿だと分かるようにする。
+    fn prepare(&self, settlement: &Settlement, late: bool) -> Result<Self::Post, Self::Error>;
     /// 送る。HTTP 200 と投稿 ID が揃った場合に送信済みとする。
     async fn send(&self, post: Self::Post) -> SendResult;
 }
@@ -119,7 +112,7 @@ pub enum SettlementScreen {
     Result {
         settlement: Box<Settlement>,
         events: Vec<LedgerEvent>,
-        post: PostStatus,
+        post: Delivery,
         page: usize,
     },
     Discarded,
@@ -130,6 +123,33 @@ pub enum SettlementScreen {
 pub enum PlanView {
     Preview,
     Targets,
+}
+
+/// 確定した精算をまだ投稿できていなければ、投稿する。
+pub async fn publish<S, D, E>(
+    store: &S,
+    delivery: &D,
+    settlement: &Settlement,
+    now: Timestamp,
+    occasion: Occasion,
+) -> Result<(), E>
+where
+    S: SettlementStore,
+    D: SettlementPublisher,
+    E: From<AppError> + From<D::Error>,
+{
+    let id = &settlement.confirmation;
+    let Some(claim) = store.post_state(id).await?.claim(now, occasion) else {
+        return Ok(());
+    };
+    let post = delivery.prepare(settlement, is_late(settlement.at, now))?;
+    if store.claim_post(id, &claim).await? {
+        match delivery.send(post).await {
+            SendResult::Answered(outcome) => store.posted(id, outcome).await?,
+            SendResult::Unknown => {}
+        }
+    }
+    Ok(())
 }
 
 /// `E` は呼び出し側が業務・配送の失敗をどう返すかを決める型。
@@ -177,21 +197,14 @@ where
         self.result_screen(id, s, page).await
     }
 
-    /// 確定する。確定済みなら、同じ精算をもう一度出す。公開の投稿は一度だけ送る。
+    /// 確定する。確定済みなら、同じ精算をもう一度出す。まだ投稿できていなければ投稿する。
     pub async fn confirm(&self, id: &SessionId) -> Result<SettlementScreen, E> {
         if self.store.settlement(id).await?.is_none() {
             self.delivery.check_posting().await?;
         }
         let s = self.commit(id).await?;
-        if self.store.post_status(id).await? == PostStatus::Pending {
-            let post = self.delivery.prepare(&s)?;
-            if self.store.claim_post(id).await? {
-                match self.delivery.send(post).await {
-                    SendResult::Answered(outcome) => self.store.posted(id, outcome).await?,
-                    SendResult::Unknown => {}
-                }
-            }
-        }
+        let now = self.runtime.now()?;
+        publish::<_, _, E>(self.store, self.delivery, &s, now, Occasion::Asked).await?;
         self.result_screen(id, s, 0).await
     }
 
@@ -326,7 +339,7 @@ where
         page: usize,
     ) -> Result<SettlementScreen, E> {
         let events = self.store.events().await?;
-        let post = self.store.post_status(id).await?;
+        let post = self.store.post_state(id).await?.delivery;
         Ok(SettlementScreen::Result {
             settlement: Box::new(settlement),
             events,

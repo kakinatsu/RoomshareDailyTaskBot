@@ -11,8 +11,8 @@ use common::*;
 use num_rational::BigRational;
 use num_traits::{Signed, Zero};
 use roomshare_application::ids::SessionId;
+use roomshare_application::record::Delivery;
 use roomshare_application::record::*;
-use roomshare_application::settlement::flow::PostStatus;
 use roomshare_application::settlement::{Plan, Settlement};
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
@@ -251,7 +251,7 @@ fn closed_expense_correction_keeps_original_close_and_only_difference_is_next_ta
         &book("guild").unwrap(),
         &settlement_from_json(&closing).unwrap(),
         &decode(&events).unwrap(),
-        PostStatus::Sent,
+        Delivery::Sent,
         0
     )
     .is_ok());
@@ -330,7 +330,7 @@ fn maximum_precision_screens_and_many_targets_fit_discord_without_truncating() {
             &book("guild").unwrap(),
             &receipt,
             &decode(&events).unwrap(),
-            PostStatus::Sent,
+            Delivery::Sent,
             page,
         )
         .unwrap();

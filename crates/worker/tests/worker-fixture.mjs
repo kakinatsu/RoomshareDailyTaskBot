@@ -37,10 +37,15 @@ async function fixture(t,bindings={}, {seedMembers=true,discord}={}) {
       if(intercepted)return intercepted;
       if(request.method==='PATCH') { edits.set(url.pathname,await request.json()); return new MockResponse('{}',{status:200}); }
       if(request.method==='POST') {
-        const payload=await request.json();posts.push(payload);
+        const {nonce,enforce_nonce,...payload}=await request.json();
+        assert.ok(enforce_nonce && nonce.length<=25);
+        // 同じ nonce なら、Discord は新しく投稿せずに前の投稿を返す。
+        const existing=[...messages.values()].find(m=>m.nonce===nonce);
+        if(existing)return new MockResponse(JSON.stringify(existing));
+        posts.push(payload);
         const status=fault.postStatus??(bindings.POST_STATUS?Number(bindings.POST_STATUS):200);
         if(status!==200)return new MockResponse('{}',{status});
-        const m={...payload,id:String(messageSerial++),author:{id:app,bot:true}};messages.set(m.id,m);
+        const m={...payload,nonce,id:String(messageSerial++),author:{id:app,bot:true}};messages.set(m.id,m);
         return new MockResponse(JSON.stringify(m));
       }
       if(url.pathname===`/api/v10/channels/${accounting}/messages`)return new MockResponse(JSON.stringify([...messages.values()].reverse()));

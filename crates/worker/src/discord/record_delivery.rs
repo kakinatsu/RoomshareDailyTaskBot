@@ -1,3 +1,4 @@
+use crate::clock;
 use crate::discord::{
     accounting_channel::{accepted_if_2xx, AccountingChannel},
     client,
@@ -5,6 +6,7 @@ use crate::discord::{
 use roomshare_application::billing::{delivery::BillingRequestStore, BillingStore};
 use roomshare_application::error::{invalid_data, AppError, StorageError};
 use roomshare_application::ids::{GuildId, MessageId};
+use roomshare_application::post::{is_late, Occasion};
 use roomshare_application::record::Delivery as DeliveryStatus;
 use roomshare_application::record::{
     delivery::{PostOutcome, RecordPostStore},
@@ -12,6 +14,7 @@ use roomshare_application::record::{
     query::AccountingReadStore,
 };
 use roomshare_domain::ledger::RecordKey;
+use roomshare_presentation::delivery::posted_late;
 use roomshare_presentation::error::{Problem, UiResult};
 use roomshare_presentation::record as ui;
 use worker::Env;
@@ -32,7 +35,7 @@ impl<S: RecordPostStore + AccountingReadStore + BillingStore + BillingRequestSto
     }
 
     async fn publish(&self, record: &RecordKey) -> UiResult<()> {
-        deliver_record(self.store, self.guild, record, self.env).await
+        deliver_record(self.store, self.guild, record, self.env, Occasion::Asked).await
     }
 }
 
@@ -56,7 +59,9 @@ pub(crate) async fn deliver_record(
     guild: GuildId,
     record_id: &RecordKey,
     env: &Env,
+    occasion: Occasion,
 ) -> UiResult<()> {
+    let now = clock::instant(clock::now())?;
     let channel = AccountingChannel::from_env(env)?;
     let events = store.events().await?;
     let rows = store.deliveries(record_id).await?;
@@ -66,16 +71,15 @@ pub(crate) async fn deliver_record(
             .iter()
             .find(|e| e.seq() == row.event_seq)
             .ok_or(Problem::App(AppError::Storage(StorageError::InvalidData)))?;
-        match row.delivery {
-            DeliveryStatus::Sent => {
-                if index == 0 {
-                    parent = ParentPost::sent(row.message_id);
-                }
-                continue;
+        if row.state.delivery == DeliveryStatus::Sent {
+            if index == 0 {
+                parent = ParentPost::sent(row.message_id);
             }
-            DeliveryStatus::Pending => {}
-            DeliveryStatus::Sending | DeliveryStatus::Failed => return Ok(()),
+            continue;
         }
+        let Some(claim) = row.state.claim(now, occasion) else {
+            return Ok(());
+        };
         let reply_to = if index == 0 {
             None
         } else {
@@ -92,6 +96,11 @@ pub(crate) async fn deliver_record(
         } else {
             ui::change_post(r, e.actor())?
         };
+        let payload = if is_late(r.at, now) {
+            posted_late(payload)
+        } else {
+            payload
+        };
         let payload = match reply_to {
             Some(parent) => match channel.reply_to(guild, parent, payload).await {
                 Some(reply) => reply,
@@ -99,12 +108,15 @@ pub(crate) async fn deliver_record(
             },
             None => payload,
         };
-        if !store.claim_event(&row.confirmation, record_id).await? {
+        if !store
+            .claim_event(&row.confirmation, record_id, &claim)
+            .await?
+        {
             return Ok(());
         }
         let outcome = match channel.post(&payload).await {
             Ok((status, body)) => accepted_if_2xx(status, &body),
-            // A transport failure may have delivered: keep 'sending', never blindly retry.
+            // 届いたか分からない。送信中のまま残し、時間を置いて送り直す。
             Err(_error) => return Ok(()),
         };
         store.event_delivered(&row.confirmation, outcome).await?;

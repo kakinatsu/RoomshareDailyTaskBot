@@ -2,9 +2,9 @@
 mod variable;
 use super::*;
 use crate::d1::number;
-use crate::record::d1::D1Accounting;
+use crate::record::d1::{seen, D1Accounting};
 use crate::record::tables::{DraftRow, ExpenseRow};
-use crate::record::{json, millis, parse};
+use crate::record::{json, millis, parse, post_state};
 use roomshare_application::billing::delivery::{BillingPostOutcome, BillingPostStore};
 use roomshare_application::billing::flow::{
     BillingFlowStore, BillingRoster, ConfirmSkipOutcome, ConfirmSkipRequest, CreateBillingRequest,
@@ -19,6 +19,7 @@ use roomshare_application::draft::{DraftGuard, RequestKey};
 use roomshare_application::error::{AppError, DraftError, StorageError};
 use roomshare_application::ids::{ChannelId, MessageId};
 use roomshare_application::ledger::LedgerEvent;
+use roomshare_application::post::{Claim, PostState};
 use roomshare_application::record::flow::RecordStore;
 use roomshare_application::record::{delivery::PostOutcome, Delivery, FormSession};
 use roomshare_domain::expense::ShareSplit;
@@ -90,29 +91,29 @@ impl D1Accounting {
 }
 
 impl BillingPostStore for D1Accounting {
-    async fn pending_billing_posts(&self) -> AppResult<Vec<BillingRuleNo>> {
+    async fn unsent_billing_posts(&self) -> AppResult<Vec<(BillingRuleNo, PostState)>> {
         #[derive(Deserialize)]
         struct Row {
             rule: u64,
+            status: String,
+            first_tried: Option<u64>,
+            tried: Option<u64>,
         }
         self.billing_rows::<Row>(
-            "SELECT rule FROM billing_rule_posts WHERE guild=?1 AND status='pending' ORDER BY rule",
+            "SELECT rule,status,first_tried,tried FROM billing_rule_posts WHERE guild=?1 AND status!='sent' ORDER BY rule",
         )
         .await?
         .into_iter()
-        .map(|r| read(BillingRuleNo::new(r.rule)))
+        .map(|r| {
+            Ok((
+                read(BillingRuleNo::new(r.rule))?,
+                post_state(&r.status, r.first_tried, r.tried)?,
+            ))
+        })
         .collect()
     }
-    async fn pending_recurring_records(&self) -> AppResult<Vec<RecordKey>> {
-        #[derive(Deserialize)]
-        struct Row {
-            record: String,
-        }
-        self.billing_rows::<Row>("SELECT DISTINCT r.record FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record JOIN ledger_posts p ON p.guild=e.guild AND p.seq=e.seq WHERE r.guild=?1 AND p.status='pending' ORDER BY r.record")
-            .await?.into_iter().map(|r| read(RecordKey::parse(&r.record))).collect()
-    }
-    async fn claim_billing_post(&self, no: BillingRuleNo) -> AppResult<bool> {
-        Ok(self.sql("UPDATE billing_rule_posts SET status='sending' WHERE guild=?1 AND rule=?2 AND status='pending' RETURNING rule",&[self.g(),number(no.get())?])?.first::<u64>(Some("rule")).await.map_err(|_|unknown())?.is_some())
+    async fn claim_billing_post(&self, no: BillingRuleNo, claim: &Claim) -> AppResult<bool> {
+        Ok(self.sql("UPDATE billing_rule_posts SET status='sending',first_tried=COALESCE(first_tried,?3),tried=?3 WHERE guild=?1 AND rule=?2 AND status!='sent' AND tried IS ?4 RETURNING rule",&[self.g(),number(no.get())?,number(millis(claim.at())?)?,seen(claim)?])?.first::<u64>(Some("rule")).await.map_err(|_|unknown())?.is_some())
     }
     async fn billing_post_delivered(
         &self,
@@ -123,7 +124,7 @@ impl BillingPostStore for D1Accounting {
         self.sql("UPDATE billing_rule_posts SET status=?3,message_id=?4 WHERE guild=?1 AND rule=?2 AND status='sending'",&[self.g(),number(no.get())?,status.into(),null(message)])?.run().await.map_err(|_|unknown())?;
         Ok(())
     }
-    async fn pending_billing_ending_posts(&self) -> AppResult<Vec<BillingEndingPost>> {
+    async fn unsent_billing_ending_posts(&self) -> AppResult<Vec<(BillingEndingPost, PostState)>> {
         #[derive(Deserialize)]
         struct Row {
             rule: u64,
@@ -131,14 +132,18 @@ impl BillingPostStore for D1Accounting {
             actor: String,
             at: u64,
             parent_message_id: Option<String>,
+            status: String,
+            first_tried: Option<u64>,
+            tried: Option<u64>,
         }
         self.billing_rows::<Row>(
-            "SELECT p.rule,e.last_month,e.actor,e.at,rp.message_id AS parent_message_id FROM billing_rule_ending_posts p JOIN billing_rule_endings e ON e.guild=p.guild AND e.rule=p.rule LEFT JOIN billing_rule_posts rp ON rp.guild=p.guild AND rp.rule=p.rule AND rp.status='sent' WHERE p.guild=?1 AND p.status IN ('pending','failed') ORDER BY p.rule",
+            "SELECT p.rule,e.last_month,e.actor,e.at,rp.message_id AS parent_message_id,p.status,p.first_tried,p.tried FROM billing_rule_ending_posts p JOIN billing_rule_endings e ON e.guild=p.guild AND e.rule=p.rule LEFT JOIN billing_rule_posts rp ON rp.guild=p.guild AND rp.rule=p.rule AND rp.status='sent' WHERE p.guild=?1 AND p.status!='sent' ORDER BY p.rule",
         )
         .await?
         .into_iter()
         .map(|r| {
-            Ok(BillingEndingPost {
+            let state = post_state(&r.status, r.first_tried, r.tried)?;
+            let post = BillingEndingPost {
                 rule: read(BillingRuleNo::new(r.rule))?,
                 last_month: BillingMonth::parse(&r.last_month).map_err(|_| invalid())?,
                 actor: read(DiscordUserId::parse(&r.actor))?,
@@ -147,15 +152,16 @@ impl BillingPostStore for D1Accounting {
                     .parent_message_id
                     .map(|id| read(MessageId::parse(&id)))
                     .transpose()?,
-            })
+            };
+            Ok((post, state))
         })
         .collect()
     }
-    async fn claim_billing_ending_post(&self, no: BillingRuleNo) -> AppResult<bool> {
+    async fn claim_billing_ending_post(&self, no: BillingRuleNo, claim: &Claim) -> AppResult<bool> {
         Ok(self
             .sql(
-                "UPDATE billing_rule_ending_posts SET status='sending' WHERE guild=?1 AND rule=?2 AND status IN ('pending','failed') RETURNING rule",
-                &[self.g(), number(no.get())?],
+                "UPDATE billing_rule_ending_posts SET status='sending',first_tried=COALESCE(first_tried,?3),tried=?3 WHERE guild=?1 AND rule=?2 AND status!='sent' AND tried IS ?4 RETURNING rule",
+                &[self.g(), number(no.get())?, number(millis(claim.at())?)?, seen(claim)?],
             )?
             .first::<u64>(Some("rule"))
             .await

@@ -23,10 +23,21 @@ impl AccountingChannel {
     }
 
     /// 新しく投稿し、応答の HTTP ステータスと本文を返す。何を成功とするかは、呼ぶ側が決める。
+    /// 応答がなければ、同じ nonce で1回だけ送り直す。前の投稿が届いていれば、Discord は新しく作らずにそれを返す。
     /// `Err` のときは、届いたかもしれない。
     pub(crate) async fn post(&self, payload: &Value) -> Result<(u16, Value)> {
         let path = format!("channels/{}/messages", self.id);
-        client::json_request(Method::Post, &path, &self.token, Some(payload)).await
+        let Ok(nonce) = crate::random::session("accounting_post") else {
+            return client::json_request(Method::Post, &path, &self.token, Some(payload)).await;
+        };
+        let mut payload = payload.clone();
+        payload["nonce"] = json!(nonce.as_str());
+        payload["enforce_nonce"] = json!(true);
+        let send = || client::json_request(Method::Post, &path, &self.token, Some(&payload));
+        match send().await {
+            Ok(answer) => Ok(answer),
+            Err(_no_answer) => send().await,
+        }
     }
 
     pub(crate) async fn edit(&self, message: &MessageId, payload: &Value) -> Result<(u16, Value)> {

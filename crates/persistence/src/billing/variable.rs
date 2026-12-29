@@ -1,6 +1,6 @@
 use super::*;
 use roomshare_application::billing::delivery::{
-    BillingRequestOutcome, BillingRequestPhase, BillingRequestStore, BillingResultDelivery,
+    BillingRequestClaim, BillingRequestOutcome, BillingRequestStore, BillingResultDelivery,
     BillingResultView,
 };
 use roomshare_application::billing::flow::{
@@ -17,6 +17,8 @@ struct RequestRow {
     month: String,
     status: String,
     message_id: Option<String>,
+    first_tried: Option<u64>,
+    tried: Option<u64>,
     interval_months: u32,
 }
 impl RequestRow {
@@ -28,7 +30,7 @@ impl RequestRow {
                 interval: IntervalMonths::new(self.interval_months).map_err(|_| invalid())?,
             },
             post: crate::billing::billing_request_post(
-                crate::record::delivery(&self.status)?,
+                post_state(&self.status, self.first_tried, self.tried)?,
                 self.message_id.as_deref(),
             )?,
         })
@@ -277,22 +279,24 @@ impl BillingRequestStore for D1Accounting {
         self.billing_state(rule, month).await
     }
     async fn billing_requests(&self) -> AppResult<Vec<BillingRequest>> {
-        self.billing_rows::<RequestRow>("SELECT billing_requests.rule,billing_requests.month,billing_requests.status,billing_requests.message_id,r.interval_months FROM billing_requests JOIN billing_rules r ON r.guild=billing_requests.guild AND r.no=billing_requests.rule WHERE billing_requests.guild=?1 AND (status IN ('pending','failed') OR (status='sent' AND result_status!='sent' AND (EXISTS(SELECT 1 FROM billing_skips s WHERE s.guild=billing_requests.guild AND s.rule=billing_requests.rule AND s.month=billing_requests.month) OR EXISTS(SELECT 1 FROM billing_occurrence_records r WHERE r.guild=billing_requests.guild AND r.rule=billing_requests.rule AND r.month=billing_requests.month)))) ORDER BY rule,month").await?.into_iter().map(RequestRow::decode).collect()
+        self.billing_rows::<RequestRow>("SELECT billing_requests.rule,billing_requests.month,billing_requests.status,billing_requests.message_id,billing_requests.first_tried,billing_requests.tried,r.interval_months FROM billing_requests JOIN billing_rules r ON r.guild=billing_requests.guild AND r.no=billing_requests.rule WHERE billing_requests.guild=?1 AND (status!='sent' OR (status='sent' AND result_status!='sent' AND (EXISTS(SELECT 1 FROM billing_skips s WHERE s.guild=billing_requests.guild AND s.rule=billing_requests.rule AND s.month=billing_requests.month) OR EXISTS(SELECT 1 FROM billing_occurrence_records r WHERE r.guild=billing_requests.guild AND r.rule=billing_requests.rule AND r.month=billing_requests.month)))) ORDER BY rule,month").await?.into_iter().map(RequestRow::decode).collect()
     }
     async fn claim_billing_request(
         &self,
         o: BillingOccurrence,
-        phase: BillingRequestPhase,
+        claim: &BillingRequestClaim,
     ) -> AppResult<bool> {
-        let query = match phase {
-            BillingRequestPhase::UpdateResult => "UPDATE billing_requests SET result_status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sent' AND result_status IN ('pending','sending','failed') RETURNING rule",
-            BillingRequestPhase::Publish => "UPDATE billing_requests SET status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status IN ('pending','failed') RETURNING rule",
+        let mut values = vec![self.g(), number(o.rule.get())?, o.month.to_string().into()];
+        let query = match claim {
+            BillingRequestClaim::UpdateResult => "UPDATE billing_requests SET result_status='sending' WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sent' AND result_status IN ('pending','sending','failed') RETURNING rule",
+            BillingRequestClaim::Publish(claim) => {
+                values.push(number(millis(claim.at())?)?);
+                values.push(seen(claim)?);
+                "UPDATE billing_requests SET status='sending',first_tried=COALESCE(first_tried,?4),tried=?4 WHERE guild=?1 AND rule=?2 AND month=?3 AND status!='sent' AND tried IS ?5 RETURNING rule"
+            }
         };
         Ok(self
-            .sql(
-                query,
-                &[self.g(), number(o.rule.get())?, o.month.to_string().into()],
-            )?
+            .sql(query, &values)?
             .first::<u64>(Some("rule"))
             .await
             .map_err(|_| unknown())?

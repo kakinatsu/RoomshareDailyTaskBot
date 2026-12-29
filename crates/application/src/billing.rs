@@ -414,7 +414,7 @@ pub struct BillingRequest {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BillingRequestPost {
-    Unpublished,
+    Unpublished(crate::post::PostState),
     Published {
         message_id: Option<crate::ids::MessageId>,
     },

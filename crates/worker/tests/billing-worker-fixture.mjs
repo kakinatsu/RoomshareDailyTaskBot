@@ -42,11 +42,17 @@ async function fixture(t,bindings={}) {
         return new MockResponse('{}',{status:url.pathname.startsWith('/api/v10/channels/')?(fault.requestEditStatus??200):200});
       }
       if(request.method==='POST') {
-        const payload=await request.json();posts.push(payload);
+        if(fault.noAnswer){await delay(2500);return new MockResponse('{}',{status:504});}
+        const {nonce,enforce_nonce,...payload}=await request.json();
+        assert.ok(enforce_nonce && nonce.length<=25);
+        // 同じ nonce なら、Discord は新しく投稿せずに前の投稿を返す。
+        const existing=[...messages.values()].find(m=>m.nonce===nonce);
+        if(existing)return new MockResponse(JSON.stringify(existing));
+        posts.push(payload);
         const status=fault.postStatus??(bindings.POST_STATUS?Number(bindings.POST_STATUS):200);
         if(fault.postResponse !== undefined)return new MockResponse(JSON.stringify(fault.postResponse),{status});
         if(status!==200)return new MockResponse('{}',{status});
-        const m={...payload,id:fault.messageId??String(messageSerial++),author:{id:app,bot:true}};messages.set(m.id,m);
+        const m={...payload,nonce,id:fault.messageId??String(messageSerial++),author:{id:app,bot:true}};messages.set(m.id,m);
         if(fault.postReplyDelayMs)await new Promise(done=>setTimeout(done,fault.postReplyDelayMs));
         return new MockResponse(JSON.stringify(m));
       }

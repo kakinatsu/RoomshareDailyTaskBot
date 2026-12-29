@@ -270,13 +270,13 @@ fn billing_post_outcome_fields(
 
 #[cfg(any(target_arch = "wasm32", test))]
 fn billing_request_post(
-    delivery: roomshare_application::record::Delivery,
+    state: roomshare_application::post::PostState,
     id: Option<&str>,
 ) -> AppResult<roomshare_application::billing::BillingRequestPost> {
     use roomshare_application::billing::BillingRequestPost;
     use roomshare_application::ids::{FailureResponseId, MessageId};
     use roomshare_application::record::Delivery;
-    match delivery {
+    match state.delivery {
         Delivery::Sent => Ok(BillingRequestPost::Published {
             message_id: id.map(|id| read(MessageId::parse(id))).transpose()?,
         }),
@@ -284,7 +284,7 @@ fn billing_request_post(
             if let Some(id) = id {
                 read(FailureResponseId::parse(id))?;
             }
-            Ok(BillingRequestPost::Unpublished)
+            Ok(BillingRequestPost::Unpublished(state))
         }
     }
 }
@@ -314,7 +314,15 @@ mod delivery_tests {
     use super::{billing_post_outcome_fields, billing_request_post, invalid};
     use roomshare_application::billing::{delivery::BillingPostOutcome, BillingRequestPost};
     use roomshare_application::ids::{FailureResponseId, MessageId};
+    use roomshare_application::post::PostState;
     use roomshare_application::record::Delivery;
+
+    fn state(delivery: Delivery) -> PostState {
+        PostState {
+            delivery,
+            attempts: None,
+        }
+    }
 
     #[test]
     fn 登録依頼の拒否応答の識別子を公開済みの投稿として読み戻さない() {
@@ -322,7 +330,7 @@ mod delivery_tests {
             (
                 Delivery::Failed,
                 Some("123"),
-                Ok(BillingRequestPost::Unpublished),
+                Ok(BillingRequestPost::Unpublished(state(Delivery::Failed))),
             ),
             (Delivery::Failed, Some("invalid"), Err(invalid())),
             (
@@ -338,7 +346,7 @@ mod delivery_tests {
                 Ok(BillingRequestPost::Published { message_id: None }),
             ),
         ] {
-            assert_eq!(billing_request_post(delivery, id), expected);
+            assert_eq!(billing_request_post(state(delivery), id), expected);
         }
     }
 

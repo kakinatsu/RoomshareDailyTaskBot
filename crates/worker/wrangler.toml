@@ -6,7 +6,7 @@ preview_urls = false
 send_metrics = false
 
 [triggers]
-crons = ["0 9 * * *"]
+crons = ["0 * * * *"]
 
 [vars]
 DISCORD_APPLICATION_ID = "REPLACE_APPLICATION_ID"

@@ -99,14 +99,14 @@ test('settled expense correction and cancellation show notice, keep S-1 and assi
   for(const table of ['settlements','settlement_assignments','plan_balances'])for(const sql of [`UPDATE ${table} SET guild=guild`,`DELETE FROM ${table}`])await assert.rejects(f.db.prepare(sql).run());
 });
 
-test('settlement checks again at SQL boundary; lost reply and failed L06 never duplicate the close',async t=>{
+test('settlement checks again at SQL boundary; lost reply never duplicates the close and a failed L06 is posted again on recheck',async t=>{
   const raced=await fixture(t,{TEST_SETTLEMENT_RACE:'1'});await addExpense(raced);
   const failed=await settlementClick(raced,await settlementPlan(raced),'この案で精算を確定');assert.match(messageText(failed),/再計算/);assert.deepEqual(await settlementCounts(raced),[1,0,0,0,0]);
   const lost=await fixture(t,{TEST_SETTLEMENT_LOST_REPLY:'1'});await addExpense(lost);const p=await settlementPlan(lost);
   await settlementClick(lost,p,'この案で精算を確定');await settlementClick(lost,p,'この案で精算を確定');assert.deepEqual(await settlementCounts(lost),[2,1,1,1,1]);assert.equal(lost.posts.length,2);
   const delivery=await fixture(t);await addExpense(delivery);delivery.fault.postStatus=403;
   const q=await settlementPlan(delivery);const r=await settlementClick(delivery,q,'この案で精算を確定');assert.match(messageText(r),/精算は確定しています/);assert.deepEqual(await settlementCounts(delivery),[2,1,1,1,1]);
-  await settlementClick(delivery,q,'この案で精算を確定');assert.equal(delivery.posts.length,2);assert.equal((await delivery.db.prepare("SELECT p.status FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.kind='settlement_confirmed'").first()).status,'failed');
+  delivery.fault.postStatus=200;for(let i=0;i<2;i++)await settlementClick(delivery,q,'この案で精算を確定');assert.equal(delivery.posts.length,3);assert.deepEqual(await settlementCounts(delivery),[2,1,1,1,1]);assert.equal((await delivery.db.prepare("SELECT p.status FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.kind='settlement_confirmed'").first()).status,'sent');
   await observation(raced,'roster');await observation(lost,'settlement-reply');
 });
 test('settlement two actors confirm distinct snapshots concurrently; unrelated task write leaves plan valid',async t=>{
@@ -698,7 +698,7 @@ test('親投稿の確認が権限不足なら訂正を未配送に保ち権限�
   assert.equal(f.posts[1].message_reference.message_id,parentId);
 });
 
-test('親投稿が送信中のままなら再確認しても親の再送や訂正の配送をしない',async t=>{
+test('親投稿を送った直後で応答待ちなら訂正も送らず_1分たてば再確認で親から順に送る',async t=>{
   const f=await fixture(t),c=changeFlow(f),first=await c.register();
   await f.db.prepare("UPDATE ledger_posts SET status='sending',message_id=NULL WHERE seq=1").run();
   const edit=await f.fill(await c.start(first.record_id),{amount:'900'});
@@ -709,6 +709,11 @@ test('親投稿が送信中のままなら再確認しても親の再送や訂�
   assert.equal(f.posts.length,1);
   const statuses=await f.db.prepare('SELECT status,message_id FROM ledger_posts ORDER BY seq').all();
   assert.deepEqual(statuses.results,[{status:'sending',message_id:null},{status:'pending',message_id:null}]);
+  await f.db.prepare('UPDATE ledger_posts SET first_tried=first_tried-60000,tried=tried-60000 WHERE seq=1').run();
+  await c.act(confirm);
+  assert.deepEqual(f.posts[1],f.posts[0]);
+  assert.match(messageText(f.posts[2]),/訂正：牛乳/);
+  assert.equal(f.posts.length,3);
 });
 
 test('送信済みの親投稿に保存済みのIDがなければ履歴を取得せず独立した訂正を投稿する',async t=>{

@@ -21,6 +21,7 @@ pub mod error;
 pub mod ids;
 pub mod ledger;
 pub mod member;
+pub mod post;
 pub mod record;
 pub mod settlement;
 pub mod task;

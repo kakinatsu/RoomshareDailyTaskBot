@@ -7,6 +7,7 @@ use super::*;
 use crate::draft::{ConfirmationId, DraftGuard, RequestKey};
 use crate::error::BotError;
 use crate::ids::MessageId;
+use crate::post::{Attempts, Claim, PostState};
 use crate::record::{calculate, Delivery, Receipt, ReceiptKind, RecordForm};
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordKey, RecordNo};
@@ -88,7 +89,7 @@ struct Memory {
     events: RefCell<Vec<LedgerEvent>>,
     plans: RefCell<BTreeMap<SessionId, Saved>>,
     settlements: RefCell<BTreeMap<SessionId, Settlement>>,
-    posts: RefCell<BTreeMap<SessionId, PostStatus>>,
+    posts: RefCell<BTreeMap<SessionId, PostState>>,
     /// 確定の書き込みを失敗させる。
     fail_commit: Cell<bool>,
 }
@@ -181,32 +182,46 @@ impl SettlementStore for Memory {
             .borrow_mut()
             .push(LedgerEvent::of_settlement(seq, s.clone()).unwrap());
         self.settlements.borrow_mut().insert(id.clone(), s);
-        self.posts
-            .borrow_mut()
-            .insert(id.clone(), PostStatus::Pending);
+        self.posts.borrow_mut().insert(
+            id.clone(),
+            PostState {
+                delivery: Delivery::Pending,
+                attempts: None,
+            },
+        );
         Ok(true)
     }
-    async fn post_status(&self, id: &SessionId) -> AppResult<PostStatus> {
+    async fn post_state(&self, id: &SessionId) -> AppResult<PostState> {
         self.posts
             .borrow()
             .get(id)
             .copied()
             .ok_or(AppError::Storage(StorageError::InvalidData))
     }
-    async fn claim_post(&self, id: &SessionId) -> AppResult<bool> {
+    async fn claim_post(&self, id: &SessionId, claim: &Claim) -> AppResult<bool> {
         let mut posts = self.posts.borrow_mut();
-        let claimed = posts.get(id) == Some(&PostStatus::Pending);
-        if claimed {
-            posts.insert(id.clone(), PostStatus::Sending);
+        let Some(state) = posts.get_mut(id) else {
+            return Ok(false);
+        };
+        if state.delivery == Delivery::Sent || state.attempts.map(|a| a.last) != claim.seen() {
+            return Ok(false);
         }
-        Ok(claimed)
+        *state = PostState {
+            delivery: Delivery::Sending,
+            attempts: Some(Attempts {
+                first: state.attempts.map_or(claim.at(), |a| a.first),
+                last: claim.at(),
+            }),
+        };
+        Ok(true)
     }
     async fn posted(&self, id: &SessionId, outcome: PostOutcome) -> AppResult<()> {
-        let status = match outcome {
-            PostOutcome::Sent { .. } => PostStatus::Sent,
-            PostOutcome::Failed => PostStatus::Failed,
-        };
-        self.posts.borrow_mut().insert(id.clone(), status);
+        if let Some(state) = self.posts.borrow_mut().get_mut(id) {
+            state.delivery = match outcome {
+                PostOutcome::Sent { .. } => Delivery::Sent,
+                PostOutcome::Failed => Delivery::Failed,
+            };
+        }
         Ok(())
     }
 }
@@ -276,14 +291,15 @@ impl SettlementPublisher for Poster {
         }
         Ok(())
     }
-    fn prepare(&self, s: &Settlement) -> Result<String, PostProblem> {
+    fn prepare(&self, s: &Settlement, late: bool) -> Result<String, PostProblem> {
         if self.no_render.get() {
             return Err(PostProblem::RenderFailed);
         }
         if self.no_token.get() {
             return Err(PostProblem::TokenUnavailable);
         }
-        Ok(s.id.as_str().into())
+        let mark = if late { "遅れて投稿 " } else { "" };
+        Ok(format!("{mark}{}", s.id.as_str()))
     }
     async fn send(&self, post: String) -> SendResult {
         self.sent.borrow_mut().push(post);
@@ -376,7 +392,7 @@ fn 確定すると精算を台帳に入れて一度だけ投稿し_やり直し�
             settlement, post, ..
         } => {
             assert_eq!(settlement.id.as_str(), "S-1");
-            assert_eq!(post, PostStatus::Sent);
+            assert_eq!(post, Delivery::Sent);
         }
         other => panic!("{other:?}"),
     }
@@ -452,15 +468,15 @@ fn 投稿の中身か送り先がそろわなければ送る役を取らず_そ�
     let id = w.start();
     w.poster.no_render.set(true);
     assert_eq!(block_on(w.flow().confirm(&id)), Err(Problem::NoRender));
-    assert_eq!(w.store.posts.borrow()[&id], PostStatus::Pending);
+    assert_eq!(w.store.posts.borrow()[&id].delivery, Delivery::Pending);
     w.poster.no_render.set(false);
     w.poster.no_token.set(true);
     assert_eq!(block_on(w.flow().confirm(&id)), Err(Problem::NoToken));
-    assert_eq!(w.store.posts.borrow()[&id], PostStatus::Pending);
+    assert_eq!(w.store.posts.borrow()[&id].delivery, Delivery::Pending);
     w.poster.no_token.set(false);
     for _ in 0..2 {
         match block_on(w.flow().confirm(&id)).unwrap() {
-            SettlementScreen::Result { post, .. } => assert_eq!(post, PostStatus::Sent),
+            SettlementScreen::Result { post, .. } => assert_eq!(post, Delivery::Sent),
             other => panic!("{other:?}"),
         }
     }
@@ -468,7 +484,7 @@ fn 投稿の中身か送り先がそろわなければ送る役を取らず_そ�
 }
 
 #[test]
-fn 投稿の応答がなければ_確定した精算を示し_送っている途中のまま二度送らない() {
+fn 投稿の応答がなければ_確定した精算を示し_1分以内は二度送らず_その後は送り直す() {
     let w = World::with_expense();
     let id = w.start();
     w.poster.no_answer.set(true);
@@ -476,11 +492,20 @@ fn 投稿の応答がなければ_確定した精算を示し_送っている途
         match block_on(w.flow().confirm(&id)).unwrap() {
             SettlementScreen::Result {
                 settlement, post, ..
-            } => assert_eq!((settlement.id.as_str(), post), ("S-1", PostStatus::Sending)),
+            } => assert_eq!((settlement.id.as_str(), post), ("S-1", Delivery::Sending)),
             other => panic!("{other:?}"),
         }
     }
     assert_eq!(*w.poster.sent.borrow(), ["S-1"]);
+    // 1分たてば送り直し、1時間たっていれば遅れたと示す。
+    w.clock.now.set(5000 + 60_000);
+    block_on(w.flow().confirm(&id)).unwrap();
+    w.poster.no_answer.set(false);
+    w.clock.now.set(5000 + 3_600_000);
+    for _ in 0..2 {
+        block_on(w.flow().confirm(&id)).unwrap();
+    }
+    assert_eq!(*w.poster.sent.borrow(), ["S-1", "S-1", "遅れて投稿 S-1"]);
 }
 
 #[test]

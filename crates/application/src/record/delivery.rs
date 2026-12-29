@@ -1,13 +1,14 @@
-use super::{AppResult, Delivery};
+use super::AppResult;
 use crate::draft::ConfirmationId;
 use crate::ids::MessageId;
-use roomshare_domain::{ledger::RecordKey, revision::EventSeq};
+use crate::post::{Claim, PostState, UnsentPost};
+use roomshare_domain::{ledger::RecordKey, revision::EventSeq, time::Timestamp};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicPost {
     pub confirmation: ConfirmationId,
     pub event_seq: EventSeq,
-    pub delivery: Delivery,
+    pub state: PostState,
     pub message_id: Option<MessageId>,
 }
 
@@ -22,7 +23,14 @@ pub enum PostOutcome {
 pub trait RecordPostStore {
     /// 記録の公開投稿を台帳順で読む。
     async fn deliveries(&self, record: &RecordKey) -> AppResult<Vec<PublicPost>>;
+    /// `since` 以降の記録と精算の、まだ送れていない投稿を台帳順で読む。
+    async fn unsent_posts(&self, since: Timestamp) -> AppResult<Vec<UnsentPost>>;
     /// 先行する投稿がすべて配送済みで未配送の対象を確保できたときにだけ true を返す。
-    async fn claim_event(&self, id: &ConfirmationId, record: &RecordKey) -> AppResult<bool>;
+    async fn claim_event(
+        &self,
+        id: &ConfirmationId,
+        record: &RecordKey,
+        claim: &Claim,
+    ) -> AppResult<bool>;
     async fn event_delivered(&self, id: &ConfirmationId, outcome: PostOutcome) -> AppResult<()>;
 }
