@@ -140,6 +140,9 @@ test('確定済みの精算は_投稿先の設定が誤っている間は投稿�
   }
   await configure({});
   for (let i = 0; i < 2; i++) await press(f, plan, 'この案で精算を確定');
+  // 投稿済みなら、設定が誤っていても精算の結果を見られる。
+  await configure({ACCOUNTING_CHANNEL_ID: 'invalid'});
+  assert.match(JSON.stringify(await press(f, plan, 'この案で精算を確定')), /S-1/);
   assert.deepEqual(await settlementPost(), [{status: 'sent'}]);
   assert.equal(f.posts.length, before + 1);
 });

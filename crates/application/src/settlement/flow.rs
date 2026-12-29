@@ -183,11 +183,13 @@ where
             self.delivery.check_posting().await?;
         }
         let s = self.commit(id).await?;
-        let post = self.delivery.prepare(&s)?;
-        if self.store.claim_post(id).await? {
-            match self.delivery.send(post).await {
-                SendResult::Answered(outcome) => self.store.posted(id, outcome).await?,
-                SendResult::Unknown => {}
+        if self.store.post_status(id).await? == PostStatus::Pending {
+            let post = self.delivery.prepare(&s)?;
+            if self.store.claim_post(id).await? {
+                match self.delivery.send(post).await {
+                    SendResult::Answered(outcome) => self.store.posted(id, outcome).await?,
+                    SendResult::Unknown => {}
+                }
             }
         }
         self.result_screen(id, s, 0).await
