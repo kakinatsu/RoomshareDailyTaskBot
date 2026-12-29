@@ -68,7 +68,7 @@ test('公開投稿が403でも記録を保存し注意色の結果と再確認�
   const f = await fixture(t, {POST_STATUS:'403'});
   const {screen} = await f.fill(await f.prepare());
   const {screen:result} = await f.settled(envelope(3, {component_type:2, custom_id:button(screen,'この内容で登録')}, {message:owned}));
-  assert.deepEqual(result.embeds, [{title:'⚠️ 登録済み（#会計への投稿未完了）', description:'**牛乳**（1,000円）の記録は保存済みです。\n投稿できませんでした。登録の記録は保存済みです。', color:0xF59E0B}]);
+  assert.deepEqual(result.embeds, [{title:'⚠️ 登録済み（#会計への投稿未完了）', description:'**牛乳**（1,000円）の記録は保存済みです。\n投稿できませんでした。記録から3日間は、時間を置いて自動で投稿し直します。', color:0xF59E0B}]);
   assert.deepEqual(rows(result), [[['詳細',2], ['結果を再確認',1], ['共通メニューに戻る',2]]]);
   assert.equal(Object.keys((await f.state()).receipts).length, 1);
 });

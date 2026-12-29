@@ -2,7 +2,11 @@ use super::{exact, exact_parts, invalid, member_id, millis, parse, read, time, E
 use roomshare_application::draft::{ConfirmationId, ConfirmationStatus, DraftGuard, RequestKey};
 #[cfg(any(target_arch = "wasm32", test))]
 use roomshare_application::ids::MessageId;
+#[cfg(target_arch = "wasm32")]
+use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent;
+#[cfg(target_arch = "wasm32")]
+use roomshare_application::post::{UnsentPost, UnsentTarget};
 #[cfg(any(target_arch = "wasm32", test))]
 use roomshare_application::record::delivery::PublicPost;
 use roomshare_application::record::{
@@ -26,6 +30,32 @@ pub(super) struct PublicPostRow {
     pub(super) seq: u64,
     pub(super) status: String,
     pub(super) message_id: Option<String>,
+    pub(super) first_tried: Option<u64>,
+    pub(super) tried: Option<u64>,
+}
+
+/// 送れていない投稿。精算には `record` がない。
+#[cfg(target_arch = "wasm32")]
+#[derive(Deserialize)]
+pub(super) struct UnsentPostRow {
+    record: Option<String>,
+    confirmation: String,
+    status: String,
+    first_tried: Option<u64>,
+    tried: Option<u64>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl UnsentPostRow {
+    pub(super) fn decode(self) -> AppResult<UnsentPost> {
+        Ok(UnsentPost {
+            target: match self.record {
+                Some(record) => UnsentTarget::Record(read(RecordKey::parse(&record))?),
+                None => UnsentTarget::Settlement(read(SessionId::parse(&self.confirmation))?),
+            },
+            state: super::post_state(&self.status, self.first_tried, self.tried)?,
+        })
+    }
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -34,7 +64,7 @@ impl PublicPostRow {
         Ok(PublicPost {
             confirmation: read(ConfirmationId::restore(&self.confirmation))?,
             event_seq: read(EventSeq::new(self.seq))?,
-            delivery: super::delivery(&self.status)?,
+            state: super::post_state(&self.status, self.first_tried, self.tried)?,
             message_id: self
                 .message_id
                 .as_deref()

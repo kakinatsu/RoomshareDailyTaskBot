@@ -3,6 +3,8 @@
 use roomshare_application::draft::{DraftGuard, RequestKey};
 use roomshare_application::error::{AppError, FormError, StorageError};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+#[cfg(any(target_arch = "wasm32", test))]
+use roomshare_application::post::{Attempts, PostState};
 use roomshare_application::record::{
     AdjustmentDraft, AppResult, Change, Definition, Delivery, FormSession, Member, Person, Preview,
     ReasonInput, RecordForm, Reference, ReferenceTarget, Stage,
@@ -521,6 +523,27 @@ pub(crate) fn post_outcome_fields(
         PostOutcome::Sent { message_id } => ("sent", message_id.map(|id| id.to_string())),
         PostOutcome::Failed => ("failed", None),
     }
+}
+
+/// 投稿の状態と、送ろうとした時刻を読む。
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn post_state(
+    status: &str,
+    first_tried: Option<u64>,
+    tried: Option<u64>,
+) -> AppResult<PostState> {
+    let attempts = match (first_tried, tried) {
+        (Some(first), Some(last)) => Some(Attempts {
+            first: time(first)?,
+            last: time(last)?,
+        }),
+        (None, None) => None,
+        (Some(_), None) | (None, Some(_)) => return Err(invalid()),
+    };
+    Ok(PostState {
+        delivery: delivery(status)?,
+        attempts,
+    })
 }
 
 /// 公開投稿の状態を読む。

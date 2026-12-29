@@ -18,7 +18,7 @@ pub(crate) mod record_delivery;
 #[cfg(target_arch = "wasm32")]
 mod record_http;
 #[cfg(target_arch = "wasm32")]
-mod settlement_delivery;
+pub(crate) mod settlement_delivery;
 #[cfg(target_arch = "wasm32")]
 mod settlement_http;
 #[cfg(target_arch = "wasm32")]

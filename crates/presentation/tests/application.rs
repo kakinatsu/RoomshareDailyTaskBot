@@ -676,7 +676,7 @@ fn 確認は桁区切りの負担額を示し修正と破棄を別行にする()
     let receipt = confirm(&mut state, &c, draft.guard(), 3).unwrap();
     assert_eq!(
         ui::result(&receipt)["embeds"][0]["description"],
-        "**牛乳**（1,000円）の記録は保存済みです。\n投稿処理前です。"
+        "**牛乳**（1,000円）の記録は保存済みです。\n#会計への投稿待ちです。"
     );
 }
 

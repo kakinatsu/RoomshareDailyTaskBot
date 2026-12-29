@@ -1,14 +1,13 @@
 use super::tables::PlanRow;
 use crate::d1::number;
-use crate::record::d1::D1Accounting;
-use crate::record::{invalid, millis, read};
+use crate::record::d1::{seen, D1Accounting};
+use crate::record::{invalid, millis, post_state, read};
 use roomshare_application::error::{AppError, SettlementError, StorageError};
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::{Journal, LedgerEvent};
+use roomshare_application::post::{Claim, PostState};
 use roomshare_application::record::{delivery::PostOutcome, AppResult};
-use roomshare_application::settlement::flow::{
-    PlanMembers, PostStatus, SavedPlan, SettlementStore,
-};
+use roomshare_application::settlement::flow::{PlanMembers, SavedPlan, SettlementStore};
 use roomshare_application::settlement::{Plan, Settlement};
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::BookId;
@@ -161,18 +160,18 @@ impl SettlementStore for D1Accounting {
         }
         Ok(false)
     }
-    async fn post_status(&self, id: &SessionId) -> AppResult<PostStatus> {
-        let status=self.sql("SELECT p.status FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.guild=?1 AND e.confirmation=?2 AND e.kind='settlement_confirmed'",&[self.g(),id.as_str().into()])?.first::<String>(Some("status")).await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.ok_or_else(invalid)?;
-        match status.as_str() {
-            "pending" => Ok(PostStatus::Pending),
-            "sending" => Ok(PostStatus::Sending),
-            "sent" => Ok(PostStatus::Sent),
-            "failed" => Ok(PostStatus::Failed),
-            _ => Err(invalid()),
+    async fn post_state(&self, id: &SessionId) -> AppResult<PostState> {
+        #[derive(serde::Deserialize)]
+        struct Row {
+            status: String,
+            first_tried: Option<u64>,
+            tried: Option<u64>,
         }
+        let row=self.sql("SELECT p.status,p.first_tried,p.tried FROM ledger_posts p JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.guild=?1 AND e.confirmation=?2 AND e.kind='settlement_confirmed'",&[self.g(),id.as_str().into()])?.first::<Row>(None).await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.ok_or_else(invalid)?;
+        post_state(&row.status, row.first_tried, row.tried)
     }
-    async fn claim_post(&self, id: &SessionId) -> AppResult<bool> {
-        Ok(self.sql("UPDATE ledger_posts SET status='sending' WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND kind='settlement_confirmed') AND status='pending' RETURNING seq",&[self.g(),id.as_str().into()])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
+    async fn claim_post(&self, id: &SessionId, claim: &Claim) -> AppResult<bool> {
+        Ok(self.sql("UPDATE ledger_posts SET status='sending',first_tried=COALESCE(first_tried,?3),tried=?3 WHERE guild=?1 AND seq=(SELECT seq FROM ledger_events WHERE guild=?1 AND confirmation=?2 AND kind='settlement_confirmed') AND status!='sent' AND tried IS ?4 RETURNING seq",&[self.g(),id.as_str().into(),number(millis(claim.at())?)?,seen(claim)?])?.first::<u64>(Some("seq")).await.map_err(|_|AppError::Storage(StorageError::WriteUnknown))?.is_some())
     }
     async fn posted(&self, id: &SessionId, outcome: PostOutcome) -> AppResult<()> {
         self.persist_event_delivery(id.as_str(), outcome).await

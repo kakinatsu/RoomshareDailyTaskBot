@@ -114,7 +114,7 @@ export default {
                 target.prepare("INSERT INTO expense_shares SELECT guild,'injected-record',member,position,name,weight_n,weight_d,amount,share_n,share_d FROM expense_shares WHERE guild=? AND confirmation=?").bind(guild,source.id),
                 target.prepare("INSERT INTO record_changes SELECT guild,'injected-record',record,seq,NULL,'',0 FROM ledger_events WHERE guild=? AND confirmation=?").bind(guild,source.id),
                 target.prepare("INSERT INTO ledger_events SELECT guild,(SELECT MAX(seq)+1 FROM ledger_events WHERE guild=?),'expense_corrected',actor,at+1,'injected-record',record FROM ledger_events WHERE guild=? AND confirmation=?").bind(guild,guild,source.id),
-                target.prepare("INSERT INTO ledger_posts SELECT guild,seq,'pending',NULL FROM ledger_events WHERE guild=? AND confirmation='injected-record'").bind(guild),
+                target.prepare("INSERT INTO ledger_posts(guild,seq,status) SELECT guild,seq,'pending' FROM ledger_events WHERE guild=? AND confirmation='injected-record'").bind(guild),
               ]);
             }else{
               accountingRaced=true;
@@ -145,7 +145,7 @@ export default {
                   target.prepare("INSERT INTO ledger_events VALUES(?,?,'settlement_confirmed',?,?,?,NULL)").bind(guild,accountEvent.args[1],accountEvent.args[3],accountEvent.args[4],plan.id),
                   target.prepare('INSERT INTO settlements VALUES(?,1,?,?)').bind(guild,accountEvent.args[1],plan.id),
                   target.prepare('INSERT INTO settlement_assignments SELECT guild,seq,1 FROM plan_targets WHERE guild=? AND plan=?').bind(guild,plan.id),
-                  target.prepare("INSERT INTO ledger_posts VALUES(?,?,'pending',NULL)").bind(guild,accountEvent.args[1]),
+                  target.prepare("INSERT INTO ledger_posts(guild,seq,status) VALUES(?,?,'pending')").bind(guild,accountEvent.args[1]),
                 ]);
               }else{
                 // もう一人の、既に確認済みの訂正を先に確定する。
@@ -154,7 +154,7 @@ export default {
                 const rival=await target.prepare("SELECT c.id,c.actor,c.draft_id,c.revision FROM accounting_confirmations c JOIN record_changes r ON r.guild=c.guild AND r.confirmation=c.id WHERE c.guild=? AND c.id!=? AND c.status='pending' AND r.record=? ORDER BY c.rowid DESC LIMIT 1").bind(guild,source,change.record).first();
                 await target.batch([
                   target.prepare("INSERT INTO ledger_events(guild,seq,kind,actor,at,confirmation,record) VALUES(?,?,'expense_corrected',?,?,?,?)").bind(guild,accountEvent.args[1],rival.actor,accountEvent.args[4],rival.id,change.record),
-                  target.prepare("INSERT INTO ledger_posts VALUES(?,?,'pending',NULL)").bind(guild,accountEvent.args[1]),
+                  target.prepare("INSERT INTO ledger_posts(guild,seq,status) VALUES(?,?,'pending')").bind(guild,accountEvent.args[1]),
                   target.prepare("UPDATE accounting_confirmations SET status='committed' WHERE guild=? AND id=?").bind(guild,rival.id),
                   target.prepare('UPDATE accounting_drafts SET version=version+1,draft_id=NULL,revision=NULL,edited_at=NULL,form=NULL,change_record=NULL,change_previous_seq=NULL,change_intent=NULL,change_settled=NULL,confirmation=NULL WHERE guild=? AND actor=?').bind(guild,rival.actor),
                 ]);

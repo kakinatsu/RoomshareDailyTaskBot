@@ -81,7 +81,7 @@ export function receiptStatements(db,guild,actor,r,seq){
   }else{const a=input.adjustment;batch.push(db.prepare('INSERT INTO adjustment_versions VALUES(?,?,?,?,?,?,?,?,?)').bind(guild,id,num(a.increase),p.people[0].name,num(a.decrease),p.people[1].name,input.amount,a.reason,a.reference?.original??null));}
   if(r.change){const ch=r.change;batch.push(db.prepare('INSERT INTO record_changes VALUES(?,?,?,?,?,?,?)').bind(guild,id,ch.record_id,ch.previous,ch.reason_id,ch.reason,Number(ch.settled)));}
   batch.push(db.prepare('INSERT INTO ledger_events VALUES(?,?,?,?,?,?,?)').bind(guild,seq,`${family}_${kind==='register'?'registered':kind==='correct'?'corrected':'cancelled'}`,actor,r.at,id,r.record_id));
-  batch.push(db.prepare('INSERT INTO ledger_posts VALUES(?,?,?,NULL)').bind(guild,seq,r.delivery??'pending'));
+  batch.push(db.prepare('INSERT INTO ledger_posts(guild,seq,status) VALUES(?,?,?)').bind(guild,seq,r.delivery??'pending'));
   return batch;
 }
 

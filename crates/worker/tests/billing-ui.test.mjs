@@ -25,7 +25,7 @@ async function create(f,kind='variable',title='電気代'){
   assert.equal(result.content,'✅ 定期支払いを作成しました');assert.deepEqual(result.embeds,[]);
   return result;
 }
-async function tick(f,date){assert.deepEqual(await(await f.mf.getWorker()).scheduled({cron:'0 9 * * *',scheduledTime:Date.parse(date)}),{outcome:'ok',noRetry:false});}
+async function tick(f,date){assert.deepEqual(await(await f.mf.getWorker()).scheduled({cron:'0 * * * *',scheduledTime:Date.parse(date)}),{outcome:'ok',noRetry:false});}
 function check(v){
   assert.ok(v.components.length<=5);assert.deepEqual(v.allowed_mentions,{parse:[]});
   for(const c of messageText(v)){

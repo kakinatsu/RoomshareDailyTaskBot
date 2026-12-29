@@ -17,9 +17,9 @@ async function createRule(f, kind) {
   const confirmation = await f.fill(schedule.screen, {participants: ['M-1', 'M-2']});
   return press(f, confirmation.screen, '作成する');
 }
-async function tick(f) {
+async function tick(f, time = Date.parse('2026-11-25T09:00:00Z')) {
   const result = await (await f.mf.getWorker()).scheduled({
-    cron: '0 9 * * *', scheduledTime: Date.parse('2026-11-25T09:00:00Z'),
+    cron: '0 * * * *', scheduledTime: time,
   });
   assert.deepEqual(result, {outcome: 'ok', noRetry: false});
 }
@@ -101,21 +101,37 @@ for (const {name, status, response, expected} of [
   });
 }
 
-test('精算の投稿が届いて応答だけ間に合わなければ_精算は確定し_投稿は送信中のまま二度送らない', async t => {
+const settlementPost = f => rows(f, `SELECT p.status,p.message_id FROM ledger_posts p
+  JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.kind='settlement_confirmed'`);
+
+test('精算の投稿が届いて応答だけ間に合わなければ_同じnonceで送り直して前の投稿を受け取る', async t => {
   const f = await fixture(t);
   const {screen} = await f.fill(await f.prepare());
   await press(f, screen, 'この内容で登録');
   const plan = await act(f, 'v1:s:new');
   const before = f.posts.length;
   f.fault.postReplyDelayMs = 2500;
-  const result = await press(f, plan, 'この案で精算を確定');
-  assert.match(JSON.stringify(result), /S-1/);
-  assert.match(JSON.stringify(result), /精算は確定しています/);
-  await press(f, plan, 'この案で精算を確定');
+  assert.match(JSON.stringify(await press(f, plan, 'この案で精算を確定')), /S-1/);
   assert.equal(f.posts.length, before + 1);
-  assert.deepEqual(await rows(f, `SELECT p.status,p.message_id FROM ledger_posts p
-    JOIN ledger_events e ON e.guild=p.guild AND e.seq=p.seq WHERE e.kind='settlement_confirmed'`),
-    [{status: 'sending', message_id: null}]);
+  assert.deepEqual(await settlementPost(f), [{status: 'sent', message_id: [...f.messages.keys()].at(-1)}]);
+});
+
+test('精算の投稿に応答がないままなら_精算は確定し_すぐには送り直さず_1時間後の定時処理で投稿する', async t => {
+  const f = await fixture(t);
+  const {screen} = await f.fill(await f.prepare());
+  await press(f, screen, 'この内容で登録');
+  const plan = await act(f, 'v1:s:new');
+  const before = f.posts.length;
+  f.fault.noAnswer = true;
+  assert.match(JSON.stringify(await press(f, plan, 'この案で精算を確定')), /精算は確定しています/);
+  await press(f, plan, 'この案で精算を確定');
+  assert.equal(f.posts.length, before);
+  assert.deepEqual(await settlementPost(f), [{status: 'sending', message_id: null}]);
+  f.fault.noAnswer = false;
+  for (const hours of [1, 2]) await tick(f, Date.now() + hours * 3600000);
+  assert.equal(f.posts.length, before + 1);
+  assert.equal(f.posts.at(-1).content, '-# 遅れて投稿');
+  assert.equal((await settlementPost(f))[0].status, 'sent');
 });
 
 test('確定済みの精算は_投稿先の設定が誤っている間は投稿待ちのまま残り_直して開き直すと1回だけ投稿する', async t => {

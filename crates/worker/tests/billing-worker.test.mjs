@@ -18,7 +18,7 @@ async function createRule(f,values={},people={}){
   assert.match(messageText(result),/✅ 定期支払いを作成しました/);
   return {confirmation:confirmation.screen,result};
 }
-async function rawTick(f,date){const worker=await f.mf.getWorker();return worker.scheduled({cron:'0 9 * * *',scheduledTime:Date.parse(date)});}
+async function rawTick(f,date){const worker=await f.mf.getWorker();return worker.scheduled({cron:'0 * * * *',scheduledTime:typeof date==='number'?date:Date.parse(date)});}
 async function tick(f,date){const result=await rawTick(f,date);assert.deepEqual(result,{outcome:'ok',noRetry:false});return result;}
 const table=async(f,name)=>(await f.db.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all()).results;
 const configure=async(f,settings)=>(await f.mf.getWorker()).fetch('http://test/__test/settings',{method:'POST',body:JSON.stringify(settings)});
@@ -117,8 +117,8 @@ test('保存成功後に応答が失われても_次の定時処理で同じ回�
  const f=await fixture(t,{TEST_BILLING_FAILURE:'reply'});await createRule(f);
  assert.deepEqual(await rawTick(f,'2026-11-25T09:00:00Z'),{outcome:'exception',noRetry:false});
  assert.equal((await table(f,'ledger_events')).length,1);
- assert.deepEqual((await table(f,'ledger_posts')).map(r=>r.status),['pending']);
- assert.equal(f.posts.length,1);
+ assert.deepEqual((await table(f,'ledger_posts')).map(r=>r.status),['sent']);
+ assert.equal(f.posts.length,2);
  await tick(f,'2026-11-26T09:00:00Z');assert.equal((await table(f,'ledger_events')).length,1);
  assert.deepEqual((await table(f,'ledger_posts')).map(r=>r.status),['sent']);
  assert.equal(f.posts.length,2);
@@ -331,14 +331,61 @@ test('配送済みの過去の回は_次のCronで台帳を読み直さず_投�
 });
 
 for(const [name,status] of [['失敗','failed'],['送信中','sending']]){
- test(`${name}の公開投稿は_次のCronで自動再送しない`,async t=>{
+ test(`${name}の公開投稿は_1時間後の定時処理で遅れた投稿として送り直し_送れたら増やさない`,async t=>{
   const f=await fixture(t);await createRule(f);await tick(f,'2026-11-25T09:00:00Z');
-  await f.db.prepare('UPDATE ledger_posts SET status=?').bind(status).run();
-  const count=f.posts.length;await queries(f);await tick(f,'2026-11-26T09:00:00Z');
-  assert.equal(f.posts.length,count);
+  await f.db.prepare('UPDATE ledger_posts SET status=?,message_id=NULL').bind(status).run();
+  const count=f.posts.length;
+  await tick(f,'2026-11-25T09:30:00Z');assert.equal(f.posts.length,count);
+  await tick(f,'2026-11-25T10:00:00Z');assert.equal(f.posts.length,count+1);
+  assert.equal(f.posts.at(-1).content,'-# 遅れて投稿');
+  assert.deepEqual(f.posts.at(-1).embeds,f.posts.at(-2).embeds);
+  assert.equal((await table(f,'ledger_posts'))[0].status,'sent');
+  await queries(f);await tick(f,'2026-11-25T11:00:00Z');
+  assert.equal(f.posts.length,count+1);
   assert.deepEqual((await queries(f)).filter(q=>q?.includes('FROM ledger_events')),[]);
  });
 }
+
+test('止まった公開投稿の定時処理が同時に2回動いても_1件だけ送る',async t=>{
+ const f=await fixture(t);await createRule(f);await tick(f,'2026-11-25T09:00:00Z');
+ await f.db.prepare("UPDATE ledger_posts SET status='sending',message_id=NULL").run();
+ const count=f.posts.length;f.fault.postReplyDelayMs=300;
+ await Promise.all([1,2].map(()=>tick(f,'2026-11-25T10:00:00Z')));
+ assert.equal(f.posts.length,count+1);assert.equal((await table(f,'ledger_posts'))[0].status,'sent');
+});
+
+for(const {name,code,expected} of [{name:'投稿が消えていれば_直し終えたことにする',code:10008,expected:'sent'},{name:'チャンネルが見つからなければ_あとで直せるように残す',code:10003,expected:'failed'}])
+ test(`依頼の結果を直すとき${name}`,async t=>{
+  const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');
+  const {screen}=await f.fill(await act(f,'v1:b:register:1:2026-11'),{amount:'1200'});
+  f.fault.requestEditStatus=404;f.fault.requestEditResponse={code};
+  await press(f,screen,'この内容で登録');
+  assert.equal((await table(f,'billing_requests'))[0].result_status,expected);
+ });
+
+test('失敗が続く公開投稿は_間隔を広げながら3日まで送り直してやめる',async t=>{
+ const f=await fixture(t);await createRule(f);const count=f.posts.length;f.fault.postStatus=500;
+ const start=Date.parse('2026-11-25T09:00:00Z'),tried=[];
+ for(let hour=0;hour<=100;hour++){
+  const before=f.posts.length;await tick(f,start+hour*3600000);
+  if(f.posts.length>before)tried.push(hour);
+ }
+ assert.deepEqual(tried,[0,1,2,4,8,16,32,64]);assert.equal(f.posts.length,count+tried.length);
+ assert.equal((await table(f,'ledger_posts'))[0].status,'failed');
+});
+
+test('時刻を残す前に止まった公開投稿は_自動で送らない',async t=>{
+ const f=await fixture(t);await createRule(f);await tick(f,'2026-11-25T09:00:00Z');
+ await f.db.prepare("UPDATE ledger_posts SET status='failed',message_id=NULL,first_tried=NULL,tried=NULL").run();
+ const count=f.posts.length;await tick(f,'2026-11-25T10:00:00Z');assert.equal(f.posts.length,count);
+});
+
+test('定期支払いの記録は_18時の定時処理でだけ作る',async t=>{
+ const f=await fixture(t);await createRule(f);
+ for(const time of ['2026-11-25T08:00:00Z','2026-11-25T10:00:00Z'])await tick(f,time);
+ assert.deepEqual(await table(f,'ledger_events'),[]);
+ await tick(f,'2026-11-26T09:00:00Z');assert.equal((await table(f,'ledger_events')).length,1);
+});
 
 test('同じ終了確認が保存直前に重なっても_両方とも同じ終了結果になる',async t=>{
  const f=await fixture(t,{TEST_BILLING_DUPLICATE:'end'});await createRule(f);
@@ -413,19 +460,20 @@ for(const status of [429,500])test(`依頼の投稿が${status}で失敗した�
  await tick(f,'2026-11-26T09:00:00Z');
  const request=(await table(f,'billing_requests'))[0];
  assert.equal(request.status,'sent');assert.ok(request.message_id);assert.equal(f.posts.length,count+1);
- assert.deepEqual(f.posts.at(-1),f.posts.at(-2));
+ assert.deepEqual(f.posts.at(-1),{...f.posts.at(-2),content:`-# 遅れて投稿\n${f.posts.at(-2).content}`});
  await tick(f,'2026-11-27T09:00:00Z');
  assert.equal(f.posts.length,count+1);assert.equal((await table(f,'billing_occurrences')).length,1);assert.equal((await table(f,'billing_requests')).length,1);
  assert.deepEqual(await table(f,'ledger_events'),[]);
 });
 
-test('依頼の投稿が成否不明のsendingなら_次のCronで自動再送しない',async t=>{
+test('依頼の投稿が成否不明のsendingなら_次の定時処理で送り直し_送れたら増やさない',async t=>{
  const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');
  await f.db.prepare("UPDATE billing_requests SET status='sending',message_id=NULL").run();
- const count=f.posts.length;await queries(f);await tick(f,'2026-11-26T09:00:00Z');
- assert.equal(f.posts.length,count);
- assert.deepEqual((await table(f,'billing_requests')).map(r=>[r.status,r.message_id]),[['sending',null]]);
- assert.deepEqual((await queries(f)).filter(q=>q?.startsWith('UPDATE billing_requests')),[]);
+ const count=f.posts.length;
+ for(const time of ['2026-11-25T10:00:00Z','2026-11-25T11:00:00Z'])await tick(f,time);
+ assert.equal(f.posts.length,count+1);
+ const [request]=await table(f,'billing_requests');
+ assert.equal(request.status,'sent');assert.ok(request.message_id);
 });
 
 async function waitingOccurrenceFromMenu(f,requests) {
@@ -833,7 +881,7 @@ test('作成投稿が削除済みなら_終了通知は返信なしの通常投�
  assert.equal((await table(f,'billing_rule_ending_posts'))[0].status,'sent');
 });
 
-for(const status of [403,500])test(`終了時に#会計投稿が${status}で失敗しても_終了自体は保存し_次のCronで1回だけ再送する`,async t=>{
+for(const status of [403,500])test(`終了時に#会計投稿が${status}で失敗しても_終了自体は保存し_1時間後に1回だけ再送する`,async t=>{
  const f=await fixture(t);await createRule(f,{first_run:'2027-11-25'});
  const {screen}=await f.fill(await act(f,'v1:b:end:1'),{last_month:'2026-11'});
  f.fault.postStatus=status;
@@ -842,11 +890,11 @@ for(const status of [403,500])test(`終了時に#会計投稿が${status}で失�
  assert.equal((await table(f,'billing_rule_endings')).length,1);
  assert.deepEqual((await table(f,'billing_rule_ending_posts')).map(r=>[r.status,r.message_id]),[['failed',null]]);
  const before=f.posts.length;f.fault.postStatus=200;
- await tick(f,'2026-11-26T09:00:00Z');
+ await tick(f,Date.now()+3600000);
  assert.equal(f.posts.length,before+1);
  assert.equal(f.posts.at(-1).embeds[0].title,'終了：家賃');
  assert.equal((await table(f,'billing_rule_ending_posts'))[0].status,'sent');
- await tick(f,'2026-11-27T09:00:00Z');
+ await tick(f,Date.now()+7200000);
  assert.equal(f.posts.length,before+1);
 });
 
@@ -866,16 +914,16 @@ test('終了通知の元投稿確認GETが一時失敗しても_pendingのまま
  assert.equal((await table(f,'billing_rule_ending_posts'))[0].status,'sent');
 });
 
-test('終了通知が成否不明のsendingなら_次のCronで自動再送しない',async t=>{
+test('終了通知が成否不明のsendingなら_1時間後に遅れた投稿として送り直す',async t=>{
  const f=await fixture(t);await createRule(f,{first_run:'2027-11-25'});
  const {screen}=await f.fill(await act(f,'v1:b:end:1'),{last_month:'2026-11'});
  await press(f,screen,'この対象月までで終了');
  await f.db.prepare("UPDATE billing_rule_ending_posts SET status='sending',message_id=NULL").run();
- const count=f.posts.length;await queries(f);
- await tick(f,'2026-11-26T09:00:00Z');
- assert.equal(f.posts.length,count);
- assert.deepEqual((await table(f,'billing_rule_ending_posts')).map(r=>[r.status,r.message_id]),[['sending',null]]);
- assert.deepEqual((await queries(f)).filter(q=>q?.startsWith('UPDATE billing_rule_ending_posts')),[]);
+ const count=f.posts.length;
+ for(const hours of [1,2])await tick(f,Date.now()+hours*3600000);
+ assert.equal(f.posts.length,count+1);
+ assert.equal(f.posts.at(-1).content,'-# 遅れて投稿');
+ assert.equal((await table(f,'billing_rule_ending_posts'))[0].status,'sent');
 });
 
 test('移行前から終了済みの設定には_Cronで過去の終了通知を遡って送らない',async t=>{

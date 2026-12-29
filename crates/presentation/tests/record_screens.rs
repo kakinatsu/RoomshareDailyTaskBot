@@ -286,14 +286,14 @@ fn 配送済みだけテキストで件名と金額を示し未配送の三状�
             )
         );
         for (delivery, text) in [
-            (Delivery::Pending, "投稿処理前です。"),
+            (Delivery::Pending, "#会計への投稿待ちです。"),
             (
                 Delivery::Sending,
-                "投稿の成否を確認できません。再投稿はしません。",
+                "投稿できたか確認できません。記録から3日間は、時間を置いて自動で投稿し直します。",
             ),
             (
                 Delivery::Failed,
-                "投稿できませんでした。登録の記録は保存済みです。",
+                "投稿できませんでした。記録から3日間は、時間を置いて自動で投稿し直します。",
             ),
         ] {
             assert_eq!(
@@ -474,7 +474,7 @@ fn 訂正と取消の本人向け結果も固定idを出さず件名と金額と
             r.delivery = Delivery::Failed;
             assert_eq!(record::result(&r), discord::embed_message(
                 &format!("⚠️ {kind}済み（#会計への投稿未完了）"),
-                &format!("{target}の記録は保存済みです。\n投稿できませんでした。登録の記録は保存済みです。"),
+                &format!("{target}の記録は保存済みです。\n投稿できませんでした。記録から3日間は、時間を置いて自動で投稿し直します。"),
                 discord::COLOR_CONFIRM,
                 vec![vec![discord::button("詳細", "v1:e:detail:record"), discord::primary_button("結果を再確認", "v1:u:confirm:confirmation"), discord::button("共通メニューに戻る", "v1:n:home")]]
             ));
@@ -602,4 +602,13 @@ fn 下書き競合と追加配分は注意カードで主操作と破棄を別�
             vec![vec![button("共通メニューに戻る", "v1:n:home")]]
         )
     );
+}
+
+#[test]
+fn 遅れた投稿の印は_文字数の上限を超えるなら添えない() {
+    use roomshare_presentation::delivery::posted_late;
+    let post = |content: &str| serde_json::json!({"content": content});
+    assert_eq!(posted_late(post("本文"))["content"], "-# 遅れて投稿\n本文");
+    let full = post(&"あ".repeat(2000));
+    assert_eq!(posted_late(full.clone()), full);
 }
