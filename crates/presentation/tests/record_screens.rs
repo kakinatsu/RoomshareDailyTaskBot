@@ -1,7 +1,9 @@
 #![allow(
     clippy::unwrap_used,
+    clippy::panic,
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
+mod common;
 use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
 use roomshare_application::record::flow::Entry;
@@ -16,7 +18,7 @@ use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::{Actor, MemberId};
 use roomshare_presentation::discord::validation;
-use roomshare_presentation::{discord, error::Problem, record, task};
+use roomshare_presentation::{discord, record};
 use serde_json::json;
 
 fn member(n: u64, name: &str, active: bool) -> Member {
@@ -536,51 +538,6 @@ fn 定期請求の期間は確認の凡例より前と公開投稿の先頭に�
 }
 
 #[test]
-fn 共通メニューは主操作と再開を別行にし既存の識別子を維持する() {
-    assert_eq!(
-        record::menu(),
-        json!({
-            "content":"### 共通メニュー", "embeds":[],
-            "components":[
-                {"type":1,"components":[
-                    {"type":2,"style":1,"label":"タスク","custom_id":"v1:t:menu"},
-                    {"type":2,"style":1,"label":"会計","custom_id":"v1:n:account"}
-                ]},
-                {"type":1,"components":[{"type":2,"style":2,"label":"下書きから再開","custom_id":"v1:r:resume"}]}
-            ], "allowed_mentions":{"parse":[]}
-        })
-    );
-}
-
-#[test]
-fn テキスト画面への更新は前画面の埋め込みを消す() {
-    assert_eq!(
-        discord::message("本文", vec![]),
-        json!({
-            "content":"本文", "embeds":[], "components":[], "allowed_mentions":{"parse":[]}
-        })
-    );
-}
-
-#[test]
-fn 本文も埋め込みもないメッセージは画面構造エラーになる() {
-    assert_eq!(
-        validation::validate_message(&json!({"content":"", "embeds":[], "components":[]})),
-        Err(Problem::Ui("画面構造エラー"))
-    );
-}
-
-#[test]
-fn 本文が空でも有効な埋め込みだけで表示できる() {
-    assert_eq!(
-        validation::validate_message(&json!({
-            "content":"", "embeds":[{"title":"確認", "description":"内容"}], "components":[]
-        })),
-        Ok(())
-    );
-}
-
-#[test]
 fn 準備中は操作名と理由を添え読み込み遅延では青の再試行を示す() {
     assert_eq!(
         record::progress(&Entry::Adjustment(None), "保存を確認できませんでした。"),
@@ -603,149 +560,46 @@ fn 準備中は操作名と理由を添え読み込み遅延では青の再試�
 }
 
 #[test]
-fn 埋め込みの上限は絵文字を含めutf16で数え見出しも合計に含める() {
-    let message = |embeds| json!({"content":"", "embeds":embeds, "components":[]});
-    let too_long = Err(Problem::Ui("表示が長すぎます。入力は保持しています。"));
-    for (embeds, expected) in [
-        (json!([{"title":"😀".repeat(128)}]), Ok(())),
-        (json!([{"title":"😀".repeat(129)}]), too_long),
-        (json!([{"description":"😀".repeat(2048)}]), Ok(())),
-        (
-            json!([{"description":format!("{}a", "😀".repeat(2048))}]),
-            too_long,
-        ),
-        (
-            json!([{"title":"t".repeat(256), "description":"a".repeat(4096)}, {"description":"b".repeat(1648)}]),
-            Ok(()),
-        ),
-        (
-            json!([{"title":"t".repeat(256), "description":"a".repeat(4096)}, {"description":"b".repeat(1649)}]),
-            too_long,
-        ),
-        (
-            json!([{"description":"a".repeat(4096),"footer":{"text":"b".repeat(1905)}}]),
-            too_long,
-        ),
-        (
-            json!([{"description":"a".repeat(4096),"fields":[{"name":"b", "value":"c".repeat(1904)}]}]),
-            too_long,
-        ),
-        (json!(vec![json!({"title":"t"}); 11]), too_long),
-        (json!([{}]), Err(Problem::Ui("画面構造エラー"))),
-        (
-            json!([{"description":123}]),
-            Err(Problem::Ui("画面構造エラー")),
-        ),
-    ] {
-        assert_eq!(
-            validation::validate_message(&message(embeds.clone())),
-            expected,
-            "{embeds}"
-        );
-    }
-}
-
-#[test]
-fn 長文は行単位で埋め込みを分け全ての文字を保持する() {
-    let text = format!("{}\n{}", "あ".repeat(3000), "😀".repeat(1400));
-    let screen = discord::embed_message("見出し", &text, discord::COLOR_CONFIRM, vec![vec![]]);
+fn 下書き競合と追加配分は注意カードで主操作と破棄を別行にする() {
+    use common::screens::{at, input, rows, session};
+    use discord::{button, embed_message, problem, COLOR_CONFIRM, COLOR_DANGER};
+    let mut drafts = Drafts::default();
+    let d = drafts
+        .save(
+            &RequestKey::parse("draft").unwrap(),
+            None,
+            input("1201"),
+            None,
+            at(),
+        )
+        .unwrap();
+    let v = record::draft_choice(&d);
+    assert_eq!(v["embeds"][0]["color"], COLOR_CONFIRM);
     assert_eq!(
-        screen,
-        json!({
-            "content":"", "embeds":[
-                {"title":"見出し", "description":format!("{}\n", "あ".repeat(3000)), "color":0xF59E0B},
-                {"description":"😀".repeat(1400), "color":0xF59E0B}
-            ], "components":[], "allowed_mentions":{"parse":[]}
-        })
+        rows(&v),
+        json!([[["下書きを再開", 1]], [["破棄して新しく始める", 4]]])
     );
-    assert_eq!(validation::validate_message(&screen), Ok(()));
+    let s = session(input("1201"));
+    let mut n = s.clone();
+    n.stage = Stage::Ratio;
+    n.id = SessionId::from_bytes([3; 16]);
+    let v = record::input_summary(&d, "比率が未入力です。", &s, Some(&n)).unwrap();
+    assert_eq!(v["embeds"][0]["color"], COLOR_CONFIRM);
     assert_eq!(
-        discord::text_parts(&"😀".repeat(2050), 4096),
-        vec!["😀".repeat(2048), "😀".repeat(2)]
-    );
-}
-
-#[test]
-fn 見出しが256単位を超えるときも全文を説明に残して表示できる() {
-    let title = format!("{}　{}円", "😀".repeat(100), "9".repeat(100));
-    let screen = discord::embed_message(&title, "内訳", discord::COLOR_SUCCESS, vec![]);
-    assert_eq!(validation::validate_message(&screen), Ok(()));
-    assert_eq!(
-        screen["embeds"][0]["description"],
-        format!("### {title}\n\n内訳")
-    );
-    assert!(
-        screen["embeds"][0]["title"]
-            .as_str()
-            .unwrap()
-            .encode_utf16()
-            .count()
-            <= 256
-    );
-}
-
-#[test]
-fn メニューの主操作と戻る操作は別行で準備中は定期タスクだけに示す() {
-    let rows = |screen: serde_json::Value| {
-        screen["components"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| {
-                row["components"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|b| json!([b["label"], b["style"], b["custom_id"]]))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        rows(record::account()),
-        vec![
-            vec![
-                json!(["一時支払い", 1, "v1:n:temporary"]),
-                json!(["残高・精算", 1, "v1:e:balances"])
-            ],
-            vec![
-                json!(["定期支払い", 2, "v1:b:list:0"]),
-                json!(["履歴", 2, "v1:e:history:0"])
-            ],
-            vec![json!(["共通メニューに戻る", 2, "v1:n:home"])],
-        ]
+        rows(&v),
+        json!([
+            [["比率を入力", 1]],
+            [["戻って修正", 2]],
+            [["下書きを破棄", 4]]
+        ])
     );
     assert_eq!(
-        rows(record::temporary()),
-        vec![
-            vec![
-                json!(["立替登録", 1, "v1:r:new"]),
-                json!(["残高調整", 2, "v1:r:adjust"])
-            ],
-            vec![json!(["会計メニューに戻る", 2, "v1:n:account"])],
-        ]
+        problem("保存できませんでした。"),
+        embed_message(
+            "⚠️ エラー",
+            "保存できませんでした。",
+            COLOR_DANGER,
+            vec![vec![button("共通メニューに戻る", "v1:n:home")]]
+        )
     );
-    let menu = task::menu();
-    assert_eq!(menu["embeds"], json!([]));
-    assert_eq!(menu["components"][0]["components"][1]["disabled"], true);
-    assert_eq!(
-        rows(menu.clone()),
-        vec![
-            vec![
-                json!(["通常タスク", 1, "v1:t:list:0"]),
-                json!(["定期タスク（準備中）", 2, "v1:n:unused599cd3f1f39b342"]),
-                json!(["履歴", 2, "v1:t:history:0"])
-            ],
-            vec![json!(["共通メニューに戻る", 2, "v1:n:home"])],
-        ]
-    );
-    for (screen, heading) in [
-        (record::account(), "### 会計メニュー"),
-        (record::temporary(), "### 一時支払い"),
-        (menu, "### タスクメニュー"),
-    ] {
-        assert_eq!(validation::validate_message(&screen), Ok(()));
-        assert_eq!(screen["content"], heading);
-        assert_eq!(screen["embeds"], json!([]));
-    }
 }

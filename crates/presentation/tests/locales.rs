@@ -106,3 +106,13 @@ fn generated_calls_preserve_text_and_reject_placeholder_mismatches_at_compile_ti
         assert!(String::from_utf8_lossy(&invalid.stderr).contains("macro"));
     }
 }
+
+#[test]
+fn 表示リソースの絵文字は4種類の状態だけに限定する() {
+    let locale: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(include_str!("../locales/ja.json")).unwrap();
+    for (key, value) in locale {
+        let plain = value.replace(['✅', '❌', '⏳'], "").replace("⚠️", "");
+        assert!(!plain.chars().any(|c| matches!(c,'\u{2300}'..='\u{23ff}'|'\u{2600}'..='\u{27ff}'|'\u{1f000}'..='\u{1faff}'|'↩'|'↪')),"{key}: {value}");
+    }
+}
