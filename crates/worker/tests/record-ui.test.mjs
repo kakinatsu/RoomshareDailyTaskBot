@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {fixture, button, envelope, owned, actor} from './worker-fixture.mjs';
-
-const rows = screen => screen.components.map(r => r.components.map(b => [b.label, b.style]));
+import {fixture, button, envelope, owned, actor, messageText} from './worker-fixture.mjs';
+import {act, press, register, rows} from './accounting-screens.mjs';
 
 test('準備の初回応答は操作名だけを添え元の再確認先を保つ', async t => {
   const f = await fixture(t);
@@ -72,4 +71,20 @@ test('公開投稿が403でも記録を保存し注意色の結果と再確認�
   assert.deepEqual(result.embeds, [{title:'⚠️ 登録済み（#会計への投稿未完了）', description:'**牛乳**（1,000円）の記録は保存済みです。\n投稿できませんでした。登録の記録は保存済みです。', color:0xF59E0B}]);
   assert.deepEqual(rows(result), [[['詳細',2], ['結果を再確認',1], ['共通メニューに戻る',2]]]);
   assert.equal(Object.keys((await f.state()).receipts).length, 1);
+});
+
+test('取消理由の戻り先と赤い確認と取消済み詳細を既存のボタン契約で辿れる',async t=>{
+  const f=await fixture(t);await register(f);
+  const record=(await f.events())[0].record;
+  const reasons=await act(f,`v1:r:change:${record}:cancel`);
+  assert.equal(button(reasons,'詳細に戻る'),`v1:e:detail:${record}`);
+  assert.equal((await press(f,reasons,'詳細に戻る')).embeds[0].title,'牛乳　1,201円');
+  const confirmation=await press(f,reasons,'誤登録');
+  assert.equal(confirmation.embeds[0].title,'⚠️ 取消確認');assert.equal(confirmation.embeds[0].color,0xEF4444);
+  assert.deepEqual(rows(confirmation),[[['この明細を取り消す',4]],[['詳細に戻る',2]]]);
+  await press(f,confirmation,'この明細を取り消す');
+  const post=f.posts.at(-1);assert.equal(post.embeds[0].title,'❌ 取消：牛乳');assert.equal(post.embeds[0].color,0xEF4444);
+  assert.doesNotMatch(messageText(post),/E-1|分け方|操作者：/);
+  const detail=await press(f,post,'詳細');assert.equal(detail.embeds[0].title,'❌ 牛乳　1,201円（取消済み）');
+  assert.deepEqual(rows(detail),[[['残高調整',2],['会計メニューに戻る',2]]]);
 });

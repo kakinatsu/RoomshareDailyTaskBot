@@ -1,4 +1,6 @@
 #![allow(dead_code, reason = "結合テストごとに必要な共通ヘルパだけを呼び出す")]
+pub mod screens;
+
 use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
 use roomshare_application::error::invalid_data;
 use roomshare_application::ledger::{self, LedgerEvent};
