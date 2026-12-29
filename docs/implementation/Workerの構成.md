@@ -27,7 +27,7 @@ Web API、ログイン認証、静的アセット配信は未実装。`/api/*` �
 | `client.rs` | Discord API の送信先、認証ヘッダー、タイムアウトとリダイレクト方針を統一する。投稿権限の確認に必要な情報も取得する |
 | `permissions.rs` | Discord のロールとチャンネル上書きから、投稿・履歴参照の権限を確認する |
 | `accounting_channel.rs` | 会計の公開先を設定値から作る。新しい投稿と更新を送り、返信先があるかを確かめて返信の指定を付ける |
-| `record_delivery.rs`・`billing_delivery.rs`・`task_delivery.rs`・`settlement_delivery.rs` | `RecordPublisher`・`BillingPublisher`・`TaskPostReconciler`・`SettlementPublisher` をそれぞれ実装する。投稿先を確認し、保存済みの結果を公開配送する。精算では手順が配送結果を保存先へ渡す。Interaction と定時処理から必要な配送を呼ぶ |
+| `record_delivery.rs`・`billing_delivery.rs`・`task_delivery.rs`・`settlement_delivery.rs` | `RecordPublisher`・`BillingPublisher`・`TaskPostReconciler`・`SettlementPublisher` をそれぞれ実装する。投稿先を確認し、保存済みの結果を公開配送する。精算では、手順が投稿の中身と送り先をそろえてから送る役を取り、配送結果を保存先へ渡す。Interaction と定時処理から必要な配送を呼ぶ |
 
 会計の公開先は画面側の依存先とは別に組み立てる。立替と定期支払いの画面側はフォームの制約・文言を扱い、共通の公開先である会計チャンネルへの投稿には関与しない。精算のアプリ層は型付きの画面結果を返すため画面側の trait を持たない。業務と配送の失敗をどうまとめるかは呼び出し側が決め、公開投稿の本文は精算の `SettlementPublisher` が送り手の形式で作る。投稿を作れない場合は、送信役を取る前に止めて未配送のまま残す。
 

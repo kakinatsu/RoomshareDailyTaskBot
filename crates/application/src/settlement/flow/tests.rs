@@ -276,23 +276,23 @@ impl SettlementPublisher for Poster {
         }
         Ok(())
     }
-    fn render(&self, s: &Settlement) -> Result<String, PostProblem> {
+    fn prepare(&self, s: &Settlement) -> Result<String, PostProblem> {
         if self.no_render.get() {
             return Err(PostProblem::RenderFailed);
         }
-        Ok(s.id.as_str().into())
-    }
-    async fn send(&self, post: String) -> Result<SendResult, PostProblem> {
         if self.no_token.get() {
             return Err(PostProblem::TokenUnavailable);
         }
+        Ok(s.id.as_str().into())
+    }
+    async fn send(&self, post: String) -> SendResult {
         self.sent.borrow_mut().push(post);
         if self.no_answer.get() {
-            return Ok(SendResult::Unknown);
+            return SendResult::Unknown;
         }
-        Ok(SendResult::Answered(PostOutcome::Sent {
+        SendResult::Answered(PostOutcome::Sent {
             message_id: Some(MessageId::parse("400000000000000001").unwrap()),
-        }))
+        })
     }
 }
 
@@ -447,7 +447,7 @@ fn 書き込みに失敗したら_台帳が変わったか書けたかわから�
 }
 
 #[test]
-fn 投稿を作れなければ送る役を取らず_送れなければ送っている途中のまま残す() {
+fn 投稿の中身か送り先がそろわなければ送る役を取らず_そろえば一度だけ送る() {
     let w = World::with_expense();
     let id = w.start();
     w.poster.no_render.set(true);
@@ -456,14 +456,15 @@ fn 投稿を作れなければ送る役を取らず_送れなければ送って�
     w.poster.no_render.set(false);
     w.poster.no_token.set(true);
     assert_eq!(block_on(w.flow().confirm(&id)), Err(Problem::NoToken));
-    assert_eq!(w.store.posts.borrow()[&id], PostStatus::Sending);
-    // 送っている途中の投稿は、二度送らない。
+    assert_eq!(w.store.posts.borrow()[&id], PostStatus::Pending);
     w.poster.no_token.set(false);
-    match block_on(w.flow().confirm(&id)).unwrap() {
-        SettlementScreen::Result { post, .. } => assert_eq!(post, PostStatus::Sending),
-        other => panic!("{other:?}"),
+    for _ in 0..2 {
+        match block_on(w.flow().confirm(&id)).unwrap() {
+            SettlementScreen::Result { post, .. } => assert_eq!(post, PostStatus::Sent),
+            other => panic!("{other:?}"),
+        }
     }
-    assert!(w.poster.sent.borrow().is_empty());
+    assert_eq!(*w.poster.sent.borrow(), ["S-1"]);
 }
 
 #[test]
