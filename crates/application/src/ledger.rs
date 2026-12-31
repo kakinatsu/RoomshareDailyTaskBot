@@ -233,6 +233,13 @@ impl LedgerEvent {
 
     pub(crate) fn meta(&self, book: &BookId) -> AppResult<EventMeta> {
         let at = self.recorded_at();
+        let occurred_at = match self.receipt().map(|r| &r.preview) {
+            Some(Preview::Expense { expense, .. }) => match expense.expense_date() {
+                Some(on) => on.start().ok_or_else(invalid_data)?,
+                None => at,
+            },
+            Some(Preview::Adjustment { .. }) | None => at,
+        };
         Ok(EventMeta {
             book_id: book.clone(),
             sequence: self.seq,
@@ -240,7 +247,7 @@ impl LedgerEvent {
             operation_id: OperationId::parse(self.confirmation()).map_err(|_| invalid_data())?,
             actor: self.actor,
             recorded_at: at,
-            occurred_at: at,
+            occurred_at,
         })
     }
 

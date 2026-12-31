@@ -1,5 +1,5 @@
 //! 訂正・取消の前後の差の文章。
-use super::summary::{preview_name, ratio_suffix, summary};
+use super::summary::{date_line, long_date, preview_name, ratio_suffix, summary};
 use super::{amount_text, expense_of};
 use crate::amount::{grouped_number, yen};
 use crate::error::UiResult;
@@ -7,6 +7,7 @@ use roomshare_application::record::{change_delta, Change, Preview};
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordFamily;
+use roomshare_domain::time::Timestamp;
 use roomshare_domain::MemberId;
 use std::collections::BTreeSet;
 
@@ -64,7 +65,15 @@ pub(super) fn delta_summary(ch: &Change, after: &Preview, changed_only: bool) ->
         .join("\n")
 }
 
-fn change_conditions(ch: &Change, after: &Preview) -> UiResult<String> {
+fn change_conditions(ch: &Change, after: &Preview, now: Timestamp) -> UiResult<String> {
+    let conditions = |p: &Preview| -> UiResult<String> {
+        let mut body = condition_summary(p)?;
+        // 定期支払いは対象月で見分けるので、立替日を並べない。
+        if ch.family() == RecordFamily::Expense && ch.recurring.is_none() {
+            body.push_str(&date_line(p, now));
+        }
+        Ok(body)
+    };
     let body = ja!(
         "change.confirmation.body",
         after = match ch.intent {
@@ -72,9 +81,9 @@ fn change_conditions(ch: &Change, after: &Preview) -> UiResult<String> {
                 RecordFamily::Adjustment => ja!("adjustment.cancelled").into(),
                 RecordFamily::Expense => ja!("change.cancel_after").into(),
             },
-            ChangeIntent::Correct => condition_summary(after)?,
+            ChangeIntent::Correct => conditions(after)?,
         },
-        before = condition_summary(&ch.before)?,
+        before = conditions(&ch.before)?,
         delta = delta_summary(ch, after, false)
     );
     Ok(body)
@@ -88,7 +97,11 @@ pub(super) fn with_settled_notice(ch: &Change, body: String) -> String {
     }
 }
 
-pub(super) fn change_confirmation_body(ch: &Change, after: &Preview) -> UiResult<String> {
+pub(super) fn change_confirmation_body(
+    ch: &Change,
+    after: &Preview,
+    now: Timestamp,
+) -> UiResult<String> {
     let reason = if ch.reason.text.is_empty() {
         String::new()
     } else {
@@ -96,7 +109,7 @@ pub(super) fn change_confirmation_body(ch: &Change, after: &Preview) -> UiResult
     };
     Ok(with_settled_notice(
         ch,
-        format!("{reason}{}", change_conditions(ch, after)?),
+        format!("{reason}{}", change_conditions(ch, after, now)?),
     ))
 }
 
@@ -211,6 +224,16 @@ pub(super) fn changed_fields(ch: &Change, after: &Preview, detailed: bool) -> Ui
             } else {
                 ja!("change.split_changed").into()
             });
+        }
+    }
+    if let (Some(before), Some(after)) = (old_form.expense_date(), new_form.expense_date()) {
+        if before != after {
+            lines.push(ja!(
+                "change.field",
+                after = long_date(after),
+                before = long_date(before),
+                label = ja!("expense.date")
+            ));
         }
     }
     if old_form.description() != new_form.description() {

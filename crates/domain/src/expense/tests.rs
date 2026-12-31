@@ -292,6 +292,33 @@ fn 訂正の内容が同じかを比べる() {
     assert_eq!(f.is_unchanged_from(&before), Err(TermsError::Total));
 }
 
+#[test]
+fn 立替日だけの訂正は変更とみなし_負担額は変えない() {
+    let members = members();
+    let before = form().validate(&members).unwrap();
+    let mut f = form();
+    f.expense_date = "2026-12-28".into();
+    let after = f.validate(&members).unwrap();
+    assert_eq!(f.is_unchanged_from(&form()), Ok(false));
+    assert_eq!(before.matches_form(&f), Ok(false));
+    assert_eq!(after.matches_form(&f), Ok(true));
+    assert_eq!(after.to_form().expense_date, "2026-12-28");
+    assert_eq!(after.lines(), before.lines());
+}
+
+#[test]
+fn 立替日が日付として読めなければ拒む() {
+    for text in ["昨日", "2026-02-30", "12/28"] {
+        let mut f = form();
+        f.expense_date = text.into();
+        assert_eq!(
+            f.validate(&members()),
+            Err(ExpenseInputError::ExpenseDate),
+            "{text}"
+        );
+    }
+}
+
 fn rows(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
         .iter()

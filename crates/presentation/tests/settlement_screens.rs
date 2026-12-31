@@ -155,9 +155,9 @@ fn 対象と結果と公開投稿の繰越は端数があるときだけ表示�
         let p = plan(&es);
         let target = settlement::targets(&book(), &p, &es, &plan_id(), 0).unwrap();
         let expected = if amount == "1200" {
-            "登録 **牛乳** ・ <t:1:f>\n> **なつ**　＋600円\n> **たろう**　−600円"
+            "登録 **牛乳** ・ 1970/01/01\n> **なつ**　＋600円\n> **たろう**　−600円"
         } else {
-            "登録 **牛乳** ・ <t:1:f>\n> **なつ**　＋600¹⁄₂円\n> **たろう**　−600¹⁄₂円"
+            "登録 **牛乳** ・ 1970/01/01\n> **なつ**　＋600¹⁄₂円\n> **たろう**　−600¹⁄₂円"
         };
         assert_eq!(body(&target), format!("{expected}{carry}"));
         assert!(!body(&target).contains("／>"));

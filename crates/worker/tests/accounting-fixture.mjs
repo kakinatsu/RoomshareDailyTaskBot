@@ -74,7 +74,7 @@ export function receiptStatements(db,guild,actor,r,seq){
   if(!r.change)batch.push(db.prepare('INSERT INTO ledger_records VALUES(?,?,?,?)').bind(guild,r.record_id,family,Number(r.id.slice(2))));
   const p=r.preview,input=p.input;
   if(family==='expense'){
-    batch.push(db.prepare('INSERT INTO expense_versions VALUES(?,?,?,?,?,?,?,?)').bind(guild,id,input.title,input.description,input.amount,num(input.payer),p.payer_name,input.split));
+    batch.push(db.prepare('INSERT INTO expense_versions(guild,confirmation,title,description,amount,payer,payer_name,split) VALUES(?,?,?,?,?,?,?,?)').bind(guild,id,input.title,input.description,input.amount,num(input.payer),p.payer_name,input.split));
     p.people.forEach((p,i)=>batch.push(db.prepare('INSERT INTO expense_people VALUES(?,?,?,?,?)').bind(guild,id,num(p.id),i,p.name)));
     input.participants.forEach((pid,i)=>{const pRow=p.people.find(p=>p.id===pid),s=p.exact.find(s=>s.id===pid),weight=input.ratios[pid];let n=null,d=null;if(weight){const v=weight.includes('/')?weight.split('/'):weight.includes('.')?[weight.replace('.',''),`1${'0'.repeat(weight.split('.')[1].length)}`]:[weight,'1'];[n,d]=rational(...v).map(String);}
       batch.push(db.prepare('INSERT INTO expense_shares VALUES(?,?,?,?,?,?,?,?,?,?)').bind(guild,id,num(pid),i,pRow.name,n,d,input.amounts[pid]??null,s.share_n,s.share_d));});

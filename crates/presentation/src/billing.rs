@@ -27,6 +27,7 @@ pub use occurrence::{
 };
 pub use post::{created, ended, request, request_result, resolved_request, RequestResolution};
 pub use rule::{detail, list};
+pub(crate) use schedule::format_jst_date;
 pub use schedule::{occurrence_label, occurrence_period};
 pub use terms::terms_summary;
 

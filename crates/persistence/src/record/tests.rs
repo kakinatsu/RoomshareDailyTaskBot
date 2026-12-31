@@ -69,6 +69,7 @@ fn 写した名前のjsonに参加状態がなければ参加中として読む(
 }
 fn input() -> RecordForm {
     RecordForm::Expense(ExpenseForm {
+        expense_date: String::new(),
         title: "牛乳".into(),
         description: "説明".into(),
         amount: "1000".into(),
@@ -164,6 +165,7 @@ fn 負担者の入力順と支払者を含む表示順は_別々に読み戻せ�
             SplitMethod::Amounts,
         ] {
             let f = RecordForm::Expense(ExpenseForm {
+                expense_date: String::new(),
                 title: "牛乳".into(),
                 description: "説明".into(),
                 amount: "1000".into(),

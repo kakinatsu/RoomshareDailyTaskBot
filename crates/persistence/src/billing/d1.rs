@@ -79,7 +79,7 @@ impl D1Accounting {
         preview: &roomshare_application::record::Preview,
     ) -> AppResult<Vec<D1PreparedStatement>> {
         let (e, people, shares) = ExpenseRow::encode(id, preview)?;
-        let mut batch = vec![self.sql("INSERT INTO expense_versions(guild,confirmation,title,description,amount,payer,payer_name,split) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",&[self.g(),id.into(),e.title.into(),e.description.into(),e.amount.into(),number(e.payer)?,e.payer_name.into(),e.split.into()])?];
+        let mut batch = vec![self.sql("INSERT INTO expense_versions(guild,confirmation,title,description,amount,payer,payer_name,split,expense_date) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",&[self.g(),id.into(),e.title.into(),e.description.into(),e.amount.into(),number(e.payer)?,e.payer_name.into(),e.split.into(),e.expense_date.map_or(JsValue::NULL, Into::into)])?];
         for p in people {
             batch.push(self.sql("INSERT INTO expense_people(guild,confirmation,member,position,name) VALUES(?1,?2,?3,?4,?5)",&[self.g(),id.into(),number(p.member)?,number(p.position)?,p.name.into()])?);
         }

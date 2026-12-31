@@ -11,7 +11,7 @@ use crate::error::{AdjustmentError, AppError, ChangeError, DraftError, StorageEr
 use crate::ids::{ChannelId, GuildId, SessionId};
 use roomshare_domain::adjustment::{Adjustment, AdjustmentForm};
 use roomshare_domain::change::{After, ChangeIntent, ChangeReason, ReasonPreset};
-use roomshare_domain::expense::{Expense, ExpenseForm, ShareSplit, SplitMethod};
+use roomshare_domain::expense::{Expense, ExpenseDate, ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordFamily, RecordKey, RecordNo, RecordStep};
 use roomshare_domain::member::{DiscordUserId, DisplayName, Participation};
 use roomshare_domain::revision::EventSeq;
@@ -142,6 +142,46 @@ impl RecordForm {
             None => Self::Expense(form),
         }
     }
+    /// 打たれた立替日を、`now` の日をもとに読む。
+    #[must_use]
+    pub fn with_dated_input(self, now: Timestamp) -> Self {
+        match self {
+            Self::Expense(form) => Self::Expense(form.with_dated_input(now)),
+            Self::Recurring(_, _) | Self::Adjustment(_) => self,
+        }
+    }
+
+    /// 立替日の初期値を、`now` の日にする。定期支払いは登録した日に決まるので、入れない。
+    #[must_use]
+    pub fn dated_today(self, now: Timestamp) -> Self {
+        match self {
+            Self::Expense(form) => Self::Expense(ExpenseForm {
+                expense_date: ExpenseDate::day_of(now)
+                    .map(|on| on.to_string())
+                    .unwrap_or_default(),
+                ..form
+            }),
+            Self::Recurring(_, _) | Self::Adjustment(_) => self,
+        }
+    }
+
+    /// 確認を出す内容にする。立替日が空なら、訂正では元の立替日、新しい立替では `now` の日にする。
+    fn for_confirmation(&self, change: Option<&Change>, now: Timestamp) -> Self {
+        let date = match (change, self) {
+            (Some(ch), _) => ch.before.expense_date(),
+            (None, Self::Expense(_)) => ExpenseDate::day_of(now),
+            (None, Self::Recurring(_, _) | Self::Adjustment(_)) => None,
+        };
+        let mut input = self.clone();
+        match &mut input {
+            Self::Expense(form) | Self::Recurring(_, form) if form.expense_date.is_empty() => {
+                form.expense_date = date.map(|on| on.to_string()).unwrap_or_default();
+            }
+            Self::Expense(_) | Self::Recurring(_, _) | Self::Adjustment(_) => {}
+        }
+        input
+    }
+
     /// 新しい立替の入力の初期値。支払った人は参加中の操作者、負担する人は参加中の全員。
     pub fn new_expense(members: &[Member], actor: DiscordUserId) -> Self {
         Self::Expense(ExpenseForm {
@@ -232,6 +272,31 @@ pub enum Preview {
 }
 
 impl Preview {
+    /// 立替日。残高調整にはない。
+    pub fn expense_date(&self) -> Option<ExpenseDate> {
+        match self {
+            Self::Expense { expense, .. } => expense.expense_date(),
+            Self::Adjustment { .. } => None,
+        }
+    }
+
+    /// 立替日の指定がない立替なら、`date` にする。
+    #[must_use]
+    pub fn or_dated(self, date: Option<ExpenseDate>) -> Self {
+        match self {
+            Self::Expense {
+                expense,
+                payer,
+                people,
+            } => Self::Expense {
+                expense: expense.or_dated(date),
+                payer,
+                people,
+            },
+            Self::Adjustment { .. } => self,
+        }
+    }
+
     pub fn family(&self) -> RecordFamily {
         match self {
             Self::Expense { .. } => RecordFamily::Expense,
@@ -514,6 +579,16 @@ pub struct FormSession {
     pub change: Option<Change>,
 }
 
+impl FormSession {
+    /// 立替日を選べるか。定期支払いは対象月と紛らわしいので、訂正でも選べない。
+    pub fn selects_expense_date(&self) -> bool {
+        match &self.input {
+            RecordForm::Expense(_) => self.change.as_ref().is_none_or(|c| c.recurring.is_none()),
+            RecordForm::Recurring(_, _) | RecordForm::Adjustment(_) => false,
+        }
+    }
+}
+
 /// 下書き（入力と、訂正・取消の対象）。
 pub type Draft = draft::Draft<RecordForm, Change>;
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -551,6 +626,11 @@ impl Confirmation {
 
     pub fn preview(&self) -> &Preview {
         &self.content().preview
+    }
+
+    /// 確認を出した時刻。
+    pub fn prepared_at(&self) -> Option<Timestamp> {
+        self.expires().checked_sub(draft::CONFIRMATION_LIFETIME)
     }
 
     pub fn record_key(&self) -> Option<&RecordKey> {
@@ -651,13 +731,15 @@ impl Drafts {
             .prepare(
                 guard.claim(),
                 now,
-                |d| check_change(d.input(), d.target()),
+                |d| check_change(&d.input().for_confirmation(d.target(), now), d.target()),
                 |d| {
-                    calculate(d.input(), members).map(|preview| ConfirmationContent {
-                        preview,
-                        record_key: None,
-                        recurring: d.input().recurring(),
-                    })
+                    calculate(&d.input().for_confirmation(d.target(), now), members).map(
+                        |preview| ConfirmationContent {
+                            preview,
+                            record_key: None,
+                            recurring: d.input().recurring(),
+                        },
+                    )
                 },
             )
             .map_err(|e| match e {

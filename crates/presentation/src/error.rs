@@ -64,6 +64,7 @@ fn confirmation(e: ConfirmationError) -> &'static str {
 fn expense(e: ExpenseInputError) -> &'static str {
     match e {
         ExpenseInputError::Description => ja!("expense.invalid_input"),
+        ExpenseInputError::ExpenseDate => ja!("expense.invalid_expense_date"),
         ExpenseInputError::Title => ja!("expense.invalid_title"),
         ExpenseInputError::CandidatesChanged => ja!("expense.candidates_changed"),
         ExpenseInputError::Terms(e) => terms(e),

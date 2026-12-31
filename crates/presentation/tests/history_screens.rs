@@ -42,7 +42,7 @@ fn 会計履歴は0件と10件と11件でページ数と選択肢と戻り先を
         assert_eq!(validation::validate_message(&v), Ok(()));
     }
     let v = render_history(events("1201", 1), 0).unwrap();
-    assert_eq!(body(&v), "登録 **牛乳**　1,201円 ・ <t:1:d>");
+    assert_eq!(body(&v), "登録 **牛乳**　1,201円 ・ 1970/01/01");
     assert_eq!(
         v["components"][0]["components"][0],
         select_menu(
@@ -77,7 +77,7 @@ fn 精算と請求なしの履歴は記録idと操作者を出さず選択値に
     let mut second_skip = skip.clone();
     second_skip.order = 2;
     let v = history::accounting_history(&HistoryPage::new(es, vec![skip, second_skip], 0)).unwrap();
-    assert_eq!(body(&v),"請求なし **電気代**（2026年11〜12月分） ・ <t:1:d>\n請求なし **電気代**（2026年11〜12月分） ・ <t:1:d>\n✅ 精算確定 ・ <t:1:d>\n登録 **牛乳**　1,200円 ・ <t:1:d>");
+    assert_eq!(body(&v),"請求なし **電気代**（2026年11〜12月分） ・ <t:1:d>\n請求なし **電気代**（2026年11〜12月分） ・ <t:1:d>\n✅ 精算確定 ・ <t:1:d>\n登録 **牛乳**　1,200円 ・ 1970/01/01");
     assert_eq!(
         v["components"][0]["components"][0]["options"][0]["value"],
         "v1:b:occurrence:1:2026-11:1"
