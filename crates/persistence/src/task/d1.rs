@@ -26,6 +26,7 @@ struct SnapshotBody {
 struct FinishedRow {
     body: String,
     actor: String,
+    at: u64,
 }
 
 #[derive(Deserialize)]
@@ -245,7 +246,7 @@ impl TaskReadStore for D1TaskStore {
             Extent::Latest(count) => i64::from(count),
             Extent::All => -1,
         };
-        let query = format!("SELECT {} AS body,e.actor FROM tasks t JOIN task_versions v ON v.guild=t.guild AND v.task=t.id AND v.revision=t.revision JOIN task_events e ON e.guild=t.guild AND e.task=t.id AND e.revision=t.revision WHERE t.guild=?1 AND t.state IN ('done','cancelled') ORDER BY e.at DESC,e.seq DESC LIMIT ?2", snapshot_sql("v"));
+        let query = format!("SELECT {} AS body,e.actor,e.at FROM tasks t JOIN task_versions v ON v.guild=t.guild AND v.task=t.id AND v.revision=t.revision JOIN task_events e ON e.guild=t.guild AND e.task=t.id AND e.revision=(SELECT MAX(revision) FROM task_events WHERE guild=t.guild AND task=t.id AND action IN ('complete','cancel','undo_create')) WHERE t.guild=?1 AND t.state IN ('done','cancelled') ORDER BY e.at DESC,e.seq DESC LIMIT ?2", snapshot_sql("v"));
         self.list::<FinishedRow>(&query, &[self.guild(), number(limit)?])
             .await?
             .into_iter()
@@ -253,6 +254,7 @@ impl TaskReadStore for D1TaskStore {
                 Ok(Finished {
                     task: TaskSnapshotRow::decode(&row.body)?,
                     actor: super::invalid(DiscordUserId::parse(&row.actor))?,
+                    at: super::invalid(Timestamp::from_unix_millis(row.at))?,
                 })
             })
             .collect()

@@ -22,6 +22,8 @@ test('Discord で足して終わらせたタスクを、件数・一覧・終わ
   assert.ok([late, soon, free].every(Boolean));
   const press = async (id, label, user = actor) => f.settled(click(button(await f.detail(id, user), label), user));
   await press(bath, '完了', other);
+  // 別の人が再開して元に戻しても、終わらせたのは先に完了した人のまま。
+  await f.settled(click(button(await press(bath, '再開'), '元に戻す')));
   await f.settled(click(button(await press(freeId, '完了'), '完了を取り消す')));
   const reason = await f.fill(await f.prepare(button(await f.detail(trip), 'スキップ')), {reason: '延期になった'});
   await f.settled(click(button(reason.screen, 'この理由で取り消す')));

@@ -184,17 +184,9 @@ fn 元に戻した操作は_何を戻したかを示す() {
 fn 終わったものは月ごとに分け_終わったタスクの期限は近さを示さない() {
     let finish = |at: &str| {
         let done = history(vec![Request::Complete], &filter());
-        let task = done.last().unwrap().event().after();
         Finished {
-            task: Task::restore(
-                task.id().clone(),
-                task.revision(),
-                task.content().clone(),
-                task.state(),
-                task.creator(),
-                task.created_at(),
-                Due::parse(at, self::at(0)).unwrap().unwrap().at(),
-            ),
+            task: done.last().unwrap().event().after().clone(),
+            at: Due::parse(at, self::at(0)).unwrap().unwrap().at(),
             actor: user("2"),
         }
     };

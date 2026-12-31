@@ -219,7 +219,7 @@ pub(crate) fn finished(finished: &[Finished], people: &People) -> AppResult<Vec<
     let mut months: Vec<FinishedMonth> = vec![];
     for done in finished {
         let row = finished_task(done, &names)?;
-        let month = month_of(done.task.updated_at())?;
+        let month = month_of(done.at)?;
         match months.last_mut() {
             Some(last) if last.month == month => last.rows.push(row),
             Some(_) | None => months.push(FinishedMonth {
@@ -350,7 +350,7 @@ fn finished_task(finished: &Finished, names: &Names<'_>) -> AppResult<FinishedTa
         task: task.id().as_str().into(),
         title: task.content().title.as_str().into(),
         cancelled: task.state() == TaskState::Cancelled,
-        ended: done(finished.actor, task.updated_at(), names)?,
+        ended: done(finished.actor, finished.at, names)?,
     })
 }
 

@@ -10,8 +10,9 @@ use roomshare_domain::time::{Duration, Timestamp};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finished {
     pub task: Task,
-    /// 終わらせた人。
+    /// 終わらせた人と時刻。再開を元に戻したときは、再開の前に終わらせたときのもの。
     pub actor: DiscordUserId,
+    pub at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
