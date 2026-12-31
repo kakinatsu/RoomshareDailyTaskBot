@@ -49,6 +49,10 @@ impl BillingInput {
             first_run: FirstRunDate::parse(&self.first_run)?,
         })
     }
+    /// `now` に作成したら、すでに予定日時を過ぎている回。
+    pub fn overdue(&self, now: Timestamp) -> Result<Vec<ScheduledOccurrence>, BillingError> {
+        self.schedule()?.due(now, None, &[])
+    }
     pub fn validate(&self, members: &[Member]) -> AppResult<BillingTerms> {
         let schedule = self.schedule().map_err(|_| invalid_data())?;
         match self.kind {
@@ -91,6 +95,10 @@ impl FixedTerms {
     }
     pub fn schedule(&self) -> BillingSchedule {
         self.schedule
+    }
+    /// `count` 回分の立替の合計額。
+    pub fn total(&self, count: usize) -> num_bigint::BigInt {
+        self.expense.terms().amount().as_integer() * num_bigint::BigInt::from(count)
     }
     pub fn preview(&self) -> Preview {
         Preview::Expense {
@@ -357,15 +365,24 @@ pub trait BillingStore {
 
 pub async fn run_due(store: &impl BillingStore, now: Timestamp) -> AppResult<()> {
     for rule in store.rules().await? {
-        let existing = store.occurrence_months(rule.no).await?;
-        for occurrence in rule
-            .terms
-            .schedule()
-            .due(now, rule.ending, &existing)
-            .map_err(|_| invalid_data())?
-        {
-            store.record_due(rule.no, occurrence.month, now).await?;
-        }
+        run_rule_due(store, &rule, now).await?;
+    }
+    Ok(())
+}
+
+pub async fn run_rule_due(
+    store: &impl BillingStore,
+    rule: &BillingRule,
+    now: Timestamp,
+) -> AppResult<()> {
+    let existing = store.occurrence_months(rule.no).await?;
+    for occurrence in rule
+        .terms
+        .schedule()
+        .due(now, rule.ending, &existing)
+        .map_err(|_| invalid_data())?
+    {
+        store.record_due(rule.no, occurrence.month, now).await?;
     }
     Ok(())
 }

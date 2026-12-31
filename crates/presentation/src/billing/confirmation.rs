@@ -3,6 +3,7 @@ use super::route::BillingRoute;
 use super::rule::with_rule_id;
 use super::schedule::{format_run_date, period};
 use super::terms::{kind_label, terms_summary};
+use crate::amount::grouped_number;
 use crate::discord::route::RouteInput;
 use crate::discord::{
     button, danger_button, paged_embed_message, success_button, validation, COLOR_CONFIRM,
@@ -47,13 +48,7 @@ pub fn confirmation_page(
         .is_previous_month(now)
         .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?
     {
-        sections.push(ja!(
-            "billing.past_warning",
-            action = match s.input.kind {
-                BillingKind::Fixed => ja!("billing.automatic_action"),
-                BillingKind::Variable => ja!("billing.request_action"),
-            }
-        ));
+        sections.extend(overdue_warning(s, &terms, now)?);
     }
     sections.push(ja!("billing.overlap").into());
     let v = paged_embed_message(
@@ -86,6 +81,46 @@ pub fn confirmation_page(
     );
     validation::validate_message(&v)?;
     Ok(v)
+}
+
+/// 作成するとすぐ処理する回の、件数と対象月。
+fn overdue_warning(
+    s: &BillingSession,
+    terms: &BillingTerms,
+    now: roomshare_domain::time::Timestamp,
+) -> UiResult<Option<String>> {
+    let overdue = s
+        .input
+        .overdue(now)
+        .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?;
+    let (Some(first), Some(last)) = (overdue.first(), overdue.last()) else {
+        return Ok(None);
+    };
+    let label = |o: &ScheduledOccurrence| period(o.month, o.last_month);
+    let count = overdue.len();
+    let action = match terms {
+        BillingTerms::Fixed(t) => ja!(
+            "billing.overdue_fixed",
+            count = count,
+            total = grouped_number(&t.total(count).to_string())
+        ),
+        BillingTerms::Variable(_) => ja!("billing.overdue_variable").to_owned(),
+    };
+    let months = if first == last {
+        label(first)
+    } else {
+        ja!(
+            "billing.overdue_range",
+            first = label(first),
+            last = label(last)
+        )
+    };
+    Ok(Some(ja!(
+        "billing.overdue_warning",
+        action = action,
+        count = count,
+        months = months
+    )))
 }
 
 pub fn end_confirmation(

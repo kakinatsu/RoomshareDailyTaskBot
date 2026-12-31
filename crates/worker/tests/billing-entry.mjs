@@ -1,8 +1,8 @@
 import worker from '../entry.mjs';
-const SystemDate=Date;let scheduledClock;
+const SystemDate=Date;let scheduledClock,requestClock;
 globalThis.Date=class extends SystemDate{
- constructor(...args){super(...(args.length?args:scheduledClock===undefined?[]:[scheduledClock]));}
- static now(){return scheduledClock??SystemDate.now();}
+ constructor(...args){super(...(args.length?args:(scheduledClock??requestClock)===undefined?[]:[scheduledClock??requestClock]));}
+ static now(){return scheduledClock??requestClock??SystemDate.now();}
 };
 let arrivals=0,faulted=false,settings={},executed=[];
 let variableArrivals=0,variableWinnerCommitted=false;
@@ -104,6 +104,7 @@ export default {
  async fetch(request,env,ctx){
   const path=new URL(request.url).pathname;
   if(path==='/__test/settings'){settings=await request.json();return Response.json({});}
+  if(path==='/__test/clock'){requestClock=(await request.json()).at;return Response.json({});}
   if(path==='/__test/queries'){const result=executed;executed=[];return Response.json(result);}
   return worker.fetch(request,{...configured(env),DB:database(env)},ctx);
  },

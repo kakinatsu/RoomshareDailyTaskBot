@@ -3,18 +3,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {seedReceipt,receiptStatements,cloneGuild} from './accounting-fixture.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {fixture,envelope,button,owned,app,guild,actor,channel,accounting} from './billing-worker-fixture.mjs';
+import {BEFORE_FIRST_RUN,fixture,envelope,button,owned,app,guild,actor,channel,accounting} from './billing-worker-fixture.mjs';
 const act=(f,id)=>f.settled(envelope(3,{component_type:2,custom_id:id},{message:owned})).then(r=>r.screen);
 const pick=async(f,screen,value)=>{
  const menu=screen.components.flatMap(r=>r.components).find(c=>c.type===3 && c.options.some(o=>o.value===value));assert.ok(menu,JSON.stringify(screen));
  return (await f.settled(envelope(3,{component_type:3,custom_id:menu.custom_id,values:[value]},{message:owned}))).screen;
 };
 const press=async(f,screen,label)=>{const id=button(screen,label);assert.ok(id,JSON.stringify(screen));return act(f,id);};
-async function createRule(f,values={},people={}){
+async function createRule(f,values={},people={},at=BEFORE_FIRST_RUN){
   const ready=await act(f,'v1:b:fixed');
   const schedule=await f.fill(ready,{title:'家賃',amount:'1200',interval:'1',first_month:'2026-11',first_run:'2026-11-25',...values});
   const confirmation=await f.fill(schedule.screen,{participants:['M-1','M-2'],...people});
-  const result=await press(f,confirmation.screen,'作成する');
+  const result=await f.at(at,()=>press(f,confirmation.screen,'作成する'));
   assert.match(messageText(result),/✅ 定期支払いを作成しました/);
   return {confirmation:confirmation.screen,result};
 }
@@ -28,8 +28,9 @@ async function rename(f,member,name){
  assert.match(messageText(screen),/表示名を変えました/);
 }
 test('最初に動く日が先月以前なら_確認に警告を出し_作成はできる',async t=>{
- const f=await fixture(t);const {confirmation}=await createRule(f,{first_run:'2025-10-25'});
- assert.match(messageText(confirmation),/前月以前/);
+ const f=await fixture(t),at='2025-11-26T00:00:00Z';
+ const {confirmation}=await f.at(at,()=>createRule(f,{first_run:'2025-10-25'},{},at));
+ assert.match(messageText(confirmation),/⚠️ 予定日時を過ぎた回が2件あります（2026年11月分から2026年12月分まで）。作成するとすぐ、立替2件・合計2,400円を自動登録します。/);
  assert.equal((await table(f,'billing_rules')).length,1);
  assert.equal(messageText(f.posts[0]),'定期支払い：家賃　1,200円\n支払：利用者1\n\n> **利用者1**　600円（**＋600円**）\n> **利用者2**　600円（**−600円**）\n\n固定型・1か月ごと\n初回：2026年11月分（2025/10/25（土） 18:00 JST）');
 });
@@ -174,7 +175,7 @@ for(const [split,values,expected] of [['ratio',{share0:'1',share1:'2'},[[1,'400'
   const schedule=await f.fill(await act(f,'v1:b:fixed'),{title:'水道',amount:'1200',interval:'2',first_month:'2026-11',first_run:'2026-11-25'});
   const people=await f.fill(schedule.screen,{participants:['M-1','M-2'],split:[split]});
   const confirmation=await f.fill(people.screen,values);
-  await press(f,confirmation.screen,'作成する');
+  await f.at(BEFORE_FIRST_RUN,()=>press(f,confirmation.screen,'作成する'));
   const columns=(await f.db.prepare('PRAGMA table_info(billing_rule_shares)').all()).results.map(r=>r.name);assert.equal(columns.includes('share_n'),false);
   await tick(f,'2026-11-25T09:00:00Z');
   assert.deepEqual((await table(f,'expense_shares')).map(r=>[r.member,r.share_n,r.share_d]),expected);
@@ -380,7 +381,7 @@ test('時刻を残す前に止まった公開投稿は_自動で送らない',as
  const count=f.posts.length;await tick(f,'2026-11-25T10:00:00Z');assert.equal(f.posts.length,count);
 });
 
-test('定期支払いの記録は_18時の定時処理でだけ作る',async t=>{
+test('定時処理は_18時にだけ定期支払いの記録を作る',async t=>{
  const f=await fixture(t);await createRule(f);
  for(const time of ['2026-11-25T08:00:00Z','2026-11-25T10:00:00Z'])await tick(f,time);
  assert.deepEqual(await table(f,'ledger_events'),[]);
@@ -414,13 +415,14 @@ test('毎月の予定は対象月を一度だけ示し_終了後に残る立替�
  assert.match(messageText(screen),/0件\n/);assert.doesNotMatch(messageText(screen),/0件（）/);
 });
 
-async function createVariable(f, values={}, people={}) {
+async function createVariable(f, values={}, people={}, at=BEFORE_FIRST_RUN) {
  const ready=await act(f,'v1:b:variable');
  const schedule=await f.fill(ready,{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25',...values});
  assert.deepEqual(schedule.opened.data.components.map(x=>x.component.custom_id),['title','interval','first_month','first_run']);
  const confirmation=await f.fill(schedule.screen,{participants:['M-1','M-2'],...people});
  assert.deepEqual(confirmation.opened.data.components.map(x=>x.component.custom_id),['payer','participants','split']);
- await press(f,confirmation.screen,'作成する');
+ const result=await f.at(at,()=>press(f,confirmation.screen,'作成する'));
+ assert.match(messageText(result),/✅ 定期支払いを作成しました/);
  return confirmation.screen;
 }
 const requestCode=(action,month='2026-11',no=1)=>'v1:b:'+action+':'+no+':'+month;
@@ -732,7 +734,7 @@ test('変動型のratioは_設定時の配分を金額だけの登録へ引き�
  const f=await fixture(t),ready=await act(f,'v1:b:variable');
  const schedule=await f.fill(ready,{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25'});
  const people=await f.fill(schedule.screen,{participants:['M-1','M-2'],split:['ratio']});
- const confirmation=await f.fill(people.screen,{share0:'01.0',share1:'02.00'});await press(f,confirmation.screen,'作成する');
+ const confirmation=await f.fill(people.screen,{share0:'01.0',share1:'02.00'});await f.at(BEFORE_FIRST_RUN,()=>press(f,confirmation.screen,'作成する'));
  assert.deepEqual((await table(f,'billing_rule_versions')).map(r=>r.amount),[null]);
  await tick(f,'2026-11-25T09:00:00Z');await press(f,await amountDraft(f),'この内容で登録');
  assert.deepEqual((await table(f,'expense_shares')).map(r=>[r.member,r.share_n,r.share_d]),[[1,'400','1'],[2,'800','1']]);
@@ -824,9 +826,108 @@ test('変動型の一覧と詳細は_方式を変動型として示し_設定額
  ]);
 });
 
-test('変動型の初回予定が過去月なら_自動登録ではなく依頼をまとめて作ると警告する',async t=>{
- const f=await fixture(t),confirmation=await createVariable(f,{first_run:'2025-10-25'});
- assert.deepEqual(messageText(confirmation).split('\n').filter(line=>line.startsWith('⚠️ 初回の予定が前月以前')),['⚠️ 初回の予定が前月以前です。到来済みの未処理回を、次回以降の定時処理でまとめて登録依頼を生成する可能性があります。']);
+test('変動型の初回予定が過去月なら_作成するとすぐ依頼を投稿すると警告する',async t=>{
+ const f=await fixture(t),at='2025-11-01T09:00:00Z',confirmation=await f.at(at,()=>createVariable(f,{first_run:'2025-10-25'},{},at));
+ assert.deepEqual(messageText(confirmation).split('\n').filter(line=>line.startsWith('⚠️')),['⚠️ 予定日時を過ぎた回が1件あります（2026年11月分）。作成するとすぐ、登録依頼を投稿します。']);
+});
+
+for(const {name,at,months} of [
+ {name:'予定日時の直前なら依頼を出さない',at:'2026-11-25T08:59:59Z',months:[]},
+ {name:'予定日時ちょうどなら1件出す',at:'2026-11-25T09:00:00Z',months:['2026-11']},
+ {name:'2回分過ぎていれば2件出す',at:'2026-12-25T09:00:00Z',months:['2026-11','2026-12']},
+])test(`変動型を作った直後は_${name}`,async t=>{
+ const f=await fixture(t);await createVariable(f,{},{},at);
+ assert.deepEqual((await table(f,'billing_requests')).map(r=>[r.month,r.status]),months.map(month=>[month,'sent']));
+ assert.deepEqual(f.posts.slice(1).map(p=>messageText(p).split('\n')[2]),months.map(month=>`対象：${month.replace('-','年')}月分`));
+ assert.deepEqual(await table(f,'ledger_events'),[]);
+});
+test('作った直後に依頼を出した回は_定時処理でも作成の再送でも増やさない',async t=>{
+ const f=await fixture(t),confirmation=await createVariable(f,{},{},'2026-11-25T09:30:00Z');
+ assert.equal(f.posts.length,2);
+ await f.at('2026-11-25T09:31:00Z',()=>press(f,confirmation,'作成する'));
+ await tick(f,'2026-11-25T09:59:00Z');await tick(f,'2026-11-26T09:00:00Z');
+ assert.equal(f.posts.length,2);assert.equal((await table(f,'billing_requests')).length,1);
+});
+test('作った直後の依頼と定時処理が同じ回を同時に保存しても_依頼は1件だけ投稿する',async t=>{
+ const f=await fixture(t,{TEST_BILLING_BARRIER:'1'});
+ const schedule=await f.fill(await act(f,'v1:b:variable'),{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25'});
+ const {screen}=await f.fill(schedule.screen,{participants:['M-1','M-2']});
+ const creating=f.at('2026-11-25T09:00:00Z',()=>press(f,screen,'作成する'));
+ for(let n=0;n<300 && !(await table(f,'billing_rules')).length;n++)await delay(5);
+ await Promise.all([creating,tick(f,'2026-11-25T09:00:00Z')]);
+ assert.deepEqual((await table(f,'test_billing_barrier')).map(r=>r.arrival).sort(),[1,2]);
+ assert.deepEqual((await table(f,'billing_requests')).map(r=>[r.month,r.status]),[['2026-11','sent']]);
+ assert.equal(f.posts.filter(p=>/金額の登録をお願いします/.test(messageText(p))).length,1);
+});
+test('作った直後の依頼の投稿が失敗しても_作成は成功し_次の毎時の処理で送り直す',async t=>{
+ const f=await fixture(t);f.fault.postStatus=500;
+ await createVariable(f,{},{},'2026-11-25T09:30:00Z');
+ assert.equal((await table(f,'billing_rules')).length,1);
+ assert.deepEqual((await table(f,'billing_requests')).map(r=>r.status),['failed']);
+ f.fault.postStatus=200;await tick(f,'2026-11-25T10:30:00Z');
+ assert.deepEqual((await table(f,'billing_requests')).map(r=>r.status),['sent']);
+});
+test('作った直後に回を保存できなくても_作成は成功し_次の18時の処理で依頼を出す',async t=>{
+ const f=await fixture(t,{TEST_BILLING_FAILURE:'middle'});
+ await createVariable(f,{},{},'2026-11-25T09:30:00Z');
+ assert.equal((await table(f,'billing_rules')).length,1);assert.deepEqual(await table(f,'billing_occurrences'),[]);
+ await tick(f,'2026-11-26T09:00:00Z');
+ assert.deepEqual((await table(f,'billing_requests')).map(r=>[r.month,r.status]),[['2026-11','sent']]);
+});
+const isExpensePost=p=>/自動登録/.test(messageText(p));
+const registered=async f=>({
+ months:(await table(f,'billing_occurrence_records')).map(r=>r.month),
+ events:(await table(f,'ledger_events')).map(r=>[r.kind,r.actor]),
+ posts:(await table(f,'ledger_posts')).map(r=>r.status),
+ published:f.posts.filter(isExpensePost).length,
+});
+const recorded=(months,status='sent',published=months.length)=>({months,events:months.map(()=>['expense_registered','recurring']),posts:months.map(()=>status),published});
+for(const {name,at,months} of [
+ {name:'予定日時の直前なら登録しない',at:'2026-11-25T08:59:59Z',months:[]},
+ {name:'予定日時ちょうどなら1件登録する',at:'2026-11-25T09:00:00Z',months:['2026-11']},
+ {name:'2回分過ぎていれば2件登録する',at:'2026-12-25T09:00:00Z',months:['2026-11','2026-12']},
+])test(`固定型を作った直後は_${name}`,async t=>{
+ const f=await fixture(t);await createRule(f,{},{},at);
+ assert.deepEqual(await registered(f),recorded(months));
+});
+test('固定型を作った直後に登録した回は_定時処理でも作成の再送でも増やさない',async t=>{
+ const f=await fixture(t),{confirmation}=await createRule(f,{},{},'2026-11-25T09:30:00Z');
+ await f.at('2026-11-25T09:31:00Z',()=>press(f,confirmation,'作成する'));
+ await tick(f,'2026-11-25T09:59:00Z');await tick(f,'2026-11-26T09:00:00Z');
+ assert.deepEqual(await registered(f),recorded(['2026-11']));
+});
+test('固定型を作った直後の登録と定時処理が同じ回を同時に保存しても_立替は1件だけ',async t=>{
+ const f=await fixture(t,{TEST_BILLING_BARRIER:'1'});
+ const creating=createRule(f,{},{},'2026-11-25T09:00:00Z');
+ for(let n=0;n<1000 && !(await table(f,'billing_rules')).length;n++)await delay(5);
+ await Promise.all([creating,tick(f,'2026-11-25T09:00:00Z')]);
+ assert.deepEqual((await table(f,'test_billing_barrier')).map(r=>r.arrival).sort(),[1,2]);
+ assert.deepEqual(await registered(f),recorded(['2026-11']));
+});
+for(const {name,failure,before} of [
+ {name:'途中で保存に失敗',failure:'middle',before:recorded([])},
+ {name:'保存の応答が失われ',failure:'reply',before:recorded(['2026-11'])},
+])test(`固定型を作った直後に${name}ても_作成は成功し_次の18時の処理で残りを一度だけ登録する`,async t=>{
+ const f=await fixture(t,{TEST_BILLING_FAILURE:failure});
+ await createRule(f,{},{},'2026-12-25T09:30:00Z');
+ assert.equal((await table(f,'billing_rules')).length,1);
+ assert.deepEqual(await registered(f),before);
+ await tick(f,'2026-12-26T09:00:00Z');
+ assert.deepEqual(await registered(f),recorded(['2026-11','2026-12']));
+});
+test('固定型を作った直後の投稿が失敗しても_立替は1件のまま_次の毎時の処理で送り直す',async t=>{
+ const f=await fixture(t);f.fault.postStatus=500;
+ await createRule(f,{},{},'2026-11-25T09:30:00Z');
+ assert.deepEqual(await registered(f),recorded(['2026-11'],'failed',1));
+ f.fault.postStatus=200;await tick(f,'2026-11-25T10:30:00Z');
+ assert.deepEqual(await registered(f),recorded(['2026-11'],'sent',2));
+});
+test('過ぎた回が11件ある固定型は_すべて登録し_投稿は10件までで残りを次の毎時の処理で出す',async t=>{
+ const f=await fixture(t);
+ await createRule(f,{first_month:'2026-01',first_run:'2026-01-25'},{},'2026-11-25T09:30:00Z');
+ assert.equal((await table(f,'ledger_events')).length,11);assert.equal(f.posts.filter(isExpensePost).length,10);
+ await tick(f,'2026-11-25T10:00:00Z');
+ assert.equal((await table(f,'ledger_events')).length,11);assert.equal(f.posts.filter(isExpensePost).length,11);
 });
 
 test('同名の会計メンバーがいても_変動型の設定内容と依頼には固定の会計IDを添える',async t=>{

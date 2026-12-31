@@ -27,3 +27,5 @@ mod signature;
 mod task_delivery;
 #[cfg(target_arch = "wasm32")]
 mod task_http;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod unsent_delivery;

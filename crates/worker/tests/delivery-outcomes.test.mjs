@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {fixture, envelope, button, owned} from './billing-worker-fixture.mjs';
+import {BEFORE_FIRST_RUN,fixture, envelope, button, owned} from './billing-worker-fixture.mjs';
 
 const responseId = '900000000000000001';
 const act = async (f, id) => (await f.settled(envelope(3,
@@ -15,7 +15,7 @@ async function createRule(f, kind) {
     title: '家賃', amount: '1200', interval: '1', first_month: '2026-11', first_run: '2026-11-25',
   });
   const confirmation = await f.fill(schedule.screen, {participants: ['M-1', 'M-2']});
-  return press(f, confirmation.screen, '作成する');
+  return f.at(BEFORE_FIRST_RUN,()=>press(f, confirmation.screen, '作成する'));
 }
 async function tick(f, time = Date.parse('2026-11-25T09:00:00Z')) {
   const result = await (await f.mf.getWorker()).scheduled({

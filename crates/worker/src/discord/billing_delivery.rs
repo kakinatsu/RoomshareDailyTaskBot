@@ -1,8 +1,9 @@
 use crate::clock;
 use crate::discord::{
     accounting_channel::{accepted_if_2xx, AccountingChannel},
-    client,
+    client, unsent_delivery,
 };
+use crate::wiring::AccountingStore;
 use roomshare_application::billing::{
     delivery::{
         BillingPostOutcome, BillingPostStore, BillingRequestClaim, BillingRequestOutcome,
@@ -41,9 +42,7 @@ pub(crate) struct Delivery<'a, S> {
     pub(crate) env: &'a Env,
 }
 
-impl<S: BillingStore + BillingPostStore + BillingRequestStore + AccountingReadStore>
-    BillingPublisher for Delivery<'_, S>
-{
+impl<S: AccountingStore> BillingPublisher for Delivery<'_, S> {
     type Error = Problem;
 
     async fn check_posting(&self) -> UiResult<()> {
@@ -57,6 +56,9 @@ impl<S: BillingStore + BillingPostStore + BillingRequestStore + AccountingReadSt
     }
     async fn deliver_requests(&self) -> UiResult<()> {
         deliver_requests(self.store, self.env).await
+    }
+    async fn deliver_unsent(&self) -> UiResult<()> {
+        unsent_delivery::deliver_unsent(self.store, self.guild, self.env).await
     }
 }
 

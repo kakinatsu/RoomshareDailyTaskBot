@@ -4,8 +4,8 @@
 //! 画面の段階・期限・業務条件の判定をここに集める。
 
 use super::{
-    occurrence_state, BillingDraft, BillingInput, BillingKind, BillingRule, BillingSession,
-    BillingSkip, BillingStage, BillingTerms,
+    occurrence_state, run_rule_due, BillingDraft, BillingInput, BillingKind, BillingRule,
+    BillingSession, BillingSkip, BillingStage, BillingStore, BillingTerms,
 };
 use crate::draft::{DraftGuard, RequestKey, CONFIRMATION_LIFETIME, DRAFT_LIFETIME};
 use crate::error::{invalid_data, AppError, BillingFlowError, DraftError, FormError, StorageError};
@@ -439,6 +439,8 @@ pub trait BillingFrontend {
     fn check_session(&self, session: &BillingSession, now: Timestamp) -> Result<(), Self::Error>;
     /// 変動型の金額入力フォームが収まるか確かめる。
     fn check_amount_form(&self, session: &FormSession) -> Result<(), Self::Error>;
+    /// 作成の直後の処理がエラーで止まり、過ぎた回の残りを定時処理に任せたことを運用の記録に残す。
+    fn catch_up_postponed(&self, error: Self::Error);
 }
 
 #[expect(
@@ -456,6 +458,8 @@ pub trait BillingPublisher {
     async fn deliver_endings(&self) -> Result<(), Self::Error>;
     /// 未整理の変動型登録依頼を送信・更新する。
     async fn deliver_requests(&self) -> Result<(), Self::Error>;
+    /// まだ送れていない記録の投稿を、定時処理と同じ条件と件数で送る。
+    async fn deliver_unsent(&self) -> Result<(), Self::Error>;
 }
 
 fn unavailable() -> AppError {
@@ -857,7 +861,10 @@ where
         self.end_confirmation_screen(next, 0).await
     }
 
-    pub async fn create(&self, id: &SessionId) -> Result<BillingScreen, F::Error> {
+    pub async fn create(&self, id: &SessionId) -> Result<BillingScreen, F::Error>
+    where
+        S: BillingStore,
+    {
         let now = self.runtime.now()?;
         let session = self.channel_session(id).await?;
         if session.stage != BillingStage::Confirm {
@@ -891,7 +898,26 @@ where
         }
         let no = self.commit_create(&session, now).await?;
         self.delivery.deliver_rules().await?;
+        if let Err(error) = self.catch_up(no, now).await {
+            self.frontend.catch_up_postponed(error);
+        }
         Ok(BillingScreen::Created { rule: no })
+    }
+
+    /// 作成した設定に予定日時を過ぎた回があれば、定時処理を待たずに処理する。
+    async fn catch_up(&self, no: BillingRuleNo, now: Timestamp) -> Result<(), F::Error>
+    where
+        S: BillingStore,
+    {
+        let rule = self.find_rule(no).await?;
+        let recorded = run_rule_due(self.store, &rule, now).await;
+        // 途中の回で止まっても、保存できた回は投稿する。
+        let delivered = match rule.terms.kind() {
+            BillingKind::Fixed => self.delivery.deliver_unsent().await,
+            BillingKind::Variable => self.delivery.deliver_requests().await,
+        };
+        recorded?;
+        Ok(delivered?)
     }
 
     pub async fn confirm_end(&self, id: &SessionId) -> Result<BillingScreen, F::Error> {
