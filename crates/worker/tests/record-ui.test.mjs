@@ -132,3 +132,18 @@ test('立替日の列がない古い立替は登録した日を立替日とし�
   await press(f, corrected, 'この内容で訂正');
   assert.doesNotMatch(f.posts.at(-1).embeds[0].description, /立替日/);
 });
+
+test('保存できる立替日の両端を登録でき、その外は案内して登録させない', async t => {
+  for (const [typed, shown] of [['1970/1/1', '1970/01/01（木）'], ['2099/12/31', '2099/12/31（木）'], ['1969/12/31', null], ['2100/1/1', null]]) {
+    const f = await fixture(t);
+    const {screen:basic} = await f.fill(await f.prepare());
+    const {screen} = await f.fill(basic, {expense_date:typed}, '詳しく設定');
+    if (shown === null) {
+      assert.match(messageText(screen), /1970〜2099年の日付を入力してください/, typed);
+      assert.equal(button(screen, 'この内容で登録'), undefined, typed);
+      continue;
+    }
+    await press(f, screen, 'この内容で登録');
+    assert.ok(f.posts[0].embeds[0].description.endsWith(` ・ ${shown}`), typed);
+  }
+});

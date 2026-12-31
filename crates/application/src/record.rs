@@ -165,6 +165,23 @@ impl RecordForm {
         }
     }
 
+    /// 確認を出す内容にする。立替日が空なら、訂正では元の立替日、新しい立替では `now` の日にする。
+    fn for_confirmation(&self, change: Option<&Change>, now: Timestamp) -> Self {
+        let date = match (change, self) {
+            (Some(ch), _) => ch.before.expense_date(),
+            (None, Self::Expense(_)) => ExpenseDate::day_of(now),
+            (None, Self::Recurring(_, _) | Self::Adjustment(_)) => None,
+        };
+        let mut input = self.clone();
+        match &mut input {
+            Self::Expense(form) | Self::Recurring(_, form) if form.expense_date.is_empty() => {
+                form.expense_date = date.map(|on| on.to_string()).unwrap_or_default();
+            }
+            Self::Expense(_) | Self::Recurring(_, _) | Self::Adjustment(_) => {}
+        }
+        input
+    }
+
     /// 新しい立替の入力の初期値。支払った人は参加中の操作者、負担する人は参加中の全員。
     pub fn new_expense(members: &[Member], actor: DiscordUserId) -> Self {
         Self::Expense(ExpenseForm {
@@ -711,13 +728,15 @@ impl Drafts {
             .prepare(
                 guard.claim(),
                 now,
-                |d| check_change(d.input(), d.target()),
+                |d| check_change(&d.input().for_confirmation(d.target(), now), d.target()),
                 |d| {
-                    calculate(d.input(), members).map(|preview| ConfirmationContent {
-                        preview,
-                        record_key: None,
-                        recurring: d.input().recurring(),
-                    })
+                    calculate(&d.input().for_confirmation(d.target(), now), members).map(
+                        |preview| ConfirmationContent {
+                            preview,
+                            record_key: None,
+                            recurring: d.input().recurring(),
+                        },
+                    )
                 },
             )
             .map_err(|e| match e {

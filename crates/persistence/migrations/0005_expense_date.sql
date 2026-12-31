@@ -1,1 +1,1 @@
-ALTER TABLE expense_versions ADD COLUMN expense_date TEXT CHECK(expense_date IS NULL OR expense_date GLOB '2[0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]');
+ALTER TABLE expense_versions ADD COLUMN expense_date TEXT CHECK(expense_date IS NULL OR (expense_date BETWEEN '1970-01-01' AND '2099-12-31' AND expense_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'));
