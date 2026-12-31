@@ -9,7 +9,7 @@ use roomshare_application::billing::{BillingKind, BillingTerms};
 use roomshare_application::error::invalid_data;
 use roomshare_application::record::{AppResult, Member, Preview};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo, ScheduledOccurrence};
-use roomshare_domain::expense::{ExpenseDate, SplitMethod};
+use roomshare_domain::expense::SplitMethod;
 use roomshare_domain::member::DisplayName;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::{Actor, MemberId};
@@ -168,9 +168,11 @@ fn number(plan: &Plan) -> String {
 }
 
 fn day(at: Timestamp) -> AppResult<String> {
-    ExpenseDate::day_of(at)
-        .map(|day| day.to_string())
-        .ok_or_else(invalid_data)
+    let date = at.jst_datetime().ok_or_else(invalid_data)?.date;
+    Ok(format!(
+        "{:04}-{:02}-{:02}",
+        date.year, date.month, date.day
+    ))
 }
 
 fn months_of(plan: &Plan, month: BillingMonth) -> AppResult<Months> {

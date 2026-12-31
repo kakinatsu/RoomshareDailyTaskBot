@@ -53,7 +53,10 @@ function useMovedFocus(opened: string | null, list: RefObject<HTMLElement | null
   const detail = useRef<HTMLElement>(null);
   const last = useRef<string | null>(null);
   useEffect(() => {
-    const row = [...(list.current?.querySelectorAll('a') ?? [])].find((link) => link.getAttribute('href') === last.current);
+    // 画面の幅によって隠している行は、選ばない。
+    const row = [...(list.current?.querySelectorAll('a') ?? [])].find(
+      (link) => link.getAttribute('href') === last.current && link.offsetParent !== null,
+    );
     (opened === null ? row : detail.current)?.focus({ preventScroll: true });
     last.current = opened;
   }, [opened, list]);

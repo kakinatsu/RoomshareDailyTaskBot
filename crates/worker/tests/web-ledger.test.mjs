@@ -142,11 +142,13 @@ test('Discord で作った定期支払いを、表・1回分・設定で見ら�
     [2, [null, null, null, {...waiting, starts: true}, {...waiting, starts: false}], null]);
   assert.deepEqual((await read('/api/ledger')).waiting, [{rule: '2', title: '電気代', months: bill}]);
 
+  // 今月の予定時刻の前なら、次の予定は今月の回になる。
+  const upcoming = Date.now() < Date.parse(`${now}-01T09:00:00Z`) ? now : next;
   const shares = amount => ['利用者1', '利用者2'].map(name => ({name, amount, ratio: null}));
   const {occurrences, ...rule} = await read('/api/recurring/rule?rule=1');
   assert.deepEqual(rule, {number: 'R-1', title: '家賃', interval: 1, ending: null,
     terms: {automatic: true, payer: '利用者1', amount: yen(1200), split: 'equal', shares: shares(yen(600)), memo: ''},
-    first: {months: one(last), day: `${last}-01`}, next: {months: one(next), day: `${next}-01`}});
+    first: {months: one(last), day: `${last}-01`}, next: {months: one(upcoming), day: `${upcoming}-01`}});
   assert.deepEqual(occurrences.map(o => o.months.first), [now, last]);
 
   const path = `/api/recurring/occurrence?rule=2&month=${last}`;

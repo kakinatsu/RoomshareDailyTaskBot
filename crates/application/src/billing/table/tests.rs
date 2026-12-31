@@ -205,8 +205,7 @@ fn 終了した設定は_終わりより後に残った回だけを示し_登録
     };
     let mut kept = ended(1, "電気代");
     kept.existing = vec![month("2026-09"), month("2026-10")];
-    let mut old = ended(2, "ガス代");
-    old.rule.ending = Some(month("2026-09"));
+    let old = ended(2, "ガス代");
     let mut book = Book::default();
     book.register(&kept, "2026-09", "900");
     book.register(&kept, "2026-11", "700");

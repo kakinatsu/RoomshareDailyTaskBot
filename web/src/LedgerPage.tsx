@@ -127,7 +127,7 @@ export function Loaded<T>(props: { remote: Remote<T>; reload: () => void; childr
     case 'missing':
       return <p>この記録は見つかりませんでした。</p>;
     case 'unreadable':
-      return <p role="status">この条件では探せません。日付は、1970年から2099年までの日を入れてください。</p>;
+      return <p role="status">この条件では出せません。日付や月を確かめてください。</p>;
     case 'failed':
       return (
         <div className="failed" role="alert">

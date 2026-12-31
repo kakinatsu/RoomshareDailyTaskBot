@@ -153,13 +153,22 @@ function OneMonthRow({ row, cell, month }: { row: RecurringRow; cell: Cell | nul
         <span className="note">{row.last ? lastText(row.last) : everyMonths(row.interval)}</span>
       </span>
       {cell ? (
-        <span className={cell.starts ? styleOf(cell.status) : 'quiet'}>
-          {cell.starts ? statusText(cell.status) : together(cell)}
-        </span>
+        <OneMonthCell cell={cell} />
       ) : (
         <span className="quiet">この月はなし</span>
       )}
     </Link>
+  );
+}
+
+function OneMonthCell({ cell }: { cell: Cell }) {
+  // 前の月から続く回の額は、この月の合計に入らないので、そうと分かるように出す。
+  return cell.status.kind === 'registered' && !cell.starts ? (
+    <span className="quiet">
+      {together(cell)}に{yen(cell.status.amount)}
+    </span>
+  ) : (
+    <span className={styleOf(cell.status)}>{statusText(cell.status)}</span>
   );
 }
 
