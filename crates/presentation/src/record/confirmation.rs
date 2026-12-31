@@ -88,6 +88,9 @@ pub fn draft_screen(d: &DraftScreen) -> Value {
             })
             .and_then(|row| row["components"].as_array_mut())
             .ok_or_else(invalid)?;
+        if let Some(s) = &d.conditions {
+            row.push(button(ja!("expense.edit_conditions"), &open_id(&s.id)));
+        }
         if let Some(details) = &d.details {
             row.push(button(ja!("expense.details"), &open_id(&details.id)));
         }

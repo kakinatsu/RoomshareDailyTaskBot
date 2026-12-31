@@ -804,6 +804,7 @@ where
             Stage::Ratio if session.stage == BillingStage::People => BillingStage::Ratio,
             Stage::Amounts if session.stage == BillingStage::People => BillingStage::Amounts,
             Stage::Basic
+            | Stage::Conditions
             | Stage::Details
             | Stage::Reason
             | Stage::CancelOther

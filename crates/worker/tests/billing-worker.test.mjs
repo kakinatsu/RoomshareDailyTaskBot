@@ -558,7 +558,7 @@ test('依頼から金額を登録すると_設定の支払者と分け方で立�
 test('依頼から登録するときに分け方を変えても_設定は変わらない',async t=>{
  const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');
  const before=await table(f,'billing_rule_versions'),shares=await table(f,'billing_rule_shares');
- const draft=await amountDraft(f);const edit=await f.fill(draft,{payer:['M-2'],participants:['M-2','M-3'],split:['ratio']},'戻って修正');
+ const draft=await amountDraft(f);const edit=await f.fill(draft,{payer:['M-2'],participants:['M-2','M-3'],split:['ratio']},'今回だけ内容を変える');
  const numbers=await f.fill(edit.screen,{share0:'1',share1:'2'},'比率を入力');
  await press(f,numbers.screen,'この内容で登録');
  assert.deepEqual(await table(f,'billing_rule_versions'),before);assert.deepEqual(await table(f,'billing_rule_shares'),shares);
@@ -753,16 +753,44 @@ test('変動型の分担モーダルには個別金額を出さず_不正送信�
  assert.deepEqual(await table(f,'billing_rules'),[]);
  assert.equal((await table(f,'billing_submissions')).length,1);
 });
-test('変動型の登録依頼から戻って修正すれば_その回だけ個別金額で登録でき設定は変わらない',async t=>{
+test('変動型の登録依頼から今回だけ内容を変えれば_その回だけ個別金額で登録でき設定は変わらない',async t=>{
  const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');
  const before=await table(f,'billing_rule_versions'),shares=await table(f,'billing_rule_shares');
  const draft=await amountDraft(f,'1200');
- const edit=await f.fill(draft,{participants:['M-1','M-2'],split:['amounts']},'戻って修正');
+ const edit=await f.fill(draft,{participants:['M-1','M-2'],split:['amounts']},'今回だけ内容を変える');
  const numbers=await f.fill(edit.screen,{share0:'500',share1:'700'},'個別金額を入力');
  await press(f,numbers.screen,'この内容で登録');
  assert.deepEqual(await table(f,'billing_rule_versions'),before);assert.deepEqual(await table(f,'billing_rule_shares'),shares);
  const id=(await table(f,'ledger_events'))[0].confirmation;
  assert.deepEqual((await table(f,'expense_shares')).filter(r=>r.confirmation===id).map(r=>[r.member,r.share_n,r.share_d]),[[1,'500','1'],[2,'700','1']]);
+});
+test('変動型の登録の確認で戻って修正すると_金額だけのフォームに戻り_今回だけ変えた内容は残る',async t=>{
+ const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');
+ const draft=await amountDraft(f,'1200');
+ const labels=screen=>screen.components.map(r=>r.components.map(b=>b.label));
+ assert.deepEqual(labels(draft),[['この内容で登録'],['戻って修正','今回だけ内容を変える','詳しく設定'],['下書きを破棄']]);
+ const conditions=await f.fill(draft,{title:'電気代（引っ越し月）',participants:['M-2']},'今回だけ内容を変える');
+ assert.equal(conditions.opened.data.title,'今回だけ内容を変える');
+ assert.deepEqual(conditions.opened.data.components.map(x=>x.component.custom_id),['title','payer','participants','split']);
+ assert.match(messageText(conditions.screen),/電気代（引っ越し月）　1,200円/);
+ const edit=await f.fill(conditions.screen,{amount:'1500'},'戻って修正');
+ assert.equal(edit.opened.data.title,'金額を登録');
+ assert.deepEqual(edit.opened.data.components.map(x=>[x.component.custom_id,x.component.value]),[['amount','1200']]);
+ assert.match(messageText(edit.screen),/電気代（引っ越し月）　1,500円/);
+ await press(f,edit.screen,'この内容で登録');
+ const id=(await table(f,'ledger_events'))[0].confirmation;
+ assert.deepEqual((await table(f,'expense_shares')).filter(r=>r.confirmation===id).map(r=>[r.member,r.share_n]),[[2,'1500']]);
+ assert.deepEqual((await table(f,'billing_occurrence_records')).map(r=>[r.rule,r.month]),[[1,'2026-11']]);
+});
+test('変動型で個別金額にしたあと金額だけ直すと_合計の不一致を示し_同じ入口から直せる',async t=>{
+ const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');
+ const edit=await f.fill(await amountDraft(f,'1200'),{split:['amounts']},'今回だけ内容を変える');
+ const numbers=await f.fill(edit.screen,{share0:'500',share1:'700'},'個別金額を入力');
+ const changed=await f.fill(numbers.screen,{amount:'1300'},'戻って修正');
+ assert.match(messageText(changed.screen),/個別金額の合計が総額と一致しません/);
+ assert.ok(button(changed.screen,'今回だけ内容を変える'));assert.equal(button(changed.screen,'この内容で登録'),undefined);
+ const again=await f.fill(changed.screen,{share1:'800'},'個別金額を入力');
+ assert.ok(button(again.screen,'この内容で登録'));
 });
 test('誤登録で取り消した回は_有効な立替がないので_登録前の請求なしを別の確認で確定できる',async t=>{
  const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');await press(f,await amountDraft(f),'この内容で登録');

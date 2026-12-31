@@ -130,6 +130,7 @@
   "expense.ratio_input": "比率を入力",
   "expense.amounts_input": "個別金額を入力",
   "expense.edit": "戻って修正",
+  "expense.edit_conditions": "今回だけ内容を変える",
   "draft.discard": "下書きを破棄",
   "expense.input_summary.body": "入力を保存しました\n{title} {amount}円\n分け方：{method}\n負担する人：\n{people}\n{reason}",
   "menu.resume_draft": "下書きから再開",

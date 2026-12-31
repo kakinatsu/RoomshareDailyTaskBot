@@ -765,6 +765,7 @@ fn 訂正確認の全ページは詳細と理由を修正行に保ち最終ペ�
             draft: draft.clone(),
             confirmation: Ok(c.clone()),
             basic: s.clone(),
+            conditions: None,
             numbers: Some(numbers),
             details: Some(details),
             reason: Some(reason),

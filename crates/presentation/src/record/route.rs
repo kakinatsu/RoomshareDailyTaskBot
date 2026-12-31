@@ -78,6 +78,7 @@ fn parse_entry(code: &str) -> RouteResult<Entry> {
             .ok_or(RouteParseError::MalformedArguments)?;
         let stage = match stage {
             "basic" => Stage::Basic,
+            "conditions" => Stage::Conditions,
             "ratio" => Stage::Ratio,
             "amounts" => Stage::Amounts,
             "details" => Stage::Details,
@@ -326,6 +327,7 @@ fn guard_code(guard: &DraftGuard) -> String {
 fn stage_code(stage: Stage) -> &'static str {
     match stage {
         Stage::Basic => "basic",
+        Stage::Conditions => "conditions",
         Stage::Ratio => "ratio",
         Stage::Amounts => "amounts",
         Stage::Details => "details",
