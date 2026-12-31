@@ -777,7 +777,9 @@ test('変動型の登録の確認で戻って修正すると_金額だけのフ�
  assert.equal(edit.opened.data.title,'金額を登録');
  assert.deepEqual(edit.opened.data.components.map(x=>[x.component.custom_id,x.component.value]),[['amount','1200']]);
  assert.match(messageText(edit.screen),/電気代（引っ越し月）　1,500円/);
- await press(f,edit.screen,'この内容で登録');
+ const resumed=await f.fill(await act(f,'v1:r:resume'),{});
+ assert.deepEqual(resumed.opened.data.components.map(x=>[x.component.custom_id,x.component.value]),[['amount','1500']]);
+ await press(f,resumed.screen,'この内容で登録');
  const id=(await table(f,'ledger_events'))[0].confirmation;
  assert.deepEqual((await table(f,'expense_shares')).filter(r=>r.confirmation===id).map(r=>[r.member,r.share_n]),[[2,'1500']]);
  assert.deepEqual((await table(f,'billing_occurrence_records')).map(r=>[r.rule,r.month]),[[1,'2026-11']]);
