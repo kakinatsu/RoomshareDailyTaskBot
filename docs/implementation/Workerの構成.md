@@ -17,7 +17,7 @@ Discord の入口・配送・定時処理はアプリ層の保存先 trait を�
 
 ## WebUI の入口
 
-責務の分け方は [ADR 0007](../decisions/0007_WebUIの責務の分け方.md) による。今あるのは、ログインと台帳を見る画面だけ。定期支払いとタスクの画面、記録を書く操作は未実装。
+責務の分け方は [ADR 0007](../decisions/0007_WebUIの責務の分け方.md) による。今あるのは、ログインと、台帳・定期支払いを見る画面だけ。タスクの画面と、記録を書く操作は未実装。
 
 WebUI は、設定値 `WEB_UI` が `open` の環境でだけ使える。閉じている環境では `/api/` 以下が 404 になり、［Web で開く］も出ない。画面のファイルも載せない。
 
@@ -29,11 +29,13 @@ WebUI は、設定値 `WEB_UI` が `open` の環境でだけ使える。閉じ�
 | `GET /api/session` | ログイン中なら 204、していなければ 401 |
 | `GET /api/ledger`（`title`・`kind`・`payer`・`from`・`to` で絞れる） | 今の貸し借りと、月ごとの一覧。絞ったときは件数と合計も返す。読めない条件なら 400 |
 | `GET /api/record?id=…`・`GET /api/settlement?id=…` | 1件の中身。なければ 404 |
+| `GET /api/recurring?month=…` | 定期支払いの表。`month` の4か月前から次の月まで。省くと今月、読めない月なら 400 |
+| `GET /api/recurring/occurrence?rule=…&month=…`・`GET /api/recurring/rule?rule=…` | 1回分の状態と、設定の中身。なければ 404 |
 | ほかのサイトから届いた、GET 以外の要求 | 403 |
 | ログインしていない人の、ほかの要求 | 401。操作があるかどうかも教えない |
 | 保存先の失敗 | 503 |
 
-一覧の並べ方・検索・合計・精算の状態は、アプリ層の [`overview.rs`](../../crates/application/src/record/overview.rs) が決める。要求のたびに台帳を全部読むので、1つの応答の中で残高と一覧が食い違うことはない。
+一覧の並べ方・検索・合計・精算の状態は、アプリ層の [`overview.rs`](../../crates/application/src/record/overview.rs) が、定期支払いの回の状態・合計・金額待ちは [`table.rs`](../../crates/application/src/billing/table.rs) が決める。要求のたびに台帳を全部読むので、1つの応答の中で残高と一覧が食い違うことはない。
 
 額は、符号・整数の部分・端数の分子と分母に分けた文字で渡す。画面はそれを並べるだけで、数としては扱わない。画面が使う型（`web/src/api-types.ts`）は `crates/web` の型から作り、ずれていれば試験が失敗する。
 

@@ -1,9 +1,10 @@
-use crate::billing::BillingSkip;
+use crate::billing::{BillingRule, BillingSkip};
 use crate::draft::ConfirmationId;
 use crate::error::{invalid_data, StorageError};
 use crate::ledger::{EventBody, LedgerEvent};
 use crate::record::{AppResult, Member, Receipt};
 use crate::settlement::checkpoint_balances;
+use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::{Actor, BookId, ExactAmount};
 use std::cmp::Reverse;
@@ -17,6 +18,10 @@ pub trait AccountingReadStore {
     /// 台帳順に、内容を検証したイベントを返す。
     async fn events(&self) -> AppResult<Vec<LedgerEvent>>;
     async fn billing_skips(&self) -> AppResult<Vec<BillingSkip>>;
+    /// 設定の番号順。
+    async fn billing_rules(&self) -> AppResult<Vec<BillingRule>>;
+    /// 既に作った請求回の月。
+    async fn billing_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>>;
 }
 
 pub struct AccountingQueries<'a, S> {

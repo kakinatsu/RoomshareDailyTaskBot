@@ -1,10 +1,11 @@
-import { type ReactNode, type RefObject, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Balance, Ledger, Line, LineItem } from './api-types.ts';
-import { itemTitle, monthName, shortDay, whoName, yen } from './format.ts';
+import { type ReactNode, useDeferredValue, useEffect, useState } from 'react';
+import type { Balance, Ledger, Line, LineItem, Months, WaitingBill } from './api-types.ts';
+import { itemTitle, monthName, monthsName, shortDay, whoName, yen } from './format.ts';
 import { RecordView } from './RecordView.tsx';
 import { type Remote, useRemote } from './remote.ts';
 import { Link } from './route.tsx';
 import { SettlementView } from './SettlementView.tsx';
+import { TwoPane } from './TwoPane.tsx';
 
 const EMPTY = { title: '', kind: '', payer: '', from: '', to: '' };
 type Conditions = typeof EMPTY;
@@ -23,10 +24,7 @@ export function LedgerPage({ url }: { url: URL }) {
   const query = useSettled(new URLSearchParams(conditions).toString());
   const { remote, reload } = useRemote<Ledger>(`/api/ledger?${query}`);
   const id = url.searchParams.get('id');
-  const selected = url.pathname !== '/' && id !== null;
-  const list = useKeptScroll(selected);
-  const detail = useMovedFocus(selected ? url.pathname + url.search : null, list);
-
+  const opened = url.pathname === '/' || id === null ? null : url.pathname + url.search;
   const change = (part: Partial<Conditions>) => setConditions((now) => ({ ...now, ...part }));
   const narrowed = [conditions.kind, conditions.payer, conditions.from, conditions.to].some(Boolean);
   const [members, setMembers] = useState<Balance[]>([]);
@@ -35,42 +33,36 @@ export function LedgerPage({ url }: { url: URL }) {
   }, [remote]);
 
   return (
-    <div className={selected ? 'ledger selected' : 'ledger'}>
-      <main ref={list}>
-        <h1>台帳</h1>
-        <div className="search">
-          <label>
-            件名でさがす
-            <input
-              type="search"
-              placeholder="例：電気代"
-              value={conditions.title}
-              onChange={(event) => change({ title: event.target.value })}
-            />
-          </label>
-          <button type="button" aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
-            絞り込む{narrowed && '（指定あり）'}
-          </button>
-        </div>
-        {filtering && <Filters conditions={conditions} members={members} change={change} />}
-        {(conditions.title || narrowed) && (
-          <button type="button" className="plain" onClick={() => setConditions(EMPTY)}>
-            さがすのをやめる
-          </button>
-        )}
-        <Loaded remote={remote} reload={reload}>
-          {(ledger) => <LedgerList ledger={ledger} opened={id} />}
-        </Loaded>
-      </main>
-      {selected && (
-        <aside ref={detail} tabIndex={-1} aria-label="選んだもの" key={`${url.pathname}?${id}`}>
-          <Link to="/" className="back">
-            台帳へ戻る
-          </Link>
-          {url.pathname === '/settlement' ? <SettlementView id={id} /> : <RecordView id={id} />}
-        </aside>
+    <TwoPane
+      opened={opened}
+      back={{ to: '/', name: '台帳へ戻る' }}
+      detail={id && (url.pathname === '/settlement' ? <SettlementView id={id} /> : <RecordView id={id} />)}
+    >
+      <h1>台帳</h1>
+      <div className="search">
+        <label>
+          件名でさがす
+          <input
+            type="search"
+            placeholder="例：電気代"
+            value={conditions.title}
+            onChange={(event) => change({ title: event.target.value })}
+          />
+        </label>
+        <button type="button" aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
+          絞り込む{narrowed && '（指定あり）'}
+        </button>
+      </div>
+      {filtering && <Filters conditions={conditions} members={members} change={change} />}
+      {(conditions.title || narrowed) && (
+        <button type="button" className="plain" onClick={() => setConditions(EMPTY)}>
+          さがすのをやめる
+        </button>
       )}
-    </div>
+      <Loaded remote={remote} reload={reload}>
+        {(ledger) => <LedgerList ledger={ledger} opened={id} />}
+      </Loaded>
+    </TwoPane>
   );
 }
 
@@ -81,39 +73,6 @@ function useSettled(value: string): string {
     return () => clearTimeout(timer);
   }, [value]);
   return useDeferredValue(settled);
-}
-
-/** 1件を開いて一覧が隠れる幅の画面でも、戻ったときに元の位置から見られるようにする。 */
-function useKeptScroll(selected: boolean) {
-  const list = useRef<HTMLElement>(null);
-  const kept = useRef(0);
-  const hidden = useRef(false);
-  useLayoutEffect(() => {
-    if (selected) {
-      hidden.current = list.current?.offsetParent === null;
-      if (hidden.current) window.scrollTo(0, 0);
-      return;
-    }
-    if (hidden.current) window.scrollTo(0, kept.current);
-    const scrolled = () => {
-      kept.current = window.scrollY;
-    };
-    window.addEventListener('scroll', scrolled, { passive: true });
-    return () => window.removeEventListener('scroll', scrolled);
-  }, [selected]);
-  return list;
-}
-
-/** 1件を開いたらその中身へ、閉じたら元の行へ、キーボードと読み上げの位置を移す。 */
-function useMovedFocus(opened: string | null, list: RefObject<HTMLElement | null>) {
-  const detail = useRef<HTMLElement>(null);
-  const last = useRef<string | null>(null);
-  useEffect(() => {
-    const row = [...(list.current?.querySelectorAll('a') ?? [])].find((link) => link.getAttribute('href') === last.current);
-    (opened === null ? row : detail.current)?.focus({ preventScroll: true });
-    last.current = opened;
-  }, [opened, list]);
-  return detail;
 }
 
 function Filters(props: {
@@ -184,9 +143,10 @@ export function Loaded<T>(props: { remote: Remote<T>; reload: () => void; childr
 }
 
 function LedgerList({ ledger, opened }: { ledger: Ledger; opened: string | null }) {
-  const { balances, months, found } = ledger;
+  const { balances, waiting, months, found } = ledger;
   return (
     <>
+      {!found && <Waiting bills={waiting} />}
       {!found && <Balances balances={balances} />}
       {found && (
         <p className="found" role="status">
@@ -214,6 +174,24 @@ function LedgerList({ ledger, opened }: { ledger: Ledger; opened: string | null 
         </section>
       ))}
     </>
+  );
+}
+
+function Waiting({ bills }: { bills: WaitingBill[] }) {
+  if (bills.length === 0) return null;
+  return (
+    <section className="waiting">
+      <h2>金額待ちの定期支払い</h2>
+      <ul>
+        {bills.map(({ rule, title, months }) => (
+          <li key={`${rule} ${months.first}`}>
+            <Link to={occurrenceLink(rule, months)}>
+              {title}（{monthsName(months)}）
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -264,7 +242,6 @@ export function LedgerRow({ line, opened, mark }: { line: Line; opened?: string 
       <span className="amount">{amountOf(item)}</span>
     </>
   );
-  if (item.kind === 'skip') return <div className="row">{content}</div>;
   const to = linkOf(item);
   const id = keyOf(item);
   return (
@@ -274,11 +251,21 @@ export function LedgerRow({ line, opened, mark }: { line: Line; opened?: string 
   );
 }
 
-export function linkOf(item: Exclude<LineItem, { kind: 'skip' }>): string {
-  return item.kind === 'settlement'
-    ? `/settlement?${new URLSearchParams({ id: item.settlement })}`
-    : `/record?${new URLSearchParams({ id: item.record })}`;
+export function linkOf(item: LineItem): string {
+  switch (item.kind) {
+    case 'expense':
+    case 'adjustment':
+      return `/record?${new URLSearchParams({ id: item.record })}`;
+    case 'settlement':
+      return `/settlement?${new URLSearchParams({ id: item.settlement })}`;
+    case 'skip':
+      return occurrenceLink(item.rule, item.months);
+  }
 }
+
+/** 定期支払いの表で、その回を開くアドレス。 */
+export const occurrenceLink = (rule: string, { first }: Months) =>
+  `/recurring?${new URLSearchParams({ month: first, rule, of: first })}`;
 
 function about(item: LineItem): string {
   switch (item.kind) {

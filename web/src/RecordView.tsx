@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import type { Change, Content, RecordDetail, SettlementState, Step } from './api-types.ts';
+import type { Change, Content, Occurrence, RecordDetail, SettlementState, Step } from './api-types.ts';
 import { itemTitle, longDay, monthsName, reasonText, SPLITS, whoName, yen } from './format.ts';
 import { linkOf, Loaded } from './LedgerPage.tsx';
 import { useRemote } from './remote.ts';
@@ -41,7 +41,7 @@ function Detail({ id, record }: { id: string; record: RecordDetail }) {
             <Fact name="貸し借りが減る人">{content.lowered}</Fact>
             <Fact name="理由">{content.reason}</Fact>
             <Fact name="登録した日">{longDay(record.day)}</Fact>
-            {content.reference && content.reference.item.kind !== 'skip' && (
+            {content.reference && (
               <Fact name="もとの記録">
                 <Link to={linkOf(content.reference.item)}>
                   {itemTitle(content.reference.item)}（{longDay(content.reference.day)}）
@@ -56,26 +56,7 @@ function Detail({ id, record }: { id: string; record: RecordDetail }) {
           </Fact>
         )}
       </dl>
-      {occurrences.length > 1 && (
-        <section>
-          <h2>これまでの回</h2>
-          <ul className="bars">
-            {occurrences.map((past) => (
-              <li key={past.record}>
-                <Link to={`/record?${new URLSearchParams({ id: past.record })}`} current={past.record === id}>
-                  <span>
-                    {past.months.first.slice(0, 4)}年{monthsName(past.months)}
-                  </span>
-                  <span className="bar" aria-hidden="true">
-                    <span style={{ width: `${past.percent}%` }} />
-                  </span>
-                  <span className="amount">{yen(past.amount)}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {occurrences.length > 1 && <PastBars occurrences={occurrences} opened={id} />}
       <section>
         <h2>この記録の変更</h2>
         <ol className="steps">
@@ -87,6 +68,30 @@ function Detail({ id, record }: { id: string; record: RecordDetail }) {
         </ol>
       </section>
     </article>
+  );
+}
+
+/** 定期支払いの、これまでの回の額。 */
+export function PastBars({ occurrences, opened }: { occurrences: Occurrence[]; opened?: string }) {
+  return (
+    <section>
+      <h2>これまでの回</h2>
+      <ul className="bars">
+        {occurrences.map((past) => (
+          <li key={past.record}>
+            <Link to={`/record?${new URLSearchParams({ id: past.record })}`} current={past.record === opened}>
+              <span>
+                {past.months.first.slice(0, 4)}年{monthsName(past.months)}
+              </span>
+              <span className="bar" aria-hidden="true">
+                <span style={{ width: `${past.percent}%` }} />
+              </span>
+              <span className="amount">{yen(past.amount)}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

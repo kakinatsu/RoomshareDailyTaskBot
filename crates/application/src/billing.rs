@@ -1,5 +1,6 @@
 pub mod delivery;
 pub mod flow;
+pub mod table;
 
 use crate::draft::{ConfirmationId, DraftGuard};
 use crate::error::invalid_data;
@@ -325,16 +326,22 @@ pub fn occurrence_state(
         .rev()
         .filter_map(LedgerEvent::receipt)
         .find(|r| r.record() == record)?;
-    match r.change().map(|c| c.intent) {
-        Some(roomshare_domain::change::ChangeIntent::Cancel) => {
-            Some(OccurrenceState::from_records(
-                false,
-                skipped,
-                Some(r.change().and_then(|c| c.reason.preset)),
-            ))
-        }
+    Some(receipt_state(Some(r), skipped))
+}
+
+/// `latest` は、その回の立替の今の版。
+pub(crate) fn receipt_state(latest: Option<&Receipt>, skipped: bool) -> OccurrenceState {
+    let Some(latest) = latest else {
+        return OccurrenceState::from_records(false, skipped, None);
+    };
+    match latest.change().map(|c| c.intent) {
+        Some(roomshare_domain::change::ChangeIntent::Cancel) => OccurrenceState::from_records(
+            false,
+            skipped,
+            Some(latest.change().and_then(|c| c.reason.preset)),
+        ),
         Some(roomshare_domain::change::ChangeIntent::Correct) | None => {
-            Some(OccurrenceState::from_records(true, skipped, None))
+            OccurrenceState::from_records(true, skipped, None)
         }
     }
 }

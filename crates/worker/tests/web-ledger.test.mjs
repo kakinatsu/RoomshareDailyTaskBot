@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {fixture as billingFixture, envelope as billingEnvelope, owned as billingOwned} from './billing-worker-fixture.mjs';
 import {button, envelope, fixture, owned} from './worker-fixture.mjs';
 
 const today = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -7,6 +8,21 @@ const yen = (whole, sign = 'plus') => ({sign, whole: String(whole), fraction: nu
 const part = (whole, numerator, denominator, sign = 'plus') => ({sign, whole: String(whole), fraction: {numerator, denominator}});
 const zero = yen(0, 'zero');
 const me = {kind: 'named', name: '利用者1'};
+
+/** ログインしたブラウザーとして読む。 */
+async function reader(f) {
+  const link = await f.click('v1:w:link', {message: undefined});
+  const key = new URL(link.data.components[0].components[0].url).hash.slice(1);
+  const login = await fetch(new URL('/api/login', f.url), {method: 'POST', headers: {Origin: new URL(f.url).origin}, body: key});
+  const Cookie = login.headers.get('Set-Cookie').split(';')[0];
+  return async path => {
+    const response = await fetch(new URL(path, f.url), {headers: {Cookie}});
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get('Content-Type'), 'application/json; charset=utf-8');
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    return response.json();
+  };
+}
 
 /** Discord で立替・訂正・取消・残高調整・精算をして、ログインしたブラウザーから見る。 */
 async function site(t) {
@@ -24,18 +40,7 @@ async function site(t) {
   await act(button(await fill(await act('v1:r:adjust'), {amount: '100', increase: ['M-2'], decrease: ['M-1'], adjustment_reason: '現金分の補正'}), 'この内容で登録'));
   const adjustment = (await f.events()).at(-1).record;
 
-  const link = await f.click('v1:w:link', {message: undefined});
-  const key = new URL(link.data.components[0].components[0].url).hash.slice(1);
-  const login = await fetch(new URL('/api/login', f.url), {method: 'POST', headers: {Origin: new URL(f.url).origin}, body: key});
-  const Cookie = login.headers.get('Set-Cookie').split(';')[0];
-  const read = async path => {
-    const response = await fetch(new URL(path, f.url), {headers: {Cookie}});
-    assert.equal(response.status, 200, path);
-    assert.equal(response.headers.get('Content-Type'), 'application/json; charset=utf-8');
-    assert.equal(response.headers.get('Cache-Control'), 'no-store');
-    return response.json();
-  };
-  return {f, read, food, goods, adjustment};
+  return {f, read: await reader(f), food, goods, adjustment};
 }
 
 test('Discord で登録した記録を、台帳の一覧・検索・1件の中身・精算で見られる', async t => {
@@ -54,11 +59,13 @@ test('Discord で登録した記録を、台帳の一覧・検索・1件の中�
 
   assert.deepEqual(await read('/api/ledger'), {
     balances,
+    waiting: [],
     months: [{month: day.slice(0, 7), total: yen(1000), rows: [adjustmentLine, settlement, goodsLine, foodLine]}],
     found: null,
   });
   assert.deepEqual(await read(`/api/ledger?${new URLSearchParams({kind: 'other', from: day})}`), {
     balances,
+    waiting: [],
     months: [{month: day.slice(0, 7), total: null, rows: [goodsLine, foodLine]}],
     found: {count: 1, total: yen(1000)},
   });
@@ -98,4 +105,57 @@ test('Discord で登録した記録を、台帳の一覧・検索・1件の中�
     {action: 'registered', line: uncancelled}, {action: 'registered', line: before},
   ]});
   assert.equal((await f.db.prepare('SELECT COUNT(*) n FROM ledger_events').first('n')), 6, '見るだけでは記録は増えない');
+});
+
+test('Discord で作った定期支払いを、表・1回分・設定で見られ、金額待ちが台帳にも出る', async t => {
+  const f = await billingFixture(t, {WEB_UI: 'open'});
+  const act = async id => (await f.settled(billingEnvelope(3, {component_type: 2, custom_id: id}, {message: billingOwned}))).screen;
+  const create = async (kind, schedule) => {
+    const people = (await f.fill(await act(`v1:b:${kind}`), schedule)).screen;
+    await act(button((await f.fill(people, {participants: ['M-1', 'M-2']})).screen, '作成する'));
+  };
+  // 予定日が先月の回と、来月の回が1つずつある。
+  const months = [-1, 0, 1].map(n => {
+    const [year, month] = today().split('-').map(Number);
+    return new Date(Date.UTC(year, month - 1 + n, 1)).toISOString().slice(0, 7);
+  });
+  const [last, now, next] = months;
+  const one = month => ({first: month, last: month});
+  await create('fixed', {title: '家賃', amount: '1200', interval: '1', first_month: last, first_run: `${last}-01`});
+  await create('variable', {title: '電気代', interval: '2', first_month: last, first_run: `${last}-01`});
+  // 定期支払いを処理する、日本時間の18時。
+  const scheduledTime = Date.parse(`${today()}T09:00:00Z`);
+  assert.deepEqual(await (await f.mf.getWorker()).scheduled({cron: '0 * * * *', scheduledTime}), {outcome: 'ok', noRetry: false});
+  const read = await reader(f);
+
+  const bill = {first: last, last: now};
+  const waiting = {months: bill, status: {kind: 'waiting'}};
+  const table = await read('/api/recurring');
+  assert.deepEqual([table.month, table.previous, table.next], [now, last, next]);
+  assert.deepEqual(table.columns.slice(3), [{month: last, total: yen(1200)}, {month: now, total: yen(1200)}, {month: next, total: zero}]);
+  const [rent, power] = table.rows;
+  const rentOf = month => ({months: one(month), starts: true, status: {kind: 'registered', record: `billing_1_${month}`, amount: yen(1200)}});
+  assert.deepEqual(rent, {rule: '1', title: '家賃', payer: '利用者1', interval: 1,
+    cells: [null, null, null, rentOf(last), rentOf(now), {months: one(next), starts: true, status: {kind: 'scheduled', day: `${next}-01`, automatic: true}}],
+    last: {months: one(last), amount: yen(1200), same: true}});
+  assert.deepEqual([power.interval, power.cells.slice(0, 5), power.last],
+    [2, [null, null, null, {...waiting, starts: true}, {...waiting, starts: false}], null]);
+  assert.deepEqual((await read('/api/ledger')).waiting, [{rule: '2', title: '電気代', months: bill}]);
+
+  const shares = amount => ['利用者1', '利用者2'].map(name => ({name, amount, ratio: null}));
+  const {occurrences, ...rule} = await read('/api/recurring/rule?rule=1');
+  assert.deepEqual(rule, {number: 'R-1', title: '家賃', interval: 1, ending: null,
+    terms: {automatic: true, payer: '利用者1', amount: yen(1200), split: 'equal', shares: shares(yen(600)), memo: ''},
+    first: {months: one(last), day: `${last}-01`}, next: {months: one(next), day: `${next}-01`}});
+  assert.deepEqual(occurrences.map(o => o.months.first), [now, last]);
+
+  const path = `/api/recurring/occurrence?rule=2&month=${last}`;
+  const detail = {title: '電気代', months: bill, day: `${last}-01`, status: {kind: 'waiting'}, skip: null, cancelled: null, occurrences: [],
+    terms: {automatic: false, payer: '利用者1', amount: null, split: 'equal', shares: shares(null), memo: ''}};
+  assert.deepEqual(await read(path), detail);
+  await act(button(await act(`v1:b:skip:2:${last}`), '請求なしにする'));
+  const {skip, ...skipped} = await read(path);
+  assert.deepEqual({...skipped, skip: null}, {...detail, status: {kind: 'noCharge'}});
+  assert.deepEqual([skip.actor, skip.at.day], [me, today()]);
+  assert.deepEqual((await read('/api/ledger')).waiting, []);
 });

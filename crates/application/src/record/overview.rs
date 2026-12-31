@@ -5,7 +5,7 @@ use crate::error::invalid_data;
 use crate::ledger::{EventBody, LedgerEvent};
 use crate::record::{AppResult, Deltas, Preview, Receipt, ReceiptKind};
 use crate::settlement::Settlement;
-use roomshare_domain::billing::BillingOccurrence;
+use roomshare_domain::billing::{BillingMonth, BillingOccurrence, BillingRuleNo};
 use roomshare_domain::expense::ExpenseDate;
 use roomshare_domain::ledger::{RecordKey, RecordStep};
 use roomshare_domain::revision::EventSeq;
@@ -304,10 +304,7 @@ impl Overview {
     }
 
     /// 同じ定期支払いの、取り消していない立替。請求月の新しい順。
-    pub fn occurrences(&self, of: &Record) -> Vec<PastOccurrence<'_>> {
-        let Some(rule) = of.latest().recurring.map(|o| o.rule) else {
-            return vec![];
-        };
+    pub fn occurrences(&self, rule: BillingRuleNo) -> Vec<PastOccurrence<'_>> {
         let mut past: Vec<_> = self
             .records()
             .filter_map(|record| {
@@ -320,6 +317,28 @@ impl Overview {
             .collect();
         past.sort_by_key(|p| Reverse(p.occurrence.month));
         past
+    }
+
+    /// 請求回の立替。取り消して登録し直していれば、新しいほう。
+    pub fn occurrence(&self, rule: BillingRuleNo, month: BillingMonth) -> Option<&Record> {
+        self.records()
+            .filter(|record| {
+                record
+                    .latest()
+                    .recurring
+                    .is_some_and(|o| o.rule == rule && o.month == month)
+            })
+            .max_by_key(|record| record.first.seq)
+    }
+
+    /// 請求回を請求なしにした操作。
+    pub fn skip(&self, rule: BillingRuleNo, month: BillingMonth) -> Option<&BillingSkip> {
+        self.rows.iter().find_map(|row| match &row.item {
+            Item::Skip(skip) if skip.occurrence.rule == rule && skip.occurrence.month == month => {
+                Some(skip)
+            }
+            Item::Skip(_) | Item::Record(_) | Item::Settlement(_) => None,
+        })
     }
 
     fn records(&self) -> impl Iterator<Item = &Record> {

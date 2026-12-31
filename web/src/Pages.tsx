@@ -1,4 +1,5 @@
 import { LedgerPage } from './LedgerPage.tsx';
+import { RecurringPage } from './RecurringPage.tsx';
 import { Link, Router } from './route.tsx';
 
 const PAGES = [
@@ -22,17 +23,26 @@ export function Pages() {
                 </Link>
               ))}
             </nav>
-            {current.path === '/' ? (
-              <LedgerPage url={url} />
-            ) : (
-              <main className="empty">
-                <h1>{current.name}</h1>
-                <p className="note">この画面は、これから作ります。</p>
-              </main>
-            )}
+            <Page path={current.path} name={current.name} url={url} />
           </div>
         );
       }}
     </Router>
   );
+}
+
+function Page({ path, name, url }: { path: (typeof PAGES)[number]['path']; name: string; url: URL }) {
+  switch (path) {
+    case '/':
+      return <LedgerPage url={url} />;
+    case '/recurring':
+      return <RecurringPage url={url} />;
+    case '/tasks':
+      return (
+        <main className="empty">
+          <h1>{name}</h1>
+          <p className="note">この画面は、これから作ります。</p>
+        </main>
+      );
+  }
 }

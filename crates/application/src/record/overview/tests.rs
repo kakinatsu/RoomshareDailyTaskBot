@@ -6,7 +6,7 @@ use crate::record::{
 };
 use crate::settlement::Plan;
 use roomshare_domain::adjustment::AdjustmentForm;
-use roomshare_domain::billing::{BillingMonth, BillingRuleNo, IntervalMonths};
+use roomshare_domain::billing::IntervalMonths;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordNo;
@@ -436,10 +436,9 @@ fn 定期支払いのこれまでの回は_取り消したものを除いて新�
         &expense("ガス代", "3000", "M-2", ""),
     );
     let overview = book.overview(vec![]);
-    let of = |key: &str| {
-        let record = overview.record(&RecordKey::parse(key).unwrap()).unwrap();
+    let of = |rule: u64| {
         overview
-            .occurrences(record)
+            .occurrences(BillingRuleNo::new(rule).unwrap())
             .into_iter()
             .map(|p| {
                 (
@@ -450,7 +449,7 @@ fn 定期支払いのこれまでの回は_取り消したものを除いて新�
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        of("gas-11"),
+        of(1),
         [
             ("2026-12", "gas-12"),
             ("2026-11", "gas-11"),
@@ -458,5 +457,5 @@ fn 定期支払いのこれまでの回は_取り消したものを除いて新�
         ]
         .map(|(m, k)| (m.to_string(), k.to_string()))
     );
-    assert_eq!(of("cake"), []);
+    assert_eq!(of(2), []);
 }

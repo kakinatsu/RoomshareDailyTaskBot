@@ -4,12 +4,13 @@
     clippy::arithmetic_side_effects,
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
-use roomshare_application::billing::BillingSkip;
+use roomshare_application::billing::{BillingRule, BillingSkip};
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins};
 use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::{AppResult, Member};
+use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::BookId;
@@ -86,6 +87,12 @@ impl AccountingReadStore for EmptyBook {
         Ok(vec![])
     }
     async fn billing_skips(&self) -> AppResult<Vec<BillingSkip>> {
+        Ok(vec![])
+    }
+    async fn billing_rules(&self) -> AppResult<Vec<BillingRule>> {
+        Ok(vec![])
+    }
+    async fn billing_months(&self, _: BillingRuleNo) -> AppResult<Vec<BillingMonth>> {
         Ok(vec![])
     }
 }
@@ -282,7 +289,7 @@ fn ログインしていなければ_あるパスもないパスも同じ応答�
 }
 
 #[test]
-fn 探し方や番号が読めなければ_台帳を読まずに断る() {
+fn 読めない条件は断り_ない記録や設定は見つからないと返す() {
     let site = Site::new();
     site.issue(1, 1, 0);
     site.log_in(1, 2, 0);
@@ -308,10 +315,19 @@ fn 探し方や番号が読めなければ_台帳を読まずに断る() {
         ("/api/ledger", "payer=1", 400),
         ("/api/ledger", "from=2026-02-30", 400),
         ("/api/ledger", "page=2", 400),
-        ("/api/record", "", 400),
+        ("/api/record", "", 404),
         ("/api/record", "id=none", 404),
-        ("/api/settlement", "id=1", 400),
+        ("/api/settlement", "id=1", 404),
         ("/api/settlement", "id=S-1", 404),
+        ("/api/recurring", "", 200),
+        ("/api/recurring", "month=2026-12", 200),
+        ("/api/recurring", "month=2026-13", 400),
+        // 前の4か月を並べられない。
+        ("/api/recurring", "month=0001-01", 400),
+        ("/api/recurring/occurrence", "rule=1", 404),
+        ("/api/recurring/occurrence", "rule=1&month=2026-12", 404),
+        ("/api/recurring/rule", "rule=0", 404),
+        ("/api/recurring/rule", "rule=1", 404),
     ] {
         assert_eq!(ask(path, query), expected, "{path}?{query}");
     }

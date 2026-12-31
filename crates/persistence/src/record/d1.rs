@@ -5,7 +5,7 @@ use crate::ledger::{
 };
 use crate::record::tables::*;
 use crate::record::{self as stored, invalid, json, millis, parse, read};
-use roomshare_application::billing::BillingSkip;
+use roomshare_application::billing::{BillingRule, BillingSkip, BillingStore};
 use roomshare_application::draft::{ConfirmationId, ConfirmationStatus, DraftGuard, RequestKey};
 use roomshare_application::error::{
     AppError, ChangeError, FormError, MembersError, SettlementError, StorageError,
@@ -20,6 +20,7 @@ use roomshare_application::record::{
     AppResult, Change, Confirmation, Draft, Drafts, FormSession, Member, Preview, ReasonInput,
     Receipt, Reference, ReferenceTarget, Workspace,
 };
+use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
@@ -565,6 +566,14 @@ impl AccountingReadStore for D1Accounting {
 
     async fn billing_skips(&self) -> AppResult<Vec<BillingSkip>> {
         D1Accounting::billing_skips(self).await
+    }
+
+    async fn billing_rules(&self) -> AppResult<Vec<BillingRule>> {
+        BillingStore::rules(self).await
+    }
+
+    async fn billing_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>> {
+        D1Accounting::billing_months(self, rule).await
     }
 }
 

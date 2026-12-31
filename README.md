@@ -41,7 +41,7 @@ Cloudflare Workers 上の単一の Rust Worker（WASM）と、保存先の Cloud
 | [`crates/presentation/`](crates/presentation/) | プレゼンテーション層。Discord の画面とフォームの読み取り、日本語の文言（[`locales/ja.json`](crates/presentation/locales/ja.json)）。 |
 | [`crates/web/`](crates/web/) | WebUI の窓口。ログインと送信元を確かめ、ブラウザーからの要求を各操作へ渡します。 |
 | [`crates/worker/`](crates/worker/) | Workers の入口。署名の検査、Discord の API の呼び出し、各層の組み立て。結合試験（`tests/*.test.mjs`）もここにあります。 |
-| [`web/`](web/) | WebUI の画面（React）。計算はせず、Rust の結果を見せます。今はログインと、台帳を見る画面だけです。 |
+| [`web/`](web/) | WebUI の画面（React）。計算はせず、Rust の結果を見せます。今はログインと、台帳・定期支払いを見る画面だけです。 |
 | [`scripts/`](scripts/) | 文書検査、業務層の依存検査、汎用ファイル名や禁止された lint 抑制を検出する構造ガードレール検査。 |
 
 文書の一覧は[ドキュメント目次](docs/README.md)にあります。仕様の正本は[業務仕様](docs/specs/仕様書.md)です。
