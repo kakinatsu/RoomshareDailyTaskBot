@@ -8,7 +8,7 @@ export type Entrance =
 
 type Send = (path: string, init?: RequestInit) => Promise<{ status: number }>;
 
-/** リンクの鍵を取り出し、アドレス欄と履歴から消す。 */
+/** リンクの鍵を取り出し、アドレス欄と、戻る・進むの履歴から消す。 */
 export function takeLinkKey(
   location: Pick<Location, 'pathname' | 'hash'>,
   history: Pick<History, 'replaceState'>,
