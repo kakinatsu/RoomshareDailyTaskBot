@@ -10,15 +10,18 @@
 
 mod cookie;
 pub mod ledger;
+pub mod recurring;
 #[cfg(test)]
 mod types;
 pub mod value;
 
+use roomshare_application::billing::table::{Billings, Plan};
 use roomshare_application::error::{invalid_data, AppError};
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins, LOGIN_LIFETIME};
 use roomshare_application::record::overview::Overview;
 use roomshare_application::record::query::{AccountingReadStore, BalanceRow};
 use roomshare_application::record::{AppResult, Member};
+use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
@@ -119,7 +122,7 @@ async fn answer<S: LoginStore, A: AccountingReadStore>(
         return Ok(Reply::LoginRequired);
     };
     match logins.actor(&login, now).await? {
-        Some(actor) => operate(request, || accounting(actor)).await,
+        Some(actor) => operate(request, now, || accounting(actor)).await,
         None => Ok(Reply::LoginRequired),
     }
 }
@@ -127,6 +130,7 @@ async fn answer<S: LoginStore, A: AccountingReadStore>(
 /// ログイン中の人の要求。
 async fn operate<A: AccountingReadStore>(
     request: Incoming<'_>,
+    now: Timestamp,
     accounting: impl FnOnce() -> AppResult<A>,
 ) -> Result<Reply, AppError> {
     match (request.method, request.path) {
@@ -135,19 +139,20 @@ async fn operate<A: AccountingReadStore>(
             let Some(search) = ledger::search(request.query) else {
                 return Ok(Reply::BadRequest);
             };
-            let book = Book::read(&accounting()?).await?;
+            let book = Book::read(&accounting()?, now).await?;
             found(&ledger::list(
                 &book.overview,
                 &book.balances,
+                recurring::waiting(&book.billings())?,
                 &book.members,
                 &search,
             )?)
         }
         (Method::Get, "/api/record") => {
             let Some(key) = id(request.query).as_deref().and_then(RecordKey::parse) else {
-                return Ok(Reply::BadRequest);
+                return Ok(Reply::NotFound);
             };
-            let book = Book::read(&accounting()?).await?;
+            let book = Book::read(&accounting()?, now).await?;
             match book.overview.record(&key) {
                 Some(record) => found(&ledger::record(&book.overview, record, &book.members)?),
                 None => Ok(Reply::NotFound),
@@ -155,9 +160,9 @@ async fn operate<A: AccountingReadStore>(
         }
         (Method::Get, "/api/settlement") => {
             let Some(id) = id(request.query).and_then(|id| SettlementId::parse(&id).ok()) else {
-                return Ok(Reply::BadRequest);
+                return Ok(Reply::NotFound);
             };
-            let book = Book::read(&accounting()?).await?;
+            let book = Book::read(&accounting()?, now).await?;
             match book.overview.settlement(&id) {
                 Some(settlement) => found(&ledger::settlement(
                     &book.overview,
@@ -168,28 +173,77 @@ async fn operate<A: AccountingReadStore>(
                 None => Ok(Reply::NotFound),
             }
         }
+        (Method::Get, "/api/recurring") => {
+            let Some(month) = recurring::month(request.query, now) else {
+                return Ok(Reply::BadRequest);
+            };
+            let book = Book::read(&accounting()?, now).await?;
+            found(&recurring::table(&book.billings(), &book.members, month)?)
+        }
+        (Method::Get, "/api/recurring/occurrence") => {
+            let (Some(rule), Some(month)) = (rule(request.query), month(request.query)) else {
+                return Ok(Reply::NotFound);
+            };
+            let book = Book::read(&accounting()?, now).await?;
+            let detail = recurring::occurrence(&book.billings(), &book.members, rule, month)?;
+            found_or_missing(detail.as_ref())
+        }
+        (Method::Get, "/api/recurring/rule") => {
+            let Some(rule) = rule(request.query) else {
+                return Ok(Reply::NotFound);
+            };
+            let book = Book::read(&accounting()?, now).await?;
+            let detail = recurring::rule(&book.billings(), &book.members, rule)?;
+            found_or_missing(detail.as_ref())
+        }
         _unknown => Ok(Reply::NotFound),
     }
 }
 
-/// 1回の要求で読む台帳。
+/// 1回の要求で読む台帳と、定期支払いの設定。
 struct Book {
     overview: Overview,
     balances: Vec<BalanceRow>,
     members: Vec<Member>,
+    plans: Vec<Plan>,
+    now: Timestamp,
 }
 
 impl Book {
-    async fn read<A: AccountingReadStore>(store: &A) -> AppResult<Self> {
+    async fn read<A: AccountingReadStore>(store: &A, now: Timestamp) -> AppResult<Self> {
         let members = store.members().await?;
         let events = store.events().await?;
         let skips = store.billing_skips().await?;
+        let mut plans = vec![];
+        for rule in store.billing_rules().await? {
+            plans.push(Plan {
+                existing: match rule.ending {
+                    Some(_) => store.billing_months(rule.no).await?,
+                    None => vec![],
+                },
+                rule,
+            });
+        }
         Ok(Self {
             balances: BalanceRow::of(&store.book()?, members.clone(), &events)?,
             members,
             overview: Overview::new(events, skips)?,
+            plans,
+            now,
         })
     }
+
+    fn billings(&self) -> Billings<'_> {
+        Billings {
+            plans: &self.plans,
+            overview: &self.overview,
+            now: self.now,
+        }
+    }
+}
+
+fn found_or_missing(content: Option<&impl Serialize>) -> Result<Reply, AppError> {
+    content.map_or(Ok(Reply::NotFound), found)
 }
 
 fn found(content: &impl Serialize) -> Result<Reply, AppError> {
@@ -198,8 +252,20 @@ fn found(content: &impl Serialize) -> Result<Reply, AppError> {
         .map_err(|_| invalid_data())
 }
 
-fn id(query: &str) -> Option<String> {
+fn value(query: &str, wanted: &str) -> Option<String> {
     form_urlencoded::parse(query.as_bytes())
-        .find(|(name, _)| name == "id")
+        .find(|(name, _)| name == wanted)
         .map(|(_, value)| value.into_owned())
+}
+
+fn id(query: &str) -> Option<String> {
+    value(query, "id")
+}
+
+fn rule(query: &str) -> Option<BillingRuleNo> {
+    BillingRuleNo::new(value(query, "rule")?.parse().ok()?)
+}
+
+fn month(query: &str) -> Option<BillingMonth> {
+    BillingMonth::parse(&value(query, "month")?).ok()
 }

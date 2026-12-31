@@ -3,16 +3,19 @@ import type { Amount, LineItem, Months, Reason, Split, Who } from './api-types.t
 const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const SUBSCRIPT = '₀₁₂₃₄₅₆₇₈₉';
 
-const small = (digits: string, glyphs: string) =>
-  digits.replace(/\d/g, (digit) => glyphs.charAt('0123456789'.indexOf(digit)));
+const small = (text: string, glyphs: string) =>
+  text.replace(/\d/g, (digit) => glyphs.charAt('0123456789'.indexOf(digit)));
 
 /** 「1,600¹⁄₂円」。`signed` なら、受け取る額に＋を付ける。 */
-export function yen({ sign, whole, fraction }: Amount, signed = false): string {
+export const yen = (amount: Amount, signed = false) => `${digits(amount, signed)}円`;
+
+/** 「1,600¹⁄₂」。見出しに「円」と書いた表で使う。 */
+export function digits({ sign, whole, fraction }: Amount, signed = false): string {
   const mark = sign === 'minus' ? '−' : signed && sign === 'plus' ? '＋' : '';
   const grouped = whole.replace(/\B(?=(\d{3})+$)/g, ',');
-  if (!fraction) return `${mark}${grouped}円`;
+  if (!fraction) return `${mark}${grouped}`;
   const rest = `${small(fraction.numerator, SUPERSCRIPT)}⁄${small(fraction.denominator, SUBSCRIPT)}`;
-  return `${mark}${whole === '0' ? '' : grouped}${rest}円`;
+  return `${mark}${whole === '0' ? '' : grouped}${rest}`;
 }
 
 const parts = (date: string) => date.split('-').map((part) => part.replace(/^0/, ''));
@@ -31,6 +34,9 @@ export function monthName(month: string): string {
   const [year, number] = parts(month);
   return `${year}年${number}月`;
 }
+
+/** 「毎月」「2か月ごと」。 */
+export const everyMonths = (interval: number) => (interval === 1 ? '毎月' : `${interval}か月ごと`);
 
 /** 「12月分」「11〜12月分」。 */
 export function monthsName({ first, last }: Months): string {

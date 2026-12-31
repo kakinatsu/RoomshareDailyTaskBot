@@ -1,5 +1,6 @@
 //! 台帳の一覧と、1件の中身。
 
+use crate::recurring::WaitingBill;
 use crate::value::{percent, Amount, Moment, Months, Names, Who};
 use roomshare_application::error::invalid_data;
 use roomshare_application::record::overview::{
@@ -8,6 +9,7 @@ use roomshare_application::record::overview::{
 use roomshare_application::record::query::BalanceRow;
 use roomshare_application::record::{AppResult, Member, Preview, Receipt};
 use roomshare_application::settlement::Settlement;
+use roomshare_domain::billing::BillingRuleNo;
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::expense::{ExpenseDate, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordStep;
@@ -30,6 +32,8 @@ pub struct Balance {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Ledger {
     pub balances: Vec<Balance>,
+    /// 金額を待っている定期支払い。
+    pub waiting: Vec<WaitingBill>,
     /// 新しい月の順。
     pub months: Vec<Month>,
     /// 探したときだけ、当てはまる有効な立替の件数と合計。
@@ -317,6 +321,7 @@ fn balances(rows: &[BalanceRow], names: &Names<'_>) -> Vec<Balance> {
 pub(crate) fn list(
     overview: &Overview,
     balance_rows: &[BalanceRow],
+    waiting: Vec<WaitingBill>,
     members: &[Member],
     search: &Search,
 ) -> AppResult<Ledger> {
@@ -359,6 +364,7 @@ pub(crate) fn list(
     });
     Ok(Ledger {
         balances: balances(balance_rows, &names),
+        waiting,
         months,
         found,
     })
@@ -457,13 +463,6 @@ pub(crate) fn record(
         .flat_map(|v| v.receipt.preview.people())
         .map(|p| (p.id(), p.name()));
     let names = Names::new(members, shown, record.versions().map(|v| v.actor));
-    let past = overview.occurrences(record);
-    let most = past
-        .iter()
-        .map(|p| &p.amount)
-        .max_by(|a, b| a.as_rational().cmp(b.as_rational()))
-        .cloned()
-        .unwrap_or_else(ExactAmount::zero);
     Ok(RecordDetail {
         day: record.day().to_string(),
         content: content(record.latest(), overview, &names)?,
@@ -483,18 +482,32 @@ pub(crate) fn record(
             .versions()
             .map(|version| step(version, record, &names))
             .collect::<AppResult<_>>()?,
-        occurrences: past
-            .iter()
-            .map(|p| {
-                Ok(Occurrence {
-                    months: Months::of(p.occurrence).ok_or_else(invalid_data)?,
-                    record: p.record.as_str().into(),
-                    amount: (&p.amount).into(),
-                    percent: percent(&p.amount, &most),
-                })
-            })
-            .collect::<AppResult<_>>()?,
+        occurrences: match record.latest().recurring {
+            Some(occurrence) => occurrences(overview, occurrence.rule)?,
+            None => vec![],
+        },
     })
+}
+
+/// 定期支払いの、これまでの回。
+pub(crate) fn occurrences(overview: &Overview, rule: BillingRuleNo) -> AppResult<Vec<Occurrence>> {
+    let past = overview.occurrences(rule);
+    let most = past
+        .iter()
+        .map(|p| &p.amount)
+        .max_by(|a, b| a.as_rational().cmp(b.as_rational()))
+        .cloned()
+        .unwrap_or_else(ExactAmount::zero);
+    past.iter()
+        .map(|p| {
+            Ok(Occurrence {
+                months: Months::of(p.occurrence).ok_or_else(invalid_data)?,
+                record: p.record.as_str().into(),
+                amount: (&p.amount).into(),
+                percent: percent(&p.amount, &most),
+            })
+        })
+        .collect()
 }
 
 fn settled_day(overview: &Overview, id: &SettlementId) -> AppResult<String> {

@@ -159,6 +159,14 @@ impl AccountingReadStore for Store {
     async fn billing_skips(&self) -> AppResult<Vec<BillingSkip>> {
         Ok(vec![])
     }
+
+    async fn billing_rules(&self) -> AppResult<Vec<BillingRule>> {
+        Ok(vec![])
+    }
+
+    async fn billing_months(&self, _: BillingRuleNo) -> AppResult<Vec<BillingMonth>> {
+        Ok(vec![])
+    }
 }
 
 fn ready<F: Future>(operation: F) -> F::Output {

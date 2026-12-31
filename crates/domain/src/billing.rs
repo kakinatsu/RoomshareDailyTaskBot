@@ -63,6 +63,17 @@ impl BillingMonth {
         Ok(Self(date))
     }
 
+    pub fn back(self, months: u32) -> Result<Self, BillingError> {
+        let date = self
+            .0
+            .checked_sub_months(Months::new(months))
+            .ok_or(BillingError::Range)?;
+        if date.year() < 1 {
+            return Err(BillingError::Range);
+        }
+        Ok(Self(date))
+    }
+
     fn distance(self, later: Self) -> Option<u32> {
         let years = later.year().checked_sub(self.year())?;
         let months = years
@@ -217,6 +228,13 @@ impl BillingSchedule {
     }
     pub fn next(self, month: BillingMonth) -> Result<BillingMonth, BillingError> {
         month.advance(self.interval.get())
+    }
+
+    /// `month` を含む回の、最初の月。最初の回より前なら `None`。
+    pub fn covering(self, month: BillingMonth) -> Option<BillingMonth> {
+        let distance = self.first_month.distance(month)?;
+        let into = distance.checked_rem(self.interval.get())?;
+        month.back(into).ok()
     }
 
     /// 未作成の回だけを返す。取消済みの回も `existing` に含める。
