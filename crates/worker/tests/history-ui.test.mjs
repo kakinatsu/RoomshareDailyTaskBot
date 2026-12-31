@@ -4,7 +4,8 @@ import {fixture, envelope, signed, owned, guild, messageText} from './worker-fix
 import {act, options, press, register, select} from './accounting-screens.mjs';
 
 async function skipOccurrence(f) {
-  const schedule=await f.fill(await act(f,'v1:b:variable'),{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25'});
+  // 作った直後に依頼が出て回が増えないよう、予定日を遠い先にする。
+  const schedule=await f.fill(await act(f,'v1:b:variable'),{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2999-11-25'});
   const confirmation=await f.fill(schedule.screen,{participants:['M-1','M-2']});
   await press(f,confirmation.screen,'作成する');
   await f.db.prepare('INSERT INTO billing_occurrences VALUES(?,1,?,?)').bind(guild,'2026-11',Date.now()).run();

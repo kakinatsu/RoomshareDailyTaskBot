@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {fixture,envelope,signed,button,owned,app,guild,actor,accounting} from './billing-worker-fixture.mjs';
+import {BEFORE_FIRST_RUN,fixture,envelope,signed,button,owned,app,guild,actor,accounting} from './billing-worker-fixture.mjs';
 import {messageText} from './worker-fixture.mjs';
 const click=id=>envelope(3,{component_type:2,custom_id:id},{message:owned});
 const pick=(id,values)=>envelope(3,{component_type:3,custom_id:id,values},{message:owned});
@@ -21,7 +21,7 @@ async function create(f,kind='variable',title='電気代'){
   const confirmation=await f.fill(schedule.screen,{participants:['M-1','M-2']});
   assert.equal(confirmation.screen.embeds[0].color,0xF59E0B);
   assert.deepEqual(confirmation.screen.components.map(r=>r.components.map(b=>b.style)),[[3],[2,2],[4]]);
-  const result=await press(f,confirmation.screen,'作成する');
+  const result=await f.at(BEFORE_FIRST_RUN,()=>press(f,confirmation.screen,'作成する'));
   assert.equal(result.content,'✅ 定期支払いを作成しました');assert.deepEqual(result.embeds,[]);
   return result;
 }

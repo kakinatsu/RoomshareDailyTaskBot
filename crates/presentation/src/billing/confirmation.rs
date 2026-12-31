@@ -47,13 +47,13 @@ pub fn confirmation_page(
         .is_previous_month(now)
         .map_err(|_| Problem::Ui(ja!("billing.invalid_schedule")))?
     {
-        sections.push(ja!(
-            "billing.past_warning",
-            action = match s.input.kind {
-                BillingKind::Fixed => ja!("billing.automatic_action"),
-                BillingKind::Variable => ja!("billing.request_action"),
+        sections.push(
+            match s.input.kind {
+                BillingKind::Fixed => ja!("billing.past_warning_fixed"),
+                BillingKind::Variable => ja!("billing.past_warning_variable"),
             }
-        ));
+            .into(),
+        );
     }
     sections.push(ja!("billing.overlap").into());
     let v = paged_embed_message(

@@ -357,15 +357,24 @@ pub trait BillingStore {
 
 pub async fn run_due(store: &impl BillingStore, now: Timestamp) -> AppResult<()> {
     for rule in store.rules().await? {
-        let existing = store.occurrence_months(rule.no).await?;
-        for occurrence in rule
-            .terms
-            .schedule()
-            .due(now, rule.ending, &existing)
-            .map_err(|_| invalid_data())?
-        {
-            store.record_due(rule.no, occurrence.month, now).await?;
-        }
+        run_rule_due(store, &rule, now).await?;
+    }
+    Ok(())
+}
+
+pub async fn run_rule_due(
+    store: &impl BillingStore,
+    rule: &BillingRule,
+    now: Timestamp,
+) -> AppResult<()> {
+    let existing = store.occurrence_months(rule.no).await?;
+    for occurrence in rule
+        .terms
+        .schedule()
+        .due(now, rule.ending, &existing)
+        .map_err(|_| invalid_data())?
+    {
+        store.record_due(rule.no, occurrence.month, now).await?;
     }
     Ok(())
 }

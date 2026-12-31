@@ -19,11 +19,13 @@ function envelope(type,data,extra={}) {
   return {id:String(serial++),type,application_id:app,guild_id:guild,channel_id:channel,member:{user:{id:actor}},token:`test_${serial}`,data,...extra};
 }
 const owned={id:'100000000000000006',application_id:app,flags:64,author:{bot:true,id:app},interaction_metadata:{user:{id:actor}}};
+/** 試験の設定の、初回の予定日より前。変動型を作った直後に依頼が出ないようにする。 */
+const BEFORE_FIRST_RUN='2025-01-01T00:00:00Z';
 function signed(body,timestamp=String(Math.floor(Date.now()/1000))) {
   return {method:'POST',body,headers:{'X-Signature-Timestamp':timestamp,'X-Signature-Ed25519':sign(null,Buffer.from(timestamp+body),privateKey).toString('hex')}};
 }
 async function fixture(t,bindings={}) {
-  const requests=[],edits=new Map(),posts=[],messages=new Map(),fault={},profiles=new Map();let messageSerial=400000000000000000n;
+  const requests=[],edits=new Map(),posts=[],messages=new Map(),fault={},clock={},profiles=new Map();let messageSerial=400000000000000000n;
   const mf=new Miniflare(convertV4MiniflareOptions({
     modulesRoot:path('.'),modules:[{type:'ESModule',path:path('tests/billing-entry.mjs')},{type:'ESModule',path:path('entry.mjs')},{type:'ESModule',path:path('random.mjs')},{type:'ESModule',path:path('build/worker.js')},{type:'CompiledWasm',path:path('build/worker_bg.wasm')},
       ...readdirSync(path('build/snippets'),{recursive:true}).filter(f=>f.endsWith('.js')).map(f=>({type:'ESModule',path:join(path('build/snippets'),f)}))],
@@ -75,9 +77,18 @@ async function fixture(t,bindings={}) {
   await db.batch([1,2,3].map(i=>db.prepare('INSERT INTO accounting_members VALUES(?,?,?,?,1)').bind(guild,i,`利用者${i}`,i===1?actor:`10000000000000000${i+6}`)));
   const url=new URL('/interactions',await mf.ready);
   async function call(event) {
-    const r=await fetch(url,signed(JSON.stringify(event))); assert.equal(r.status,200,await r.clone().text());
+    const r=await fetch(url,signed(JSON.stringify(event),String(Math.floor((clock.at??Date.now())/1000)))); assert.equal(r.status,200,await r.clone().text());
     const parsed=await r.json();
     return parsed;
+  }
+  async function setClock(time) {
+    clock.at=time&&Date.parse(time);
+    await (await mf.getWorker()).fetch('http://test/__test/clock',{method:'POST',body:JSON.stringify(clock)});
+  }
+  /** Worker の時計を `time` にして `action` を行う。 */
+  async function at(time,action) {
+    await setClock(time);
+    try{return await action();}finally{await setClock();}
   }
   async function click(id,extra={}) { return call(envelope(3,{component_type:2,custom_id:id},{message:owned,...extra})); }
   async function settled(event) {
@@ -112,7 +123,7 @@ async function fixture(t,bindings={}) {
     for(const row of (await db.prepare("SELECT request,replaced_draft_id,replaced_revision FROM draft_requests WHERE guild=? AND actor=? AND kind='discard'").bind(guild,actor).all()).results) result.discarded[row.request]={draft_id:row.replaced_draft_id,revision:row.replaced_revision};
     return result;
   }
-  return {mf,db,url,requests,edits,posts,messages,fault,profiles,call,click,settled,prepare,fill,state,active,events};
+  return {mf,db,url,requests,edits,posts,messages,fault,at,profiles,call,click,settled,prepare,fill,state,active,events};
 }
 
-export {fixture,envelope,signed,button,owned,app,guild,actor,channel,accounting};
+export {BEFORE_FIRST_RUN,fixture,envelope,signed,button,owned,app,guild,actor,channel,accounting};

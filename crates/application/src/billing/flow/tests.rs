@@ -100,6 +100,7 @@ struct State {
     fail_end_unknown: bool,
     lose_skip_reply: bool,
     fail_skip_unknown: bool,
+    fail_due_unknown: bool,
 }
 
 struct FakeStore {
@@ -160,6 +161,30 @@ impl FakeStore {
             .or_default()
             .push((m, key.clone()));
         key
+    }
+}
+
+impl BillingStore for FakeStore {
+    async fn rules(&self) -> AppResult<Vec<BillingRule>> {
+        BillingFlowStore::rules(self).await
+    }
+    async fn occurrence_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>> {
+        BillingFlowStore::occurrence_months(self, rule).await
+    }
+    async fn occurrences(&self, rule: BillingRuleNo) -> AppResult<Vec<(BillingMonth, RecordKey)>> {
+        self.occurrence_records(rule).await
+    }
+    async fn record_due(
+        &self,
+        rule: BillingRuleNo,
+        month: BillingMonth,
+        _now: Timestamp,
+    ) -> AppResult<()> {
+        if std::mem::take(&mut self.state.borrow_mut().fail_due_unknown) {
+            return Err(AppError::Storage(StorageError::WriteUnknown));
+        }
+        self.add_occurrence(rule, month);
+        Ok(())
     }
 }
 
@@ -503,6 +528,7 @@ impl BillingFrontend for FakeFrontend {
     fn check_amount_form(&self, _session: &FormSession) -> AppResult<()> {
         Ok(())
     }
+    fn requests_postponed(&self, _error: AppError) {}
 }
 
 #[derive(Default)]
@@ -637,6 +663,81 @@ fn 固定型は予定と分担の入力を経て確認画面から作成し公�
     assert_eq!(delivery.delivered_rules.get(), 1);
     assert_eq!(store.state.borrow().rules.len(), 1);
     assert!(store.state.borrow().billing_draft.is_none());
+}
+
+/// 初回 2026-11-25 18:00 の設定を `now` に作り、作られた回と、依頼の配送を呼んだ回数を返す。
+fn create_at(
+    store: &FakeStore,
+    kind: BillingKind,
+    now: Timestamp,
+) -> (BillingScreen, Vec<BillingMonth>, usize) {
+    let runtime = FakeRuntime::new(now);
+    let delivery = Poster::default();
+    let b = flow(store, &runtime, &delivery, channel(10));
+    let input = variable_input();
+    let BillingScreen::Ready(schedule) = block_on(b.start_kind(kind)).unwrap() else {
+        panic!("expected Schedule");
+    };
+    let BillingScreen::Ready(people) = block_on(b.submit_schedule(
+        &schedule.id,
+        ScheduleInput {
+            title: input.expense.title.clone(),
+            amount: "1000".into(),
+            interval: input.interval,
+            first_month: input.first_month,
+            first_run: input.first_run,
+        },
+    ))
+    .unwrap() else {
+        panic!("expected People");
+    };
+    let form = ExpenseForm {
+        amount: "1000".into(),
+        ..input.expense
+    };
+    let BillingScreen::Confirmation { session, .. } =
+        block_on(b.submit_people(&people.id, form)).unwrap()
+    else {
+        panic!("expected Confirmation");
+    };
+    let screen = block_on(b.create(&session.id)).unwrap();
+    let months = block_on(BillingFlowStore::occurrence_months(store, rule_no(1))).unwrap();
+    (screen, months, delivery.delivered_requests.get())
+}
+
+#[test]
+fn 変動型は作成した直後に予定日時を過ぎた回だけ依頼を作り配送を呼ぶ() {
+    for (now, months) in [
+        (jst(2026, 11, 25, 17), vec![]),
+        (jst(2026, 11, 25, 18), vec![month("2026-11")]),
+        (
+            jst(2027, 1, 24, 12),
+            vec![month("2026-11"), month("2026-12")],
+        ),
+    ] {
+        assert_eq!(
+            create_at(&FakeStore::new(), BillingKind::Variable, now),
+            (BillingScreen::Created { rule: rule_no(1) }, months, 1)
+        );
+    }
+}
+
+#[test]
+fn 固定型は予定日時を過ぎて作成しても回を作らず定時処理を待つ() {
+    assert_eq!(
+        create_at(&FakeStore::new(), BillingKind::Fixed, jst(2027, 1, 24, 12)),
+        (BillingScreen::Created { rule: rule_no(1) }, vec![], 0)
+    );
+}
+
+#[test]
+fn 作成した直後に依頼を保存できなくても作成は成功として返す() {
+    let store = FakeStore::new();
+    store.state.borrow_mut().fail_due_unknown = true;
+    assert_eq!(
+        create_at(&store, BillingKind::Variable, jst(2026, 11, 25, 18)),
+        (BillingScreen::Created { rule: rule_no(1) }, vec![], 0)
+    );
 }
 
 #[test]

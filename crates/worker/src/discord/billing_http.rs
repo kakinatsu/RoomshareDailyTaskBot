@@ -64,6 +64,9 @@ impl BillingFrontend for Frontend {
     fn check_amount_form(&self, session: &FormSession) -> UiResult<()> {
         view::amount_modal(session).map(|_| ())
     }
+    fn requests_postponed(&self, error: Problem) {
+        console_log!("billing requests postponed: {}", error.text());
+    }
 }
 
 fn billings<'a, S>(
