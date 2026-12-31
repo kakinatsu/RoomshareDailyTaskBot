@@ -439,7 +439,7 @@ pub trait BillingFrontend {
     fn check_session(&self, session: &BillingSession, now: Timestamp) -> Result<(), Self::Error>;
     /// 変動型の金額入力フォームが収まるか確かめる。
     fn check_amount_form(&self, session: &FormSession) -> Result<(), Self::Error>;
-    /// 作成の直後に登録依頼を出しきれず、残りを定時処理に任せたことを運用の記録に残す。
+    /// 作成の直後の処理がエラーで止まり、登録依頼の残りを定時処理に任せたことを運用の記録に残す。
     fn requests_postponed(&self, error: Self::Error);
 }
 

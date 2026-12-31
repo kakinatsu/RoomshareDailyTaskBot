@@ -733,7 +733,7 @@ test('変動型のratioは_設定時の配分を金額だけの登録へ引き�
  const f=await fixture(t),ready=await act(f,'v1:b:variable');
  const schedule=await f.fill(ready,{title:'電気代',interval:'1',first_month:'2026-11',first_run:'2026-11-25'});
  const people=await f.fill(schedule.screen,{participants:['M-1','M-2'],split:['ratio']});
- const confirmation=await f.fill(people.screen,{share0:'01.0',share1:'02.00'});await press(f,confirmation.screen,'作成する');
+ const confirmation=await f.fill(people.screen,{share0:'01.0',share1:'02.00'});await f.at(BEFORE_FIRST_RUN,()=>press(f,confirmation.screen,'作成する'));
  assert.deepEqual((await table(f,'billing_rule_versions')).map(r=>r.amount),[null]);
  await tick(f,'2026-11-25T09:00:00Z');await press(f,await amountDraft(f),'この内容で登録');
  assert.deepEqual((await table(f,'expense_shares')).map(r=>[r.member,r.share_n,r.share_d]),[[1,'400','1'],[2,'800','1']]);
