@@ -31,17 +31,7 @@ impl<'a, S: AccountingReadStore> AccountingQueries<'a, S> {
     pub async fn balances(&self) -> AppResult<Vec<BalanceRow>> {
         let members = self.store.members().await?;
         let events = self.store.events().await?;
-        let values = checkpoint_balances(&self.store.book()?, &events)?;
-        Ok(members
-            .into_iter()
-            .map(|member| {
-                let amount = values
-                    .get(member.id())
-                    .cloned()
-                    .unwrap_or_else(ExactAmount::zero);
-                BalanceRow { member, amount }
-            })
-            .collect())
+        BalanceRow::of(&self.store.book()?, members, &events)
     }
 
     pub async fn history(&self, requested_page: usize) -> AppResult<HistoryPage> {
@@ -76,6 +66,23 @@ impl<'a, S: AccountingReadStore> AccountingQueries<'a, S> {
 pub struct BalanceRow {
     pub member: Member,
     pub amount: ExactAmount,
+}
+
+impl BalanceRow {
+    /// 読み出した台帳から、`members` の今の残高を出す。
+    pub fn of(book: &BookId, members: Vec<Member>, events: &[LedgerEvent]) -> AppResult<Vec<Self>> {
+        let values = checkpoint_balances(book, events)?;
+        Ok(members
+            .into_iter()
+            .map(|member| {
+                let amount = values
+                    .get(member.id())
+                    .cloned()
+                    .unwrap_or_else(ExactAmount::zero);
+                Self { member, amount }
+            })
+            .collect())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

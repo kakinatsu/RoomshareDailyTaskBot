@@ -22,7 +22,24 @@ pub(crate) async fn respond(mut request: Request, env: Env) -> Result<Response> 
     if let Reply::Failed(error) = &reply {
         console_log!("web failed: {}", error.text());
     }
-    let mut response = Response::empty()?.with_status(reply.status());
+    let mut response = match &reply {
+        Reply::Found(content) => {
+            let mut response = Response::ok(content)?;
+            response
+                .headers_mut()
+                .set("Content-Type", "application/json; charset=utf-8")?;
+            response
+        }
+        Reply::Done
+        | Reply::LoggedIn { .. }
+        | Reply::BadRequest
+        | Reply::LinkUnusable
+        | Reply::LoginRequired
+        | Reply::ForeignOrigin
+        | Reply::NotFound
+        | Reply::Failed(_) => Response::empty()?,
+    }
+    .with_status(reply.status());
     let headers = response.headers_mut();
     headers.set("Cache-Control", "no-store")?;
     if let Reply::LoggedIn { set_cookie } = &reply {
@@ -68,11 +85,13 @@ async fn answer(request: &Request, body: &str, env: &Env) -> AppResult<Reply> {
             | Method::Report => roomshare_web::Method::Other,
         },
         path: url.path(),
+        query: url.query().unwrap_or_default(),
         own_origin: &url.origin().ascii_serialization(),
         origin: origin.as_deref(),
         cookie: cookie.as_deref(),
         body,
     };
     let new_login = LoginKey::new(random::session("web_login")?);
-    Ok(roomshare_web::respond(incoming, &logins, new_login, now).await)
+    let accounting = |actor| wiring::accounting(env, guild, actor).map_err(platform);
+    Ok(roomshare_web::respond(incoming, &logins, new_login, now, accounting).await)
 }

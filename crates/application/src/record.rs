@@ -965,6 +965,7 @@ pub fn change_delta(before: &Preview, after: &Preview, intent: ChangeIntent) -> 
 
 pub mod delivery;
 pub mod flow;
+pub mod overview;
 pub mod query;
 
 #[cfg(test)]

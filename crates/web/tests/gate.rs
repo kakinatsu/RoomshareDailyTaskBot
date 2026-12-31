@@ -4,11 +4,15 @@
     clippy::arithmetic_side_effects,
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
+use roomshare_application::billing::BillingSkip;
 use roomshare_application::ids::SessionId;
+use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins};
-use roomshare_application::record::AppResult;
+use roomshare_application::record::query::AccountingReadStore;
+use roomshare_application::record::{AppResult, Member};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
+use roomshare_domain::BookId;
 use roomshare_web::{respond, Incoming, Method, Reply};
 use std::cell::RefCell;
 use std::future::Future;
@@ -68,6 +72,24 @@ impl LoginStore for Memory {
     }
 }
 
+/// 記録のない台帳。
+struct EmptyBook;
+
+impl AccountingReadStore for EmptyBook {
+    fn book(&self) -> AppResult<BookId> {
+        Ok(BookId::parse("test").unwrap())
+    }
+    async fn members(&self) -> AppResult<Vec<Member>> {
+        Ok(vec![])
+    }
+    async fn events(&self) -> AppResult<Vec<LedgerEvent>> {
+        Ok(vec![])
+    }
+    async fn billing_skips(&self) -> AppResult<Vec<BillingSkip>> {
+        Ok(vec![])
+    }
+}
+
 /// この試験の保存先は待たないので、1回で終わる。
 fn run<T>(future: impl Future<Output = T>) -> T {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
@@ -110,6 +132,7 @@ impl Site {
             &self.logins,
             LoginKey::new(secret(new_login)),
             at(now),
+            |_| Ok(EmptyBook),
         ))
     }
     fn log_in(&self, link: u8, new_login: u8, now: u64) -> Reply {
@@ -140,6 +163,7 @@ fn get(path: &str) -> Incoming<'_> {
     Incoming {
         method: Method::Get,
         path,
+        query: "",
         own_origin: SITE,
         origin: None,
         cookie: None,
@@ -255,4 +279,40 @@ fn ログインしていなければ_あるパスもないパスも同じ応答�
         ..get("/api/unknown")
     };
     assert_eq!(site.ask(request, 99, 1), Reply::NotFound);
+}
+
+#[test]
+fn 探し方や番号が読めなければ_台帳を読まずに断る() {
+    let site = Site::new();
+    site.issue(1, 1, 0);
+    site.log_in(1, 2, 0);
+    let cookie = format!("__Host-login={}", secret(2));
+    let ask = |path, query| {
+        let request = Incoming {
+            query,
+            cookie: Some(&cookie),
+            ..get(path)
+        };
+        site.ask(request, 99, 0).status()
+    };
+    for (path, query, expected) in [
+        ("/api/ledger", "", 200),
+        (
+            "/api/ledger",
+            "title=%E9%9B%BB%E6%B0%97&kind=recurring&payer=M-1&from=2026-12-01&to=2026-12-31",
+            200,
+        ),
+        // 空の欄は、決めていないのと同じ。
+        ("/api/ledger", "title=&kind=&payer=&from=&to=", 200),
+        ("/api/ledger", "kind=unknown", 400),
+        ("/api/ledger", "payer=1", 400),
+        ("/api/ledger", "from=2026-02-30", 400),
+        ("/api/ledger", "page=2", 400),
+        ("/api/record", "", 400),
+        ("/api/record", "id=none", 404),
+        ("/api/settlement", "id=1", 400),
+        ("/api/settlement", "id=S-1", 404),
+    ] {
+        assert_eq!(ask(path, query), expected, "{path}?{query}");
+    }
 }
