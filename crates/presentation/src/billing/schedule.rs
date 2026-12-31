@@ -50,7 +50,7 @@ fn weekday_label(day: roomshare_domain::time::Weekday) -> &'static str {
     }
 }
 
-pub(super) fn format_jst_date(date: roomshare_domain::time::JstDate) -> String {
+pub(crate) fn format_jst_date(date: roomshare_domain::time::JstDate) -> String {
     ja!(
         "date.jst_date",
         day = format!("{:02}", date.day),

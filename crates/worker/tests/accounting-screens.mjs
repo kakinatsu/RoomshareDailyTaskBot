@@ -10,3 +10,9 @@ export async function register(f,amount='1201') {
   const {screen}=await f.fill(await f.prepare(),{amount,participants:['M-1','M-2']});
   return press(f,screen,'この内容で登録');
 }
+
+/** 日本時間の日付。例：2026/12/28（月） */
+export function jstDate(at) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('ja-JP', {timeZone:'Asia/Tokyo', year:'numeric', month:'2-digit', day:'2-digit', weekday:'short'}).formatToParts(at).map(p => [p.type, p.value]));
+  return `${parts.year}/${parts.month}/${parts.day}（${parts.weekday}）`;
+}

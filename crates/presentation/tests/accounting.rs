@@ -66,6 +66,7 @@ fn 新しい保存表から本番の読み戻しを通して_受領と端数の�
             &expense(|f| {
                 f.amount = "1".into();
                 f.participants = vec!["M-1".into(), "M-2".into()];
+                f.expense_date = "1970-01-01".into();
             }),
             &people,
         )

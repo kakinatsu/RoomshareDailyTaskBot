@@ -8,7 +8,7 @@ use crate::draft::ConfirmationStatus;
 use crate::error::AdjustmentError;
 use crate::record::{AdjustmentDraft, Delivery, ReferenceTarget};
 use roomshare_domain::adjustment::AdjustmentForm;
-use roomshare_domain::expense::{ExpenseForm, ShareSplit};
+use roomshare_domain::expense::{ExpenseForm, ExpenseInputError, ShareSplit};
 use roomshare_domain::ledger::RecordNo;
 use roomshare_domain::MemberId;
 use std::cell::{Cell, RefCell};
@@ -439,6 +439,36 @@ fn 送信すると下書きを保存して確認を出し_同じ送信の二度�
         w.submit(&s, expense("200")),
         Err(app_err(FormError::AlreadySubmitted))
     );
+}
+
+fn dated(text: &str) -> RecordForm {
+    let RecordForm::Expense(form) = expense("100") else {
+        unreachable!()
+    };
+    RecordForm::Expense(ExpenseForm {
+        expense_date: text.into(),
+        ..form
+    })
+}
+
+#[test]
+fn 立替日は書き方をそろえて保存し_読めなければ打たれたまま残して確認を出さない() {
+    for (typed, saved, problem) in [
+        ("2026/12/28", "2026-12-28", None),
+        ("　", "", None),
+        (
+            "昨日",
+            "昨日",
+            Some(AppError::Expense(ExpenseInputError::ExpenseDate)),
+        ),
+    ] {
+        let w = World::default();
+        let s = w.ready(&Entry::New);
+        let d = w.draft_screen(&s, dated(typed));
+        assert_eq!(d.draft.input(), &dated(saved), "{typed}");
+        assert_eq!(d.confirmation.err(), problem, "{typed}");
+        assert_eq!(w.draft_screen(&s, dated(typed)).draft, d.draft, "{typed}");
+    }
 }
 
 #[test]

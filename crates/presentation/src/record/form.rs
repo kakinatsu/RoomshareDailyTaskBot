@@ -1,13 +1,17 @@
 //! 立替・残高調整のフォームと、フォームから届いた値の厳密な読み取り。
 use super::expense_form;
 use super::route::submit_id;
+use super::summary::short_date;
 use crate::discord::validation::{validate_modal, wire_fields_valid};
 use crate::error::{Problem, UiResult};
 use crate::member_display::label as member_label;
 use roomshare_application::record::{AdjustmentDraft, FormSession, Member, RecordForm, Stage};
-use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
+use roomshare_domain::expense::{ExpenseDate, ExpenseForm, ShareSplit, SplitMethod};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// 立替日の欄に打てる文字数。
+const EXPENSE_DATE_MAX: usize = 20;
 
 /// 理由の欄の本文（前後の空白を除く）。欄がなければ `None`。
 pub fn reason_text(data: &Value) -> Option<String> {
@@ -90,8 +94,19 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
         let mut c = text(id, value, max);
         c["style"] = json!(2);
         c["required"] = json!(s.stage == Stage::CancelOther);
-        let v =
-            json!({"custom_id":submit_id(&s.id),"title":title,"components":[label(label_text,c)]});
+        let mut components = vec![label(label_text, c)];
+        if s.stage == Stage::Details && s.selects_expense_date() {
+            let typed = expense_form(input).map_or("", |f| f.expense_date.as_str());
+            let shown = ExpenseDate::parse(typed).map(short_date);
+            let mut date = text(
+                "expense_date",
+                shown.as_deref().unwrap_or(typed),
+                EXPENSE_DATE_MAX,
+            );
+            date["placeholder"] = json!(ja!("expense.date_example"));
+            components.insert(0, label(ja!("expense.date"), date));
+        }
+        let v = json!({"custom_id":submit_id(&s.id),"title":title,"components":components});
         validate_modal(&v)?;
         return Ok(v);
     }
@@ -210,17 +225,13 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
         RecordForm::Expense(f) | RecordForm::Recurring(_, f) => f,
     };
     let text_stage = matches!(s.stage, Stage::Reason | Stage::Details | Stage::CancelOther);
-    let expected: BTreeMap<String, i64> = if text_stage {
-        [(
-            if s.stage == Stage::Details {
-                "description"
-            } else {
-                "reason"
-            }
-            .into(),
-            4,
-        )]
-        .into()
+    let expected: BTreeMap<String, i64> = if s.stage == Stage::Details {
+        std::iter::once("description")
+            .chain(s.selects_expense_date().then_some("expense_date"))
+            .map(|id| (id.into(), 4))
+            .collect()
+    } else if text_stage {
+        [("reason".into(), 4)].into()
     } else if s.stage == Stage::Basic {
         [
             ("title", 4),
@@ -248,7 +259,12 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
         let mut input = form.clone();
         if s.stage == Stage::Details {
             input.description = value("description")?;
-            if input.description.chars().count() > 1000 {
+            if s.selects_expense_date() {
+                input.expense_date = value("expense_date")?;
+            }
+            if input.description.chars().count() > 1000
+                || input.expense_date.chars().count() > EXPENSE_DATE_MAX
+            {
                 return Err(Problem::Ui(ja!("form.input_too_long")));
             }
         }
@@ -308,6 +324,7 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
     }
     Ok(s.input.with_expense(ExpenseForm {
         description: form.description.clone(),
+        expense_date: form.expense_date.clone(),
         title,
         amount,
         payer: payer[0].clone(),

@@ -4,6 +4,7 @@ import test from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {storedEvents,seedReceipt,receiptStatements,cloneGuild} from './accounting-fixture.mjs';
 import {fixture,envelope,signed,button,owned,app,guild,actor,channel,accounting} from './worker-fixture.mjs';
+import {jstDate} from './accounting-screens.mjs';
 let serial=900000000000000010n;
 
 async function settlementPlan(f, extra={}) {
@@ -188,7 +189,7 @@ test('M1 menus, prepare, one-read opens, exact P02 and concurrent confirm produc
   assert.ok(!messageText(f.posts[0]).includes(receipt.id));
   assert.ok(messageText(f.posts[0]).startsWith('牛乳　1,000円\n'));
   assert.match(messageText(f.posts[0]),/> \*\*利用者1\*\*　333¹⁄₃円（\*\*＋666\*\*²⁄₃円）/);
-  assert.ok(messageText(f.posts[0]).includes(`-# <@${actor}> ・ <t:${Math.floor(receipt.at/1000)}:f>`));
+  assert.ok(messageText(f.posts[0]).includes(`-# <@${actor}> ・ ${jstDate(receipt.at)}`));
   assert.doesNotMatch(messageText(f.posts[0]),/Fake/);
   assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM ledger_events').first()).n,1);
   assert.match(messageText(submitted.screen),/支払：利用者1/);
@@ -375,7 +376,7 @@ test('残高は空から始まり_公開投稿の詳細は開いた本人に返�
   const detail=await f.settled(clickEvent(button(f.posts[0],'詳細'),{message:publicMessage,member:{user:{id:'100000000000000009'}}}));
   assert.equal(detail.response.type,5);assert.equal(detail.response.data.flags,64);
   assert.match(messageText(detail.screen),/ID: E-1/);assert.match(messageText(detail.screen),/牛乳　1円/);assert.match(messageText(detail.screen),/¹⁄₂円/);
-  assert.ok(messageText(detail.screen).includes(`-# ID: E-1 ・ <@${actor}> ・ <t:`));
+  assert.ok(messageText(detail.screen).includes(`-# ID: E-1 ・ <@${actor}> ・ ${jstDate(Date.now())}`));
   assert.ok(button(detail.screen,'訂正'));assert.ok(button(detail.screen,'取消'));
   assert.deepEqual(detail.screen.allowed_mentions,{parse:[]});
   const old=await f.click('v1:o:AAAAAAAAAAAAAAAAAAAAAA');assert.notEqual(old.type,9);
@@ -1298,7 +1299,7 @@ test('総額0円や負数や数字でない個別金額は_保存で拒否され
   const f=await fixture(t),basic=await f.fill(await f.prepare(),{amount:'1000',participants:['M-1','M-2'],split:['amounts']});
   await f.fill(basic.screen,{share0:'0',share1:'1000'},'個別金額を入力');
   const e=await f.db.prepare('SELECT * FROM expense_versions').first();
-  for(const amount of ['0','-1','abc'])await assert.rejects(f.db.prepare('INSERT INTO expense_versions SELECT guild,confirmation||?,title,description,?,payer,payer_name,split FROM expense_versions WHERE confirmation=?').bind(amount,amount,e.confirmation).run(),/CHECK/);
+  for(const amount of ['0','-1','abc'])await assert.rejects(f.db.prepare('INSERT INTO expense_versions(guild,confirmation,title,description,amount,payer,payer_name,split) SELECT guild,confirmation||?,title,description,?,payer,payer_name,split FROM expense_versions WHERE confirmation=?').bind(amount,amount,e.confirmation).run(),/CHECK/);
   const s=await f.db.prepare('SELECT * FROM expense_shares WHERE amount IS NOT NULL LIMIT 1').first();
   await f.db.prepare('DROP TRIGGER expense_shares_no_update').run();
   for(const amount of ['-1','abc'])await assert.rejects(f.db.prepare('UPDATE expense_shares SET amount=? WHERE confirmation=? AND member=?').bind(amount,s.confirmation,s.member).run(),/CHECK/);

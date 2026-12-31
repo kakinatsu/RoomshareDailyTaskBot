@@ -4,7 +4,7 @@ use super::change::{
     with_settled_notice,
 };
 use super::route::{BrowseRoute, RecordDetailView};
-use super::summary::{expense_person, preview_name, summary};
+use super::summary::{expense_date, expense_person, long_date, preview_name, summary};
 use super::{amount_text, expense_of, invalid};
 use crate::amount::grouped_number;
 use crate::discord::validation::validate_message;
@@ -36,9 +36,9 @@ pub fn public_post(r: &Receipt, by: roomshare_domain::Actor) -> UiResult<Value> 
     let mut description = ja!(
         "expense.public_post.body",
         actor = actor(by),
+        date = expense_date(r).map(long_date).ok_or_else(invalid)?,
         payer_name = preview_name(&r.preview, form.terms().payer(), payer.as_str()),
-        people = people,
-        recorded_at = seconds(r.at)
+        people = people
     );
     if let Some(occurrence) = r.recurring {
         description = format!(

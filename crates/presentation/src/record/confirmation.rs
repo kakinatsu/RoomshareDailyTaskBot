@@ -4,7 +4,7 @@ use super::route::{
     confirm_id, mutation_id, open_id, prepare_id, BrowseRoute, DraftMutation, MutationInput,
     RecordDetailView,
 };
-use super::summary::{adjustment_summary, split_label, summary};
+use super::summary::{adjustment_summary, date_line, split_label, summary};
 use super::{invalid, progress};
 use crate::amount::grouped_number;
 use crate::discord::route::RouteInput;
@@ -20,6 +20,7 @@ use roomshare_application::record::flow::{DraftScreen, Entry};
 use roomshare_application::record::{Confirmation, Draft, FormSession, Preview, RecordForm, Stage};
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
+use roomshare_domain::ledger::RecordFamily;
 use serde_json::{json, Value};
 
 /// 取消の理由の選択肢。「その他」は理由を書くフォームを開き、ほかはすぐに取消の確認を出す。
@@ -255,11 +256,18 @@ pub fn confirmation_page(
             Preview::Adjustment { .. } => ja!("adjustment.confirmation.title"),
         }
     };
+    let prepared = c.prepared_at().ok_or_else(invalid)?;
     let mut text = if let Some(ch) = c.target() {
-        change_confirmation_body(ch, c.preview())?
+        change_confirmation_body(ch, c.preview(), prepared)?
     } else {
         summary(c.preview())?
     };
+    if c.target().is_none()
+        && c.recurring().is_none()
+        && c.preview().family() == RecordFamily::Expense
+    {
+        text.push_str(&date_line(c.preview(), prepared));
+    }
     if let Some(o) = c.recurring() {
         text.push_str("\n\n");
         text.push_str(&ja!(
@@ -305,7 +313,8 @@ pub fn cancel_confirmation_page(c: &Confirmation, page: usize) -> UiResult<Value
         ja!("change.cancel_title"),
         &ja!(
             "adjustment.confirmation.body",
-            summary = change_confirmation_body(ch, c.preview())?
+            summary =
+                change_confirmation_body(ch, c.preview(), c.prepared_at().ok_or_else(invalid)?)?
         ),
         COLOR_DANGER,
         Some(danger_button(

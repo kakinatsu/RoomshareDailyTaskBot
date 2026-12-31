@@ -116,6 +116,7 @@ pub struct ExpenseRow {
     pub confirmation: String,
     pub title: String,
     pub description: String,
+    pub expense_date: Option<String>,
     pub amount: String,
     pub payer: u64,
     pub payer_name: String,
@@ -211,6 +212,7 @@ impl ExpenseRow {
                 confirmation: id.into(),
                 title: form.title,
                 description: form.description,
+                expense_date: expense.expense_date().map(|on| on.to_string()),
                 amount: form.amount,
                 payer: member_no(expense.terms().payer())?,
                 payer_name: payer.as_str().to_owned(),
@@ -239,6 +241,7 @@ impl ExpenseRow {
         let mut form = ExpenseForm {
             title: self.title.clone(),
             description: self.description.clone(),
+            expense_date: self.expense_date.clone().unwrap_or_default(),
             amount: self.amount.clone(),
             payer: member(self.payer)?.as_str().into(),
             split: Some(method),

@@ -4,9 +4,13 @@
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
 mod common;
-use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
+use roomshare_application::draft::{
+    ConfirmationId, ConfirmationStatus, DraftGuard, RequestKey, CONFIRMATION_LIFETIME,
+};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::flow::Entry;
+use roomshare_application::record::query::HistoryPage;
 use roomshare_application::record::*;
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::billing::{BillingMonth, BillingOccurrence, BillingRuleNo, IntervalMonths};
@@ -18,6 +22,7 @@ use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::{Actor, MemberId};
 use roomshare_presentation::discord::validation;
+use roomshare_presentation::history::accounting_history;
 use roomshare_presentation::{discord, record};
 use serde_json::json;
 
@@ -200,7 +205,7 @@ fn 確認と公開投稿の名前は記録内で同名のときだけ固定idを
             record::public_post(&receipt(preview, Delivery::Sent), Actor::Recurring).unwrap(),
             discord::embed_message(
                 "牛乳　1,201円",
-                &format!("支払：{payer}\n\n{people}\n\n-# 自動登録 ・ <t:1:f>"),
+                &format!("支払：{payer}\n\n{people}\n\n-# 自動登録 ・ 1970/01/01（木）"),
                 discord::COLOR_SUCCESS,
                 vec![vec![discord::button("詳細", "v1:e:detail:record")]]
             )
@@ -261,7 +266,7 @@ fn 均等と個別金額は分け方を省き比率だけ各人の重みと対�
         assert_eq!(
             post["embeds"][0]["description"],
             format!(
-                "{}\n\n-# 自動登録 ・ <t:1:f>",
+                "{}\n\n-# 自動登録 ・ 1970/01/01（木）",
                 expected.strip_prefix("### 牛乳　1,200円\n").unwrap()
             )
         );
@@ -531,7 +536,7 @@ fn 定期請求の期間は確認の凡例より前と公開投稿の先頭に�
             record::public_post(&r, Actor::Recurring).unwrap()["embeds"],
             json!([{
                 "title":"牛乳　1,201円", "color":0x22C55E,
-                "description":format!("**対象**：{period}\n\n支払：なつ\n\n> **なつ**　600¹⁄₂円（**＋600**¹⁄₂円）\n> **たろう**　600¹⁄₂円（**−600**¹⁄₂円）\n\n-# 自動登録 ・ <t:1:f>")
+                "description":format!("**対象**：{period}\n\n支払：なつ\n\n> **なつ**　600¹⁄₂円（**＋600**¹⁄₂円）\n> **たろう**　600¹⁄₂円（**−600**¹⁄₂円）\n\n-# 自動登録 ・ 1970/01/01（木）")
             }])
         );
     }
@@ -611,4 +616,160 @@ fn 遅れた投稿の印は_文字数の上限を超えるなら添えない() {
     assert_eq!(posted_late(post("本文"))["content"], "-# 遅れて投稿\n本文");
     let full = post(&"あ".repeat(2000));
     assert_eq!(posted_late(full.clone()), full);
+}
+
+fn dated(on: &str) -> RecordForm {
+    let RecordForm::Expense(form) = input() else {
+        panic!("立替の入力")
+    };
+    RecordForm::Expense(ExpenseForm {
+        expense_date: on.into(),
+        ..form
+    })
+}
+
+fn pair() -> Vec<Member> {
+    vec![member(1, "なつ", true), member(2, "たろう", true)]
+}
+
+fn occurrence() -> BillingOccurrence {
+    BillingOccurrence {
+        rule: BillingRuleNo::new(1).unwrap(),
+        month: BillingMonth::parse("2026-12").unwrap(),
+        interval: IntervalMonths::new(1).unwrap(),
+    }
+}
+
+fn correction(recurring: Option<BillingOccurrence>) -> Change {
+    Change {
+        recurring,
+        record: RecordKey::parse("record").unwrap(),
+        no: RecordNo::new(1).unwrap(),
+        original: EventSeq::new(1).unwrap(),
+        previous: EventSeq::new(1).unwrap(),
+        before: calculate(&dated("2026-12-28"), &pair()).unwrap(),
+        settled: false,
+        intent: ChangeIntent::Correct,
+        reason: ReasonInput::default(),
+    }
+}
+
+// 2026-12-31 14:30 JST
+fn now() -> Timestamp {
+    Timestamp::from_unix_millis(1_798_695_000_000).unwrap()
+}
+
+#[test]
+fn 詳しく設定の立替日の欄は_ふつうの立替にだけ出し定期支払いには訂正でも出さない() {
+    let RecordForm::Expense(form) = dated("2026-12-28") else {
+        panic!("立替の入力")
+    };
+    let description = "説明（任意・1000文字以内）";
+    let with_date = vec!["立替日", description];
+    for (input, change, labels) in [
+        (dated("2026-12-28"), None, with_date.clone()),
+        (dated("2026-12-28"), Some(correction(None)), with_date),
+        (
+            RecordForm::Recurring(occurrence(), form),
+            None,
+            vec![description],
+        ),
+        (
+            dated("2026-12-28"),
+            Some(correction(Some(occurrence()))),
+            vec![description],
+        ),
+    ] {
+        let mut s = session(input, pair());
+        s.stage = Stage::Details;
+        s.change = change;
+        let modal = record::modal(&s).unwrap();
+        let fields = modal["components"].as_array().unwrap();
+        assert_eq!(
+            fields
+                .iter()
+                .map(|c| c["label"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            labels
+        );
+        if labels.len() == 2 {
+            assert_eq!(fields[0]["component"]["value"], "2026/12/28");
+        }
+        // 欄を出さない立替に立替日を送っても、受け取らない。
+        let sent = json!({"components":[
+            {"type":18,"component":{"type":4,"custom_id":"expense_date","value":"12/28"}},
+            {"type":18,"component":{"type":4,"custom_id":"description","value":""}}
+        ]});
+        assert_eq!(record::parse(&s, &sent).is_ok(), labels.len() == 2);
+    }
+}
+
+#[test]
+fn 投稿と会計履歴の登録の行には_操作した時刻でなく立替日だけを出す() {
+    for (on, long, short) in [
+        ("", "2026/12/31（木）", "2026/12/31"),
+        ("2026-12-28", "2026/12/28（月）", "2026/12/28"),
+        ("2027-01-05", "2027/01/05（火）", "2027/01/05"),
+    ] {
+        let mut r = receipt(calculate(&dated(on), &pair()).unwrap(), Delivery::Sent);
+        r.at = now();
+        let post = record::public_post(&r, Actor::Recurring).unwrap();
+        let text = post["embeds"][0]["description"].as_str().unwrap();
+        assert!(
+            text.ends_with(&format!("\n\n-# 自動登録 ・ {long}")),
+            "{text}"
+        );
+        let event = LedgerEvent::of_record(EventSeq::new(1).unwrap(), Actor::Recurring, r).unwrap();
+        let page = accounting_history(&HistoryPage::new(vec![event], vec![], 0)).unwrap();
+        assert_eq!(
+            page["embeds"][0]["description"],
+            format!("登録 **牛乳**　1,201円 ・ {short}"),
+        );
+    }
+}
+
+#[test]
+fn 登録確認は立替日を必ず示し_未来の日付には注意を添え_定期支払いには示さない() {
+    let summary = record::summary(&calculate(&input(), &pair()).unwrap()).unwrap();
+    for (on, recurring, line) in [
+        ("", None, "\n\n**立替日**：2026/12/31（木）"),
+        ("2026-12-28", None, "\n\n**立替日**：2026/12/28（月）"),
+        (
+            "2027-01-05",
+            None,
+            "\n\n**立替日**：2027/01/05（火） ※未来の日付です",
+        ),
+        ("", Some(occurrence()), "\n\n**対象**：2026年12月分"),
+    ] {
+        let c = Confirmation::restore(
+            ConfirmationId::restore("confirmation").unwrap(),
+            DraftGuard::first(RequestKey::parse("draft").unwrap()),
+            None,
+            calculate(&dated(on), &pair()).unwrap().into(),
+            now().checked_add(CONFIRMATION_LIFETIME).unwrap(),
+            ConfirmationStatus::Pending,
+        )
+        .with_recurring(recurring);
+        let screen = record::confirmation(&c, &session(dated(on), pair()), None).unwrap();
+        assert_eq!(
+            screen["embeds"][0]["description"],
+            format!("{summary}{line}\n\n-# 負担額（残高の変化：＋受取／−支払）"),
+        );
+    }
+}
+
+#[test]
+fn 立替日の訂正は_投稿に変わり方と訂正した日時を示す() {
+    let mut r = receipt(
+        calculate(&dated("2026-12-30"), &pair()).unwrap(),
+        Delivery::Sent,
+    );
+    r.kind = ReceiptKind::Changed {
+        target: Box::new(correction(None)),
+        delta: vec![],
+    };
+    assert_eq!(
+        record::change_post(&r, Actor::Recurring).unwrap()["embeds"][0]["description"],
+        "立替日：2026/12/28（月） → 2026/12/30（水）\n\n残高の変化はありません\n\n-# 自動登録 ・ <t:1:f>",
+    );
 }

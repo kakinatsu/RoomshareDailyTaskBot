@@ -1,8 +1,11 @@
 mod allocation;
+mod expense_date;
 
 pub use allocation::{AllocationSpec, ExpenseTerms};
+pub use expense_date::ExpenseDate;
 
 use crate::billing::VariableSplitError;
+use crate::time::Timestamp;
 use crate::{ExactAmount, MemberId, PositiveYen};
 use std::collections::BTreeMap;
 
@@ -34,6 +37,8 @@ impl ShareSplit {
 pub enum ExpenseInputError {
     /// 説明が長すぎる。
     Description,
+    /// 立替日が日付として読めない。
+    ExpenseDate,
     /// 件名が空か、長すぎる。
     Title,
     /// 支払った人か負担する人が、今の候補にいない。
@@ -79,6 +84,8 @@ impl From<VariableSplitError> for ExpenseInputError {
 pub struct ExpenseForm {
     pub title: String,
     pub description: String,
+    /// 空なら、登録した日を立替日とする。
+    pub expense_date: String,
     pub amount: String,
     pub payer: String,
     pub participants: Vec<String>,
@@ -92,6 +99,7 @@ pub struct ExpenseForm {
 pub struct Expense {
     title: String,
     description: String,
+    expense_date: Option<ExpenseDate>,
     /// 支払った人と負担する人。並びは検証のときの候補の順。
     people: Vec<MemberId>,
     /// フォームへ戻す順。候補の並びとは別に保持する。
@@ -123,11 +131,15 @@ impl ExpenseLine {
 
 impl ExpenseForm {
     /// 件名・説明・人・金額・分け方を確かめる。`members` は今の候補。
-    /// 確かめる順は、説明 → 件名 → 人が候補にいるか → 金額と分け方（[`ExpenseForm::terms`]）。
+    /// 確かめる順は、説明 → 立替日 → 件名 → 人が候補にいるか → 金額と分け方（[`ExpenseForm::terms`]）。
     pub fn validate(&self, members: &[MemberId]) -> Result<Expense, ExpenseInputError> {
         if self.description.chars().count() > DESCRIPTION_MAX_CHARS {
             return Err(ExpenseInputError::Description);
         }
+        let expense_date = match self.expense_date.as_str() {
+            "" => None,
+            text => Some(ExpenseDate::parse(text).ok_or(ExpenseInputError::ExpenseDate)?),
+        };
         if self.title.trim().is_empty() || self.title.chars().count() > TITLE_MAX_CHARS {
             return Err(ExpenseInputError::Title);
         }
@@ -144,6 +156,7 @@ impl ExpenseForm {
         Ok(Expense {
             title: self.title.clone(),
             description: self.description.clone(),
+            expense_date,
             people,
             participants,
             terms,
@@ -162,6 +175,17 @@ impl ExpenseForm {
         let mut form = self.clone();
         form.amount = "1".into();
         form.validate(members).map(|_| split)
+    }
+
+    /// 打たれた立替日を、保存する書き方にそろえる。読めなければ、直せるように打たれたまま残す。
+    #[must_use]
+    pub fn with_dated_input(mut self, now: Timestamp) -> Self {
+        if let Some(on) = ExpenseDate::parse_input(&self.expense_date, now) {
+            self.expense_date = on.to_string();
+        } else if self.expense_date.trim().is_empty() {
+            self.expense_date.clear();
+        }
+        self
     }
 
     /// 金額と分け方を、会計ドメインの条件にする。候補にいるかは確かめない
@@ -218,7 +242,7 @@ impl ExpenseForm {
             .collect()
     }
 
-    /// 訂正の内容が、元の記録と同じか。金額・人・分け方の条件と、件名・説明を比べる。
+    /// 訂正の内容が、元の記録と同じか。金額・人・分け方の条件と、件名・説明・立替日を比べる。
     /// 条件は読んだあとの値で比べるので、比率の「1」と「1.0」は同じとみなす。
     /// どちらかの条件が読めなければ、その誤りを返す（この入力 → 元の記録の順）。
     pub fn is_unchanged_from(&self, before: &Self) -> Result<bool, TermsError> {
@@ -226,7 +250,8 @@ impl ExpenseForm {
         let before_terms = before.terms()?;
         Ok(after_terms == before_terms
             && self.title == before.title
-            && self.description == before.description)
+            && self.description == before.description
+            && self.expense_date == before.expense_date)
     }
 }
 
@@ -234,7 +259,8 @@ impl Expense {
     pub fn matches_form(&self, form: &ExpenseForm) -> Result<bool, TermsError> {
         Ok(form.terms()? == self.terms
             && form.title == self.title
-            && form.description == self.description)
+            && form.description == self.description
+            && form.expense_date == self.expense_date_input())
     }
 
     /// 訂正フォームの初期値。数値は検証済みの値から正規化して作る。
@@ -245,6 +271,7 @@ impl Expense {
         ExpenseForm {
             title: self.title.clone(),
             description: self.description.clone(),
+            expense_date: self.expense_date_input(),
             amount: self.terms.amount().as_integer().to_string(),
             payer: self.terms.payer().as_str().into(),
             participants: self
@@ -264,6 +291,24 @@ impl Expense {
                 .map(|(id, value)| (id.as_str().into(), value.to_string()))
                 .collect(),
         }
+    }
+
+    fn expense_date_input(&self) -> String {
+        self.expense_date
+            .map(|on| on.to_string())
+            .unwrap_or_default()
+    }
+
+    /// 立替日。登録する前に指定がなければ `None` で、最初に登録した日を立替日とする。
+    pub fn expense_date(&self) -> Option<ExpenseDate> {
+        self.expense_date
+    }
+
+    /// 立替日の指定がなければ、`date` にする。
+    #[must_use]
+    pub fn or_dated(mut self, date: Option<ExpenseDate>) -> Self {
+        self.expense_date = self.expense_date.or(date);
+        self
     }
 
     pub fn title(&self) -> &str {

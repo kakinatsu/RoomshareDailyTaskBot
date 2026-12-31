@@ -77,6 +77,7 @@ fn 確定した立替を訂正のフォームに戻すと_確かめた値が入�
                 .collect()
         };
         let form = ExpenseForm {
+            expense_date: String::new(),
             title: "牛乳".into(),
             description: "朝食用".into(),
             amount: "01000".into(),

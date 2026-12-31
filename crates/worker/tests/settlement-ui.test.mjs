@@ -27,7 +27,7 @@ test('残高と精算と選択履歴は端数を保ち公開idを隠して詳細
   const detail=await select(f,options(history)[1].value);assert.equal(detail.embeds[0].title,'牛乳　1,201円');
   assert.match(detail.embeds[0].description,/^支払：利用者1\n/);
   assert.doesNotMatch(detail.embeds[0].description,/### 牛乳　1,201円/);
-  assert.match(messageText(detail),/-# ID: E-1 ・ <@\d+> ・ <t:\d+:f>$/);
+  assert.match(messageText(detail),/-# ID: E-1 ・ <@\d+> ・ \d{4}\/\d{2}\/\d{2}（.）$/);
   assert.deepEqual(rows(detail),[[['訂正',1],['取消',4]],[['残高調整',2],['会計メニューに戻る',2]]]);
 });
 
