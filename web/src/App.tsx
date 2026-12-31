@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { enter, type Entrance } from './entrance.ts';
 import { LoginGuide } from './LoginGuide.tsx';
 import { Pages } from './Pages.tsx';
+import { LoggedOut } from './remote.ts';
 
 const send = (path: string, init?: RequestInit) => fetch(path, init);
 
@@ -18,12 +19,17 @@ export function App({ linkKey }: { linkKey: string | null }) {
   }, [linkKey]);
 
   useEffect(check, [check]);
+  const expired = useCallback(() => setEntrance('closed'), []);
 
   switch (entrance) {
     case 'checking':
       return <p className="center" role="status">確かめています…</p>;
     case 'open':
-      return <Pages />;
+      return (
+        <LoggedOut value={expired}>
+          <Pages />
+        </LoggedOut>
+      );
     case 'closed':
       return <LoginGuide onReturn={check} />;
     case 'unknown':
