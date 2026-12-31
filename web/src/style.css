@@ -14,6 +14,7 @@ p { margin: 0; }
 a { color: var(--accent); }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 3px solid #f0a37f; outline-offset: 1px; }
+.ledger > aside:focus { outline: none; }
 
 .note { color: var(--quiet); font-size: 14px; }
 .primary {
