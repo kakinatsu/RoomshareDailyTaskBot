@@ -138,7 +138,7 @@ async fn operate<A: AccountingReadStore>(
             let book = Book::read(&accounting()?).await?;
             found(&ledger::list(
                 &book.overview,
-                ledger::balances(&book.balances),
+                &book.balances,
                 &book.members,
                 &search,
             )?)
@@ -162,7 +162,7 @@ async fn operate<A: AccountingReadStore>(
                 Some(settlement) => found(&ledger::settlement(
                     &book.overview,
                     settlement,
-                    ledger::balances(&book.balances),
+                    &book.balances,
                     &book.members,
                 )?),
                 None => Ok(Reply::NotFound),

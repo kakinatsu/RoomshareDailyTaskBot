@@ -1,6 +1,6 @@
 //! 台帳の一覧と、1件の中身。
 
-use crate::value::{percent, person, text, Amount, Moment, Months, Names, Who};
+use crate::value::{percent, Amount, Moment, Months, Names, Who};
 use roomshare_application::error::invalid_data;
 use roomshare_application::record::overview::{
     total, Item, Kind, Overview, Record, Row, Search, Standing, Version,
@@ -11,7 +11,8 @@ use roomshare_application::settlement::Settlement;
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::expense::{ExpenseDate, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordStep;
-use roomshare_domain::{ExactAmount, MemberId, SettlementId, SettlementTransfer};
+use roomshare_domain::member::DisplayName;
+use roomshare_domain::{Actor, ExactAmount, MemberId, SettlementId, SettlementTransfer};
 use serde::Serialize;
 
 /// 会計メンバーの、今の貸し借り。
@@ -19,6 +20,7 @@ use serde::Serialize;
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Balance {
     pub member: String,
+    /// 停止中の人には、その状態を添えた名前。
     pub name: String,
     pub active: bool,
     pub amount: Amount,
@@ -238,14 +240,6 @@ pub enum Change {
         before: String,
         after: String,
     },
-    Raised {
-        before: String,
-        after: String,
-    },
-    Lowered {
-        before: String,
-        after: String,
-    },
     /// 残高調整の理由。
     AdjustmentReason {
         before: String,
@@ -272,7 +266,7 @@ pub struct SettlementDetail {
     pub transfers: Vec<Transfer>,
     /// 今の貸し借り。
     pub balances: Vec<Balance>,
-    /// 精算に入った記録。新しい順。
+    /// 精算に入った記録。どれも精算したときの内容で、日付の新しい順。
     pub included: Vec<Included>,
 }
 
@@ -283,11 +277,37 @@ pub struct Included {
     pub line: Line,
 }
 
-pub(crate) fn balances(rows: &[BalanceRow]) -> Vec<Balance> {
+type Shown<'a> = (&'a MemberId, &'a DisplayName);
+
+fn shown_members(balances: &[BalanceRow]) -> impl Iterator<Item = Shown<'_>> {
+    balances.iter().map(|b| (b.member.id(), b.member.name()))
+}
+
+/// 一覧の行に名前が出る人。
+fn shown_in_line(preview: &Preview) -> Vec<Shown<'_>> {
+    match preview {
+        Preview::Expense { expense, payer, .. } => vec![(expense.terms().payer(), payer)],
+        Preview::Adjustment { people, .. } => people.iter().map(|p| (p.id(), p.name())).collect(),
+    }
+}
+
+fn shown_in_transfers(settlement: &Settlement) -> impl Iterator<Item = Shown<'_>> {
+    let plan = &settlement.plan;
+    plan.members
+        .iter()
+        .filter(|m| {
+            plan.transfers
+                .iter()
+                .any(|t| [t.sender(), t.receiver()].contains(&m.id()))
+        })
+        .map(|m| (m.id(), m.name()))
+}
+
+fn balances(rows: &[BalanceRow], names: &Names<'_>) -> Vec<Balance> {
     rows.iter()
         .map(|row| Balance {
             member: row.member.id().as_str().into(),
-            name: text(row.member.name()),
+            name: names.member(&row.member),
             active: row.member.is_active(),
             amount: (&row.amount).into(),
         })
@@ -296,10 +316,20 @@ pub(crate) fn balances(rows: &[BalanceRow]) -> Vec<Balance> {
 
 pub(crate) fn list(
     overview: &Overview,
-    balances: Vec<Balance>,
+    balance_rows: &[BalanceRow],
     members: &[Member],
     search: &Search,
 ) -> AppResult<Ledger> {
+    let shown = overview.rows().iter().flat_map(|row| match &row.item {
+        Item::Record(record) => shown_in_line(&record.latest().preview),
+        Item::Settlement(settlement) => shown_in_transfers(settlement).collect(),
+        Item::Skip(_) => vec![],
+    });
+    let actors = overview.rows().iter().filter_map(|row| match &row.item {
+        Item::Skip(skip) => Some(Actor::Member(skip.actor)),
+        Item::Record(_) | Item::Settlement(_) => None,
+    });
+    let names = Names::new(members, shown_members(balance_rows).chain(shown), actors);
     let searching = *search != Search::default();
     let rows: Vec<&Row> = overview
         .rows()
@@ -315,7 +345,7 @@ pub(crate) fn list(
                 total: (!searching).then(|| (&total(rows.iter().copied()).1).into()),
                 rows: rows
                     .iter()
-                    .map(|row| line(row, members))
+                    .map(|row| line(row, &names))
                     .collect::<AppResult<_>>()?,
             })
         })
@@ -328,7 +358,7 @@ pub(crate) fn list(
         }
     });
     Ok(Ledger {
-        balances,
+        balances: balances(balance_rows, &names),
         months,
         found,
     })
@@ -339,18 +369,18 @@ fn month_of(day: ExpenseDate) -> String {
     format!("{:04}-{:02}", day.year, day.month)
 }
 
-fn line(row: &Row, members: &[Member]) -> AppResult<Line> {
+fn line(row: &Row, names: &Names<'_>) -> AppResult<Line> {
     let item = match &row.item {
-        Item::Record(record) => record_line(record.latest())?,
+        Item::Record(record) => record_line(record.latest(), names)?,
         Item::Settlement(settlement) => LineItem::Settlement {
             settlement: settlement.id.as_str().into(),
-            transfers: transfers(settlement)?,
+            transfers: transfers(settlement, names)?,
         },
         Item::Skip(skip) => LineItem::Skip {
             rule: skip.occurrence.rule.get().to_string(),
             title: skip.title.clone(),
             months: Months::of(skip.occurrence).ok_or_else(invalid_data)?,
-            actor: Names(members).of_skip(skip),
+            actor: names.who(Actor::Member(skip.actor)),
             at: Moment::of(skip.at).ok_or_else(invalid_data)?,
         },
     };
@@ -360,7 +390,7 @@ fn line(row: &Row, members: &[Member]) -> AppResult<Line> {
     })
 }
 
-fn record_line(receipt: &Receipt) -> AppResult<LineItem> {
+fn record_line(receipt: &Receipt, names: &Names<'_>) -> AppResult<LineItem> {
     let record = receipt.record().as_str().into();
     let cancelled = receipt.step() == RecordStep::Cancelled;
     Ok(match &receipt.preview {
@@ -368,7 +398,7 @@ fn record_line(receipt: &Receipt) -> AppResult<LineItem> {
             record,
             title: expense.title().into(),
             months: months(receipt)?,
-            payer: text(payer),
+            payer: names.of(expense.terms().payer(), payer),
             amount: expense.terms().amount().into(),
             cancelled,
         },
@@ -378,8 +408,8 @@ fn record_line(receipt: &Receipt) -> AppResult<LineItem> {
             ..
         } => LineItem::Adjustment {
             record,
-            raised: person(raised),
-            lowered: person(lowered),
+            raised: names.person(raised),
+            lowered: names.person(lowered),
             amount: adjustment.terms().amount().into(),
             cancelled,
         },
@@ -393,14 +423,14 @@ fn months(receipt: &Receipt) -> AppResult<Option<Months>> {
         .transpose()
 }
 
-fn transfers(settlement: &Settlement) -> AppResult<Vec<Transfer>> {
+fn transfers(settlement: &Settlement, names: &Names<'_>) -> AppResult<Vec<Transfer>> {
     let name = |id: &MemberId| {
         settlement
             .plan
             .members
             .iter()
             .find(|m| m.id() == id)
-            .map(|m| text(m.name()))
+            .map(|m| names.of(m.id(), m.name()))
             .ok_or_else(invalid_data)
     };
     settlement
@@ -422,6 +452,11 @@ pub(crate) fn record(
     record: &Record,
     members: &[Member],
 ) -> AppResult<RecordDetail> {
+    let shown = record
+        .versions()
+        .flat_map(|v| v.receipt.preview.people())
+        .map(|p| (p.id(), p.name()));
+    let names = Names::new(members, shown, record.versions().map(|v| v.actor));
     let past = overview.occurrences(record);
     let most = past
         .iter()
@@ -431,7 +466,7 @@ pub(crate) fn record(
         .unwrap_or_else(ExactAmount::zero);
     Ok(RecordDetail {
         day: record.day().to_string(),
-        content: content(record.latest(), overview, members)?,
+        content: content(record.latest(), overview, &names)?,
         cancelled: record.is_cancelled(),
         standing: match record.standing() {
             Standing::Open => SettlementState::Open,
@@ -446,7 +481,7 @@ pub(crate) fn record(
         },
         steps: record
             .versions()
-            .map(|version| step(version, record, members))
+            .map(|version| step(version, record, &names))
             .collect::<AppResult<_>>()?,
         occurrences: past
             .iter()
@@ -470,12 +505,12 @@ fn settled_day(overview: &Overview, id: &SettlementId) -> AppResult<String> {
         .ok_or_else(invalid_data)
 }
 
-fn content(receipt: &Receipt, overview: &Overview, members: &[Member]) -> AppResult<Content> {
+fn content(receipt: &Receipt, overview: &Overview, names: &Names<'_>) -> AppResult<Content> {
     Ok(match &receipt.preview {
         Preview::Expense { expense, payer, .. } => Content::Expense {
             title: expense.title().into(),
             months: months(receipt)?,
-            payer: text(payer),
+            payer: names.of(expense.terms().payer(), payer),
             amount: expense.terms().amount().into(),
             split: expense.terms().allocation().method().into(),
             shares: receipt
@@ -484,7 +519,7 @@ fn content(receipt: &Receipt, overview: &Overview, members: &[Member]) -> AppRes
                 .iter()
                 .filter(|share| expense.participants().contains(share.person.id()))
                 .map(|share| Share {
-                    name: person(&share.person),
+                    name: names.person(&share.person),
                     amount: (&share.share).into(),
                 })
                 .collect(),
@@ -495,15 +530,15 @@ fn content(receipt: &Receipt, overview: &Overview, members: &[Member]) -> AppRes
             reference,
             people: [raised, lowered],
         } => Content::Adjustment {
-            raised: person(raised),
-            lowered: person(lowered),
+            raised: names.person(raised),
+            lowered: names.person(lowered),
             amount: adjustment.terms().amount().into(),
             reason: adjustment.reason().into(),
             reference: reference
                 .as_ref()
                 .map(|r| {
                     let row = overview.started_at(r.original).ok_or_else(invalid_data)?;
-                    line(row, members).map(Box::new)
+                    line(row, names).map(Box::new)
                 })
                 .transpose()?,
         },
@@ -530,16 +565,12 @@ impl From<RecordStep> for Action {
     }
 }
 
-fn step(version: &Version, record: &Record, members: &[Member]) -> AppResult<Step> {
+fn step(version: &Version, record: &Record, names: &Names<'_>) -> AppResult<Step> {
     let receipt = &version.receipt;
     let change = receipt.change();
-    let registered = record
-        .versions()
-        .next()
-        .and_then(|first| ExpenseDate::day_of(first.receipt.at));
     Ok(Step {
         at: Moment::of(receipt.at).ok_or_else(invalid_data)?,
-        actor: Names(members).of(version.actor),
+        actor: names.who(version.actor),
         action: receipt.step().into(),
         reason: change
             .filter(|c| c.reason.preset.is_some() || !c.reason.text.trim().is_empty())
@@ -553,13 +584,12 @@ fn step(version: &Version, record: &Record, members: &[Member]) -> AppResult<Ste
                 text: c.reason.text.clone(),
             }),
         changes: change.map_or_else(Vec::new, |c| {
-            changes(&c.before, &receipt.preview, registered)
+            changes(&c.before, &receipt.preview, record, names)
         }),
     })
 }
 
-/// 変わったところ。立替日の指定がない版は、`registered`（最初に登録した日）とみなす。
-fn changes(before: &Preview, after: &Preview, registered: Option<ExpenseDate>) -> Vec<Change> {
+fn changes(before: &Preview, after: &Preview, record: &Record, names: &Names<'_>) -> Vec<Change> {
     match (before, after) {
         (
             Preview::Expense {
@@ -573,12 +603,8 @@ fn changes(before: &Preview, after: &Preview, registered: Option<ExpenseDate>) -
                 ..
             },
         ) => {
-            let day = |date: Option<ExpenseDate>| {
-                date.or(registered)
-                    .map(|on| on.to_string())
-                    .unwrap_or_default()
-            };
-            let (old_day, new_day) = (day(old.expense_date()), day(new.expense_date()));
+            let day = |preview| record.day_of(preview).to_string();
+            let (old_day, new_day) = (day(before), day(after));
             let split = |e: &roomshare_domain::expense::Expense| -> Split {
                 e.terms().allocation().method().into()
             };
@@ -592,8 +618,8 @@ fn changes(before: &Preview, after: &Preview, registered: Option<ExpenseDate>) -
                     after: new.terms().amount().into(),
                 }),
                 (old.terms().payer() != new.terms().payer()).then(|| Change::Payer {
-                    before: text(old_payer),
-                    after: text(new_payer),
+                    before: names.of(old.terms().payer(), old_payer),
+                    after: names.of(new.terms().payer(), new_payer),
                 }),
                 (split(old) != split(new)).then(|| Change::Split {
                     before: split(old),
@@ -602,7 +628,7 @@ fn changes(before: &Preview, after: &Preview, registered: Option<ExpenseDate>) -
             ]
             .into_iter()
             .flatten()
-            .chain(share_changes(before, after))
+            .chain(share_changes(before, after, names))
             .chain(
                 [
                     (old_day != new_day).then_some(Change::Day {
@@ -621,24 +647,12 @@ fn changes(before: &Preview, after: &Preview, registered: Option<ExpenseDate>) -
         }
         (
             Preview::Adjustment {
-                adjustment: old,
-                people: [old_raised, old_lowered],
-                ..
+                adjustment: old, ..
             },
             Preview::Adjustment {
-                adjustment: new,
-                people: [new_raised, new_lowered],
-                ..
+                adjustment: new, ..
             },
         ) => [
-            (old_raised.id() != new_raised.id()).then(|| Change::Raised {
-                before: person(old_raised),
-                after: person(new_raised),
-            }),
-            (old_lowered.id() != new_lowered.id()).then(|| Change::Lowered {
-                before: person(old_lowered),
-                after: person(new_lowered),
-            }),
             (old.terms().amount() != new.terms().amount()).then(|| Change::Amount {
                 before: old.terms().amount().into(),
                 after: new.terms().amount().into(),
@@ -656,7 +670,7 @@ fn changes(before: &Preview, after: &Preview, registered: Option<ExpenseDate>) -
     }
 }
 
-fn share_changes(before: &Preview, after: &Preview) -> Vec<Change> {
+fn share_changes(before: &Preview, after: &Preview, names: &Names<'_>) -> Vec<Change> {
     let mut people = after.people();
     for person in before.people() {
         if !people.iter().any(|p| p.id() == person.id()) {
@@ -668,7 +682,7 @@ fn share_changes(before: &Preview, after: &Preview) -> Vec<Change> {
         .filter_map(|p| {
             let (old, new) = (before.share_of(p.id()), after.share_of(p.id()));
             (old != new).then(|| Change::Share {
-                name: person(p),
+                name: names.person(p),
                 before: (&old).into(),
                 after: (&new).into(),
             })
@@ -679,32 +693,36 @@ fn share_changes(before: &Preview, after: &Preview) -> Vec<Change> {
 pub(crate) fn settlement(
     overview: &Overview,
     settlement: &Settlement,
-    balances: Vec<Balance>,
+    balance_rows: &[BalanceRow],
     members: &[Member],
 ) -> AppResult<SettlementDetail> {
-    let mut included = vec![];
-    for row in overview.rows() {
-        let Item::Record(record) = &row.item else {
-            continue;
-        };
-        for version in record.versions() {
-            if version.settled_in.as_ref() == Some(&settlement.id) {
-                included.push(Included {
-                    action: version.receipt.step().into(),
-                    line: Line {
-                        day: row.day.to_string(),
-                        item: record_line(&version.receipt)?,
-                    },
-                });
-            }
-        }
-    }
+    let versions = overview.settled_in(&settlement.id);
+    let shown = shown_members(balance_rows)
+        .chain(shown_in_transfers(settlement))
+        .chain(
+            versions
+                .iter()
+                .flat_map(|(_, version)| shown_in_line(&version.receipt.preview)),
+        );
+    let actor = Actor::Member(settlement.actor);
+    let names = Names::new(members, shown, [actor]);
     Ok(SettlementDetail {
         at: Moment::of(settlement.at).ok_or_else(invalid_data)?,
-        actor: Names(members).of(roomshare_domain::Actor::Member(settlement.actor)),
-        transfers: transfers(settlement)?,
-        balances,
-        included,
+        actor: names.who(actor),
+        transfers: transfers(settlement, &names)?,
+        balances: balances(balance_rows, &names),
+        included: versions
+            .into_iter()
+            .map(|(day, version)| {
+                Ok(Included {
+                    action: version.receipt.step().into(),
+                    line: Line {
+                        day: day.to_string(),
+                        item: record_line(&version.receipt, &names)?,
+                    },
+                })
+            })
+            .collect::<AppResult<_>>()?,
     })
 }
 
@@ -734,3 +752,6 @@ pub(crate) fn search(query: &str) -> Option<Search> {
     }
     Some(search)
 }
+
+#[cfg(test)]
+mod tests;

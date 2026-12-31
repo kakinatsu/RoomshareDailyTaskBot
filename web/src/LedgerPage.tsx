@@ -1,4 +1,4 @@
-import { type ReactNode, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Balance, Ledger, Line, LineItem } from './api-types.ts';
 import { itemTitle, monthName, shortDay, whoName, yen } from './format.ts';
 import { RecordView } from './RecordView.tsx';
@@ -25,10 +25,14 @@ export function LedgerPage({ url }: { url: URL }) {
   const id = url.searchParams.get('id');
   const selected = url.pathname !== '/' && id !== null;
   const list = useKeptScroll(selected);
+  const detail = useMovedFocus(selected ? url.pathname + url.search : null, list);
 
   const change = (part: Partial<Conditions>) => setConditions((now) => ({ ...now, ...part }));
   const narrowed = [conditions.kind, conditions.payer, conditions.from, conditions.to].some(Boolean);
-  const balances = remote.state === 'ready' ? remote.content.balances : [];
+  const [members, setMembers] = useState<Balance[]>([]);
+  useEffect(() => {
+    if (remote.state === 'ready') setMembers(remote.content.balances);
+  }, [remote]);
 
   return (
     <div className={selected ? 'ledger selected' : 'ledger'}>
@@ -45,12 +49,10 @@ export function LedgerPage({ url }: { url: URL }) {
             />
           </label>
           <button type="button" aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
-            絞り込む
+            絞り込む{narrowed && '（指定あり）'}
           </button>
         </div>
-        {(filtering || narrowed) && (
-          <Filters conditions={conditions} balances={balances} change={change} />
-        )}
+        {filtering && <Filters conditions={conditions} members={members} change={change} />}
         {(conditions.title || narrowed) && (
           <button type="button" className="plain" onClick={() => setConditions(EMPTY)}>
             さがすのをやめる
@@ -61,7 +63,7 @@ export function LedgerPage({ url }: { url: URL }) {
         </Loaded>
       </main>
       {selected && (
-        <aside aria-label="選んだもの" key={`${url.pathname}?${id}`}>
+        <aside ref={detail} tabIndex={-1} aria-label="選んだもの" key={`${url.pathname}?${id}`}>
           <Link to="/" className="back">
             台帳へ戻る
           </Link>
@@ -102,12 +104,26 @@ function useKeptScroll(selected: boolean) {
   return list;
 }
 
+/** 1件を開いたらその中身へ、閉じたら元の行へ、キーボードと読み上げの位置を移す。 */
+function useMovedFocus(opened: string | null, list: RefObject<HTMLElement | null>) {
+  const detail = useRef<HTMLElement>(null);
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    const row = [...(list.current?.querySelectorAll('a') ?? [])].find((link) => link.getAttribute('href') === last.current);
+    (opened === null ? row : detail.current)?.focus({ preventScroll: true });
+    last.current = opened;
+  }, [opened, list]);
+  return detail;
+}
+
 function Filters(props: {
   conditions: Conditions;
-  balances: Balance[];
+  members: Balance[];
   change: (part: Partial<Conditions>) => void;
 }) {
-  const { conditions, balances, change } = props;
+  const { conditions, members, change } = props;
+  // 停止中の人は、候補の最後に置く。
+  const payers = [...members.filter(({ active }) => active), ...members.filter(({ active }) => !active)];
   return (
     <div className="filters">
       <label>
@@ -124,7 +140,7 @@ function Filters(props: {
         支払った人
         <select value={conditions.payer} onChange={(event) => change({ payer: event.target.value })}>
           <option value="">全員</option>
-          {balances.map(({ member, name }) => (
+          {payers.map(({ member, name }) => (
             <option key={member} value={member}>
               {name}
             </option>
@@ -151,6 +167,8 @@ export function Loaded<T>(props: { remote: Remote<T>; reload: () => void; childr
       return <p role="status">読んでいます…</p>;
     case 'missing':
       return <p>この記録は見つかりませんでした。</p>;
+    case 'unreadable':
+      return <p role="status">この条件では探せません。日付は、1970年から2099年までの日を入れてください。</p>;
     case 'failed':
       return (
         <div className="failed" role="alert">
@@ -205,11 +223,10 @@ export function Balances({ balances }: { balances: Balance[] }) {
     <section className="balances" aria-label="今の貸し借り">
       <h2>貸し借り</h2>
       <dl>
-        {balances.map(({ member, name, active, amount }) => (
+        {balances.map(({ member, name, amount }) => (
           <div key={member}>
             <dt>
               {name}
-              {!active && '（停止中）'}
             </dt>
             <dd>{yen(amount, true)}</dd>
           </div>

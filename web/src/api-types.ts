@@ -13,7 +13,11 @@ export type Months = { first: string, last: string, };
 
 export type Who = { "kind": "named", name: string, } | { "kind": "recurring" } | { "kind": "unknown" };
 
-export type Balance = { member: string, name: string, active: boolean, amount: Amount, };
+export type Balance = { member: string, 
+/**
+ * 停止中の人には、その状態を添えた名前。
+ */
+name: string, active: boolean, amount: Amount, };
 
 export type Ledger = { balances: Array<Balance>, 
 /**
@@ -81,7 +85,7 @@ export type Reason = { choice: ReasonChoice | null, text: string, };
 
 export type ReasonChoice = "mistake" | "fullRefund" | "noCharge" | "other";
 
-export type Change = { "field": "title", before: string, after: string, } | { "field": "amount", before: Amount, after: Amount, } | { "field": "payer", before: string, after: string, } | { "field": "split", before: Split, after: Split, } | { "field": "share", name: string, before: Amount, after: Amount, } | { "field": "day", before: string, after: string, } | { "field": "memo", before: string, after: string, } | { "field": "raised", before: string, after: string, } | { "field": "lowered", before: string, after: string, } | { "field": "adjustmentReason", before: string, after: string, };
+export type Change = { "field": "title", before: string, after: string, } | { "field": "amount", before: Amount, after: Amount, } | { "field": "payer", before: string, after: string, } | { "field": "split", before: Split, after: Split, } | { "field": "share", name: string, before: Amount, after: Amount, } | { "field": "day", before: string, after: string, } | { "field": "memo", before: string, after: string, } | { "field": "adjustmentReason", before: string, after: string, };
 
 export type Occurrence = { months: Months, record: string, amount: Amount, 
 /**
@@ -95,7 +99,7 @@ export type SettlementDetail = { at: Moment, actor: Who, transfers: Array<Transf
  */
 balances: Array<Balance>, 
 /**
- * 精算に入った記録。新しい順。
+ * 精算に入った記録。どれも精算したときの内容で、日付の新しい順。
  */
 included: Array<Included>, };
 

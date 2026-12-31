@@ -94,8 +94,8 @@ test('Discord で登録した記録を、台帳の一覧・検索・1件の中�
   const before = {...foodLine, item: {...foodLine.item, amount: yen(900)}};
   const uncancelled = {...goodsLine, item: {...goodsLine.item, cancelled: false}};
   assert.deepEqual(settled, {actor: me, transfers: settlement.item.transfers, balances, included: [
-    {action: 'registered', line: uncancelled}, {action: 'cancelled', line: goodsLine},
-    {action: 'registered', line: before}, {action: 'corrected', line: foodLine},
+    {action: 'cancelled', line: goodsLine}, {action: 'corrected', line: foodLine},
+    {action: 'registered', line: uncancelled}, {action: 'registered', line: before},
   ]});
   assert.equal((await f.db.prepare('SELECT COUNT(*) n FROM ledger_events').first('n')), 6, '見るだけでは記録は増えない');
 });

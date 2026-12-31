@@ -47,19 +47,17 @@ pub enum Standing {
 pub struct Record {
     first: Version,
     later: Vec<Version>,
-    day: ExpenseDate,
+    /// 最初に登録した日。
+    registered: ExpenseDate,
 }
 
 impl Record {
     fn new(first: Version, later: Vec<Version>) -> AppResult<Self> {
-        let latest = later.last().unwrap_or(&first);
-        let day = latest
-            .receipt
-            .preview
-            .expense_date()
-            .or_else(|| ExpenseDate::day_of(first.receipt.at))
-            .ok_or_else(invalid_data)?;
-        Ok(Self { first, later, day })
+        Ok(Self {
+            registered: ExpenseDate::day_of(first.receipt.at).ok_or_else(invalid_data)?,
+            first,
+            later,
+        })
     }
 
     pub fn latest(&self) -> &Receipt {
@@ -73,7 +71,12 @@ impl Record {
 
     /// 立替なら立替日、残高調整なら登録した日。
     pub fn day(&self) -> ExpenseDate {
-        self.day
+        self.day_of(&self.latest().preview)
+    }
+
+    /// `preview` の内容だったときの日付。立替日の指定がなければ、最初に登録した日とみなす。
+    pub fn day_of(&self, preview: &Preview) -> ExpenseDate {
+        preview.expense_date().unwrap_or(self.registered)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -88,7 +91,15 @@ impl Record {
                 *sum = sum.plus(&amount);
             }
         }
-        match self.versions().filter_map(|v| v.settled_in.as_ref()).last() {
+        // 額が動かない訂正も精算の対象になるので、額が動いた版の精算を選ぶ。
+        let moved = |v: &&Version| v.deltas().iter().any(|(_, amount)| !amount.is_zero());
+        let settled = || self.versions().filter(|v| v.settled_in.is_some());
+        let settlement = settled()
+            .filter(moved)
+            .last()
+            .or_else(|| settled().next())
+            .and_then(|v| v.settled_in.as_ref());
+        match settlement {
             None => Standing::Open,
             Some(id) if open.values().all(ExactAmount::is_zero) => Standing::Settled(id.clone()),
             Some(id) => Standing::DifferenceOpen(id.clone()),
@@ -266,6 +277,21 @@ impl Overview {
             Item::Settlement(settlement) if settlement.id == *id => Some(&**settlement),
             Item::Settlement(_) | Item::Record(_) | Item::Skip(_) => None,
         })
+    }
+
+    /// 精算に入った版と、その版の内容での日付。日付の新しい順。
+    pub fn settled_in(&self, id: &SettlementId) -> Vec<(ExpenseDate, &Version)> {
+        let mut versions: Vec<_> = self
+            .records()
+            .flat_map(|record| {
+                record
+                    .versions()
+                    .map(|v| (record.day_of(&v.receipt.preview), v))
+            })
+            .filter(|(_, version)| version.settled_in.as_ref() == Some(id))
+            .collect();
+        versions.sort_by_key(|(day, version)| Reverse((*day, version.seq)));
+        versions
     }
 
     /// `seq` のイベントで登録した記録か、確定した精算の行。

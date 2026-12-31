@@ -169,10 +169,6 @@ function describe(change: Change): { name: string; before: string; after: string
       return { name: '立替日', before: longDay(change.before), after: longDay(change.after) };
     case 'memo':
       return words('メモ', change);
-    case 'raised':
-      return words('増える人', change);
-    case 'lowered':
-      return words('減る人', change);
     case 'adjustmentReason':
       return words('調整の理由', change);
   }

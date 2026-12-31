@@ -372,6 +372,49 @@ fn 精算した後に額が変わったときだけ_差額が次の精算に入�
 }
 
 #[test]
+fn 額が動かない訂正だけが後の精算に入っても_額が動いた精算を示す() {
+    let mut book = Book::default();
+    book.register(1, "cake", &expense("ケーキ", "3000", "M-1", ""), None);
+    book.settle(2, "S-1");
+    let renamed = expense("いちごのケーキ", "3000", "M-1", "");
+    book.change(3, "cake", ChangeIntent::Correct, &renamed);
+    book.settle(4, "S-2");
+    let standing = |id| SettlementId::parse(id).unwrap();
+    assert_eq!(book.standing("cake"), Standing::Settled(standing("S-1")));
+    book.change(5, "cake", ChangeIntent::Cancel, &renamed);
+    assert_eq!(
+        book.standing("cake"),
+        Standing::DifferenceOpen(standing("S-1"))
+    );
+}
+
+#[test]
+fn 精算に入った記録は_後で立替日を直しても精算したときの日付のまま示す() {
+    let mut book = Book::default();
+    book.register(1, "cake", &expense("ケーキ", "3000", "M-1", ""), None);
+    book.register(
+        2,
+        "pizza",
+        &expense("Pizza", "2900", "M-2", "2026-12-05"),
+        None,
+    );
+    book.settle(6, "S-1");
+    book.change(
+        7,
+        "cake",
+        ChangeIntent::Correct,
+        &expense("ケーキ", "3000", "M-1", "2026-12-20"),
+    );
+    let overview = book.overview(vec![]);
+    let included: Vec<_> = overview
+        .settled_in(&SettlementId::parse("S-1").unwrap())
+        .into_iter()
+        .map(|(day, version)| (day, version.seq.get()))
+        .collect();
+    assert_eq!(included, [(on("2026-12-05"), 2), (on("2026-12-01"), 1)]);
+}
+
+#[test]
 fn 定期支払いのこれまでの回は_取り消したものを除いて新しい順に出す() {
     let mut book = sample();
     book.register(
