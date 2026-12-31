@@ -9,7 +9,7 @@ use serde_json::json;
 #[test]
 fn 共通メニューは主操作と再開を別行にし既存の識別子を維持する() {
     assert_eq!(
-        record::menu(),
+        record::menu(record::WebUi::Closed),
         json!({
             "content":"### 共通メニュー", "embeds":[],
             "components":[
@@ -20,6 +20,24 @@ fn 共通メニューは主操作と再開を別行にし既存の識別子を�
                 {"type":1,"components":[{"type":2,"style":2,"label":"下書きから再開","custom_id":"v1:r:resume"}]}
             ], "allowed_mentions":{"parse":[]}
         })
+    );
+}
+
+#[test]
+fn 共通メニューの2行目には_webuiを使える環境でだけ_web_で開くを足す() {
+    let labels = |web| {
+        record::menu(web)["components"][1]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| json!([b["label"], b["custom_id"]]))
+            .collect::<Vec<_>>()
+    };
+    let resume = json!(["下書きから再開", "v1:r:resume"]);
+    assert_eq!(labels(record::WebUi::Closed), std::slice::from_ref(&resume));
+    assert_eq!(
+        labels(record::WebUi::Open),
+        [resume, json!(["Web で開く", "v1:w:link"])]
     );
 }
 

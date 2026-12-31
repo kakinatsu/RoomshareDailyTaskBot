@@ -20,6 +20,7 @@ pub mod draft;
 pub mod error;
 pub mod ids;
 pub mod ledger;
+pub mod login;
 pub mod member;
 pub mod post;
 pub mod record;

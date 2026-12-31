@@ -16,6 +16,8 @@ TASK_CHANNEL_ID = "REPLACE_TASK_CHANNEL_ID"
 OPERATION_CHANNEL_ID = "REPLACE_OPERATION_CHANNEL_ID"
 DISCORD_PUBLIC_KEY = "REPLACE_PUBLIC_KEY"
 FORM_SESSION_TTL_MS = "600000"
+# "open" のときだけ WebUI が使える。画面のファイルも、開けた環境の設定にだけ足す（deploy-config.mjs）
+WEB_UI = "closed"
 
 [[d1_databases]]
 binding = "DB"

@@ -23,6 +23,7 @@ num-bigint = "0.4"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 worker = { version = "=0.8.7", features = ["d1"] }
+sha2 = { version = "0.10", default-features = false }
 
 # コーディング方針（docs/implementation/コーディング方針.md）の機械による検査。
 # 試験のコードでは外す（lib.rs の cfg_attr）。

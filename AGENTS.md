@@ -27,5 +27,5 @@
 - 完了報告では「自動テストで確認した範囲」「模擬環境の前提」「実機・障害時に残る確認」を分けて記録する。テスト件数や CI 成功だけで受け入れ完了と判断しない。
 
 ## 4. 検証とレビュー
-- ローカル検証は `pnpm run verify` で一括実行する。一部だけを実行する `verify:scripts`・`verify:docs`・`verify:rust`・`verify:worker` の内容は [package.json](package.json) にある。PR 本文と差分を見る文書検査は、ローカルの `verify` には含まれず CI で実行される。
+- ローカル検証は `pnpm run verify` で一括実行する。一部だけを実行する `verify:scripts`・`verify:docs`・`verify:rust`・`verify:worker`・`verify:web` の内容は [package.json](package.json) にある。PR 本文と差分を見る文書検査は、ローカルの `verify` には含まれず CI で実行される。
 - コードを変更する PR は、実装したのとは別のコンテキスト（新しいセッションやサブエージェント）が [レビュー担当の手順](.agents/verifier.md) に従ってレビューする。

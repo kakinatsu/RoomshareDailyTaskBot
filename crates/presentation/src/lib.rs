@@ -20,6 +20,7 @@ pub mod delivery;
 pub mod discord;
 pub mod error;
 pub mod history;
+pub mod login;
 pub mod member;
 mod member_display;
 pub mod record;

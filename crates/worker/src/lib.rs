@@ -18,6 +18,8 @@ mod random;
 #[cfg(target_arch = "wasm32")]
 mod router;
 #[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
 mod wiring;
 
 #[cfg(target_arch = "wasm32")]

@@ -1,0 +1,81 @@
+:root {
+  --ink: #1f2321;
+  --quiet: #59605c;
+  --line: #dfe2e0;
+  --accent: #a63c0c;
+  color: var(--ink);
+  background: #fff;
+  font: 16px/1.5 "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1 { margin: 0; font-size: 22px; line-height: 1.3; }
+p { margin: 0; }
+a { color: var(--accent); }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid #f0a37f; outline-offset: 1px; }
+
+.note { color: var(--quiet); font-size: 14px; }
+.primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 50px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+.center {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 96px 28px 28px;
+}
+.center ol { margin: 0; padding-left: 24px; }
+.center li + li { margin-top: 10px; }
+
+.frame { display: flex; flex-direction: column; min-height: 100dvh; }
+.frame main { flex: 1; display: flex; flex-direction: column; gap: 16px; padding: 24px 20px; }
+.frame nav {
+  order: 1;
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  padding: 8px 8px max(8px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+.frame nav a {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.frame nav a[aria-current] { background: var(--ink); color: #fff; font-weight: 700; }
+
+@media (min-width: 800px) {
+  .frame { flex-direction: row; }
+  .frame nav {
+    order: 0;
+    top: 0;
+    flex-direction: column;
+    gap: 4px;
+    width: 200px;
+    height: 100dvh;
+    padding: 20px 12px;
+    border-top: 0;
+    border-right: 1px solid var(--line);
+  }
+  .frame nav a { flex: none; justify-content: flex-start; padding: 0 14px; }
+  .frame main { padding: 28px 32px; }
+}

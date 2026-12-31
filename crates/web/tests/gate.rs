@@ -1,0 +1,258 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::unimplemented,
+    clippy::arithmetic_side_effects,
+    reason = "試験は前提が崩れたらその場で止まってよい"
+)]
+use roomshare_application::ids::SessionId;
+use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins};
+use roomshare_application::record::AppResult;
+use roomshare_domain::member::DiscordUserId;
+use roomshare_domain::time::Timestamp;
+use roomshare_web::{respond, Incoming, Method, Reply};
+use std::cell::RefCell;
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+const SITE: &str = "https://web.example";
+const MINUTE: u64 = 60_000;
+
+#[derive(Default)]
+struct Memory {
+    links: RefCell<Vec<(DiscordUserId, String, Timestamp)>>,
+    logins: RefCell<Vec<(DiscordUserId, String, Timestamp)>>,
+}
+
+impl LoginStore for Memory {
+    async fn save_link(
+        &self,
+        actor: DiscordUserId,
+        key: &LinkKey,
+        expires: Timestamp,
+    ) -> AppResult<()> {
+        let mut links = self.links.borrow_mut();
+        links.retain(|l| l.0 != actor);
+        links.push((actor, key.reveal().into(), expires));
+        Ok(())
+    }
+    async fn exchange(
+        &self,
+        link: &LinkKey,
+        login: &LoginKey,
+        now: Timestamp,
+        expires: Timestamp,
+    ) -> AppResult<bool> {
+        let mut links = self.links.borrow_mut();
+        let Some(at) = links.iter().position(|l| l.1 == link.reveal() && l.2 > now) else {
+            return Ok(false);
+        };
+        let (actor, ..) = links.remove(at);
+        self.logins
+            .borrow_mut()
+            .push((actor, login.reveal().into(), expires));
+        Ok(true)
+    }
+    async fn owner(&self, login: &LoginKey, now: Timestamp) -> AppResult<Option<DiscordUserId>> {
+        Ok(self
+            .logins
+            .borrow()
+            .iter()
+            .find(|l| l.1 == login.reveal() && l.2 > now)
+            .map(|l| l.0))
+    }
+    async fn clear(&self) -> AppResult<()> {
+        self.links.borrow_mut().clear();
+        self.logins.borrow_mut().clear();
+        Ok(())
+    }
+}
+
+/// この試験の保存先は待たないので、1回で終わる。
+fn run<T>(future: impl Future<Output = T>) -> T {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => value,
+        Poll::Pending => unimplemented!("待つ保存先は使わない"),
+    }
+}
+
+fn at(ms: u64) -> Timestamp {
+    Timestamp::from_unix_millis(ms).unwrap()
+}
+fn secret(n: u8) -> SessionId {
+    SessionId::from_bytes([n; 16])
+}
+fn person(n: u8) -> DiscordUserId {
+    DiscordUserId::parse(&format!("10000000000000000{n}")).unwrap()
+}
+
+struct Site {
+    logins: Logins<Memory>,
+}
+
+impl Site {
+    fn new() -> Self {
+        Self {
+            logins: Logins {
+                store: Memory::default(),
+            },
+        }
+    }
+    fn issue(&self, who: u8, link: u8, now: u64) {
+        run(self
+            .logins
+            .issue_link(person(who), &LinkKey::new(secret(link)), at(now)))
+        .unwrap();
+    }
+    fn ask(&self, request: Incoming<'_>, new_login: u8, now: u64) -> Reply {
+        run(respond(
+            request,
+            &self.logins,
+            LoginKey::new(secret(new_login)),
+            at(now),
+        ))
+    }
+    fn log_in(&self, link: u8, new_login: u8, now: u64) -> Reply {
+        let body = secret(link);
+        self.ask(
+            Incoming {
+                body: body.as_str(),
+                ..post("/api/login")
+            },
+            new_login,
+            now,
+        )
+    }
+    fn open(&self, login: u8, now: u64) -> Reply {
+        let cookie = format!("theme=dark; __Host-login={}", secret(login));
+        self.ask(
+            Incoming {
+                cookie: Some(&cookie),
+                ..get("/api/session")
+            },
+            99,
+            now,
+        )
+    }
+}
+
+fn get(path: &str) -> Incoming<'_> {
+    Incoming {
+        method: Method::Get,
+        path,
+        own_origin: SITE,
+        origin: None,
+        cookie: None,
+        body: "",
+    }
+}
+fn post(path: &str) -> Incoming<'_> {
+    Incoming {
+        method: Method::Post,
+        origin: Some(SITE),
+        ..get(path)
+    }
+}
+
+#[test]
+fn リンクは5分だけ有効() {
+    let site = Site::new();
+    site.issue(1, 1, 0);
+    assert_eq!(site.log_in(1, 11, 5 * MINUTE), Reply::LinkUnusable);
+    assert_eq!(
+        site.log_in(1, 11, 5 * MINUTE - 1),
+        Reply::LoggedIn {
+            set_cookie: format!(
+                "__Host-login={}; Max-Age=86400; Path=/; Secure; HttpOnly; SameSite=Strict",
+                secret(11)
+            )
+        }
+    );
+}
+
+#[test]
+fn リンクは1回だけ使え_新しく出すと前のものは使えない() {
+    let site = Site::new();
+    site.issue(1, 1, 0);
+    site.issue(1, 2, 0);
+    assert_eq!(site.log_in(1, 11, 1), Reply::LinkUnusable);
+    assert_eq!(site.log_in(2, 11, 1).status(), 204);
+    assert_eq!(site.log_in(2, 12, 1), Reply::LinkUnusable);
+    assert_eq!(site.open(12, 1), Reply::LoginRequired);
+}
+
+#[test]
+fn ログインは24時間で切れ_使い続けても延びない() {
+    let site = Site::new();
+    site.issue(1, 1, 0);
+    site.log_in(1, 11, 0);
+    for hour in 0..24 {
+        assert_eq!(site.open(11, hour * 60 * MINUTE), Reply::Done);
+    }
+    assert_eq!(site.open(11, 24 * 60 * MINUTE - 1), Reply::Done);
+    assert_eq!(site.open(11, 24 * 60 * MINUTE), Reply::LoginRequired);
+}
+
+#[test]
+fn 二つの端末で同時に使え_片方で入り直してももう片方は切れない() {
+    let site = Site::new();
+    for (link, login) in [(1, 11), (2, 12), (3, 13)] {
+        site.issue(1, link, 0);
+        site.log_in(link, login, 0);
+    }
+    for login in [11, 12, 13] {
+        assert_eq!(site.open(login, 1), Reply::Done);
+    }
+}
+
+#[test]
+fn 全員の無効化は_ログインと未使用のリンクをどちらも止め_その後は入り直せる() {
+    let site = Site::new();
+    site.issue(1, 1, 0);
+    site.log_in(1, 11, 0);
+    site.issue(2, 2, 0);
+    run(site.logins.log_out_everyone()).unwrap();
+    assert_eq!(site.open(11, 1), Reply::LoginRequired);
+    assert_eq!(site.log_in(2, 12, 1), Reply::LinkUnusable);
+    site.issue(1, 3, 1);
+    assert_eq!(site.log_in(3, 13, 2).status(), 204);
+    assert_eq!(site.open(13, 3), Reply::Done);
+}
+
+#[test]
+fn ほかのサイトや送信元の分からない書き込みは_リンクを使う前に断る() {
+    let site = Site::new();
+    site.issue(1, 1, 0);
+    let key = secret(1);
+    for origin in [None, Some("https://evil.example"), Some("null")] {
+        let request = Incoming {
+            origin,
+            body: key.as_str(),
+            ..post("/api/login")
+        };
+        assert_eq!(site.ask(request, 11, 1), Reply::ForeignOrigin, "{origin:?}");
+    }
+    assert_eq!(site.log_in(1, 11, 1).status(), 204);
+}
+
+#[test]
+fn ログインしていなければ_あるパスもないパスも同じ応答を返す() {
+    let site = Site::new();
+    for path in ["/api/session", "/api/unknown"] {
+        for cookie in [None, Some("__Host-login=x"), Some("other=1")] {
+            let request = Incoming {
+                cookie,
+                ..get(path)
+            };
+            assert_eq!(site.ask(request, 11, 0), Reply::LoginRequired);
+        }
+    }
+    site.issue(1, 1, 0);
+    site.log_in(1, 11, 0);
+    let cookie = format!("__Host-login={}", secret(11));
+    let request = Incoming {
+        cookie: Some(&cookie),
+        ..get("/api/unknown")
+    };
+    assert_eq!(site.ask(request, 99, 1), Reply::NotFound);
+}

@@ -34,7 +34,21 @@ export function deployConfig(template, values) {
   }
   const left = config.match(/REPLACE_\w+/);
   if (left) throw Error(`wrangler.toml の ${left[0]} を置き換える値が決まっていません。`);
-  return config;
+  return values.WEB_UI === 'open' ? openWebUi(config) : config;
+}
+
+// 画面のファイルは Worker を通らずに配られる。使い始めるまで、開けていない環境には載せない。
+const ASSETS = `
+[assets]
+directory = "../../web/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/interactions", "/health"]
+`;
+
+function openWebUi(config) {
+  const line = 'WEB_UI = "closed"';
+  if (config.split(line).length !== 2) throw Error(`wrangler.toml に ${line} の行がちょうど1つ必要です。`);
+  return config.replace(line, 'WEB_UI = "open"') + ASSETS;
 }
 
 if (import.meta.url === pathToFileURL(argv[1]).href) {

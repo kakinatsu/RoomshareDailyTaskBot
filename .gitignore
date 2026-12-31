@@ -1,6 +1,6 @@
 /target/
 /pkg/
-/node_modules/
+node_modules/
 /.wrangler/
 .dev.vars
 .dev.vars.*
@@ -11,3 +11,4 @@
 /commands.discord.json
 /guild-state.json
 __pycache__/
+/web/dist/
