@@ -39,7 +39,7 @@ pub use confirmation::{
     confirmation, confirmation_page, draft_choice, draft_screen, input_summary, preset_reason,
 };
 pub use form::{modal, parse, reason_text};
-pub use menu::{account, menu, temporary};
+pub use menu::{account, menu, temporary, WebUi};
 pub use post::{change_post, public_post};
 pub use summary::summary;
 pub(crate) use summary::{expense_date, long_date, record_date, summary_details};

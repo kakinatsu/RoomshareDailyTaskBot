@@ -6,6 +6,7 @@ members = [
     "crates/application",
     "crates/persistence",
     "crates/presentation",
+    "crates/web",
     "crates/worker",
 ]
 

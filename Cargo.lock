@@ -763,6 +763,7 @@ dependencies = [
  "roomshare-domain",
  "serde",
  "serde_json",
+ "sha2",
  "worker",
 ]
 
@@ -781,6 +782,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "roomshare-web"
+version = "0.1.0"
+dependencies = [
+ "roomshare-application",
+ "roomshare-domain",
+]
+
+[[package]]
 name = "roomshare-worker"
 version = "0.10.0"
 dependencies = [
@@ -793,6 +802,7 @@ dependencies = [
  "roomshare-domain",
  "roomshare-persistence",
  "roomshare-presentation",
+ "roomshare-web",
  "serde",
  "serde_json",
  "wasm-bindgen",

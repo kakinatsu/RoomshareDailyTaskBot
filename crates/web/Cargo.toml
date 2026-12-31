@@ -1,0 +1,31 @@
+[package]
+name = "roomshare-web"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+# Web の窓口。ブラウザーから来た要求を、ログイン中の人の操作に直す。Discord の入力の段や下書きには依存しない。
+[dependencies]
+roomshare-domain = { path = "../domain" }
+roomshare-application = { path = "../application" }
+
+# コーディング方針（docs/implementation/コーディング方針.md）の機械による検査。
+# 試験のコードでは外す（lib.rs の cfg_attr）。
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+as_conversions = "deny"
+arithmetic_side_effects = "deny"
+wildcard_enum_match_arm = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

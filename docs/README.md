@@ -19,10 +19,10 @@
 ## 設計と検証
 
 - [コーディング方針](implementation/コーディング方針.md) — 業務層のコードの書き方。型でミスを防ぐ方法と、ルールをデータの側に置く書き方。
-- [セキュリティ設計](implementation/セキュリティ設計.md) — Discord Bot（実装済み）と WebUI（未実装）に共通する、信頼の境界とセキュリティの基本方針。
+- [セキュリティ設計](implementation/セキュリティ設計.md) — Discord Bot と WebUI に共通する、信頼の境界とセキュリティの基本方針。
 - [会計の型設計と処理契約](implementation/会計の型設計と処理契約.md) — 会計の計算と保存の型、処理の契約。
 - [下書き管理と確認の原子性](implementation/下書き管理と確認の原子性.md) — 下書きと確認の状態、失効条件、業務操作と一体で保存する境界。
-- [Worker の構成](implementation/Workerの構成.md) — Discord の受付・応答の期限・公開投稿の配送と、各層のつなぎ方。
+- [Worker の構成](implementation/Workerの構成.md) — Discord と WebUI の受付・応答の期限・公開投稿の配送と、各層のつなぎ方。
 - [初期スキーマと保存表現](implementation/初期スキーマと保存表現.md)・[会計保存の列設計と検証](implementation/会計保存の列設計と検証.md) — D1 の表と列、保存する値の形。
 - [試験の到達範囲](implementation/試験の到達範囲.md)・[手で確かめること](implementation/手で確かめること.md) — 自動試験で確かめていること、分からないままのこと、実機で確かめること。
 

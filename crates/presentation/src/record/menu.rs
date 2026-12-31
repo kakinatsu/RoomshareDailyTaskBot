@@ -2,11 +2,27 @@ use super::route::{prepare_id, BrowseRoute};
 use crate::billing::route::BillingRoute;
 use crate::discord::route::MenuRoute;
 use crate::discord::{button, message_rows, primary_button};
+use crate::login::LoginRoute;
 use crate::task::route::TaskEntry;
 use roomshare_application::record::flow::Entry;
 use serde_json::Value;
 
-pub fn menu() -> Value {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebUi {
+    Open,
+    /// まだ使い始めていない。
+    Closed,
+}
+
+pub fn menu(web: WebUi) -> Value {
+    let mut second = vec![button(
+        ja!("menu.resume_draft"),
+        &prepare_id(&Entry::Resume),
+    )];
+    match web {
+        WebUi::Open => second.push(button(ja!("menu.web"), LoginRoute::Link.custom_id())),
+        WebUi::Closed => {}
+    }
     message_rows(
         ja!("menu.home_title"),
         vec![
@@ -14,10 +30,7 @@ pub fn menu() -> Value {
                 primary_button(ja!("task.tasks"), &TaskEntry::Menu.custom_id()),
                 primary_button(ja!("menu.accounting"), &MenuRoute::Account.custom_id()),
             ],
-            vec![button(
-                ja!("menu.resume_draft"),
-                &prepare_id(&Entry::Resume),
-            )],
+            second,
         ],
     )
 }

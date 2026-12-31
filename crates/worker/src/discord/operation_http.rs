@@ -1,10 +1,13 @@
 use crate::{
     clock::now,
-    configuration::var,
+    configuration::{var, web_ui},
     discord::client::{self, snowflake},
     discord::interaction::{callback, patch},
 };
-use roomshare_presentation::{discord::message, record::menu};
+use roomshare_presentation::{
+    discord::message,
+    record::{menu, WebUi},
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use worker::*;
@@ -74,6 +77,7 @@ struct Repair<'a> {
     channel: &'a str,
     app: &'a str,
     token: &'a str,
+    web: WebUi,
 }
 
 impl Repair<'_> {
@@ -192,7 +196,7 @@ impl Repair<'_> {
 
     async fn menu(&self, guild: &str) -> std::result::Result<String, String> {
         self.check_history(guild).await?;
-        let mut payload = menu();
+        let mut payload = menu(self.web);
         let mut ids = self.pinned_messages(&payload).await?;
         let Some(newest) = ids.pop_last() else {
             let posted = self
@@ -257,6 +261,7 @@ pub(crate) async fn respond(v: Value, env: Env, ctx: Context) -> Result<Response
             channel: &channel,
             app: &app,
             token: &bot_token,
+            web: web_ui(&env),
         };
         let mut results = vec![];
         for target in targets {

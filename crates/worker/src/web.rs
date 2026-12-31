@@ -1,0 +1,78 @@
+//! Workers の要求と応答を、Web の窓口の型につなぐ。
+use crate::{clock, configuration::var, random, wiring};
+use roomshare_application::error::{invalid_data, AppError};
+use roomshare_application::ids::GuildId;
+use roomshare_application::login::LoginKey;
+use roomshare_application::record::AppResult;
+use roomshare_domain::time::Timestamp;
+use roomshare_presentation::error::Text;
+use roomshare_web::{Incoming, Reply};
+use worker::{console_log, Env, Method, Request, Response, Result};
+
+/// 受け取る本文の上限（バイト）。
+const BODY_LIMIT: usize = 16 * 1024;
+
+pub(crate) async fn respond(mut request: Request, env: Env) -> Result<Response> {
+    let reply = match read(&mut request).await? {
+        Some(body) => answer(&request, &body, &env)
+            .await
+            .unwrap_or_else(Reply::Failed),
+        None => return Response::error("Content too large", 413),
+    };
+    if let Reply::Failed(error) = &reply {
+        console_log!("web failed: {}", error.text());
+    }
+    let mut response = Response::empty()?.with_status(reply.status());
+    let headers = response.headers_mut();
+    headers.set("Cache-Control", "no-store")?;
+    if let Reply::LoggedIn { set_cookie } = &reply {
+        headers.set("Set-Cookie", set_cookie)?;
+    }
+    Ok(response)
+}
+
+async fn read(request: &mut Request) -> Result<Option<String>> {
+    let declared = request
+        .headers()
+        .get("Content-Length")?
+        .and_then(|length| length.parse::<usize>().ok());
+    if declared.is_some_and(|length| length > BODY_LIMIT) {
+        return Ok(None);
+    }
+    let body = request.text().await?;
+    Ok((body.len() <= BODY_LIMIT).then_some(body))
+}
+
+async fn answer(request: &Request, body: &str, env: &Env) -> AppResult<Reply> {
+    let platform = |_: worker::Error| -> AppError { invalid_data() };
+    let guild = GuildId::parse(&var(env, "DISCORD_GUILD_ID")).ok_or_else(invalid_data)?;
+    let logins = wiring::logins(env, guild).map_err(platform)?;
+    let url = request.url().map_err(platform)?;
+    let headers = request.headers();
+    let (origin, cookie) = (
+        headers.get("Origin").map_err(platform)?,
+        headers.get("Cookie").map_err(platform)?,
+    );
+    let now: Timestamp = clock::instant(clock::now())?;
+    let incoming = Incoming {
+        method: match request.method() {
+            Method::Get => roomshare_web::Method::Get,
+            Method::Post => roomshare_web::Method::Post,
+            Method::Head
+            | Method::Put
+            | Method::Patch
+            | Method::Delete
+            | Method::Options
+            | Method::Connect
+            | Method::Trace
+            | Method::Report => roomshare_web::Method::Other,
+        },
+        path: url.path(),
+        own_origin: &url.origin().ascii_serialization(),
+        origin: origin.as_deref(),
+        cookie: cookie.as_deref(),
+        body,
+    };
+    let new_login = LoginKey::new(random::session("web_login")?);
+    Ok(roomshare_web::respond(incoming, &logins, new_login, now).await)
+}

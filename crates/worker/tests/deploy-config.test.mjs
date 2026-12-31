@@ -48,3 +48,17 @@ test('ひな形に、値の決まっていない項目が増えたら止まる',
   assert.throws(() => deployConfig(`${template}NEW_ID = "REPLACE_NEW_ID"\n`, values),
     {message:'wrangler.toml の REPLACE_NEW_ID を置き換える値が決まっていません。'});
 });
+
+test('WebUI は、open を渡した環境でだけ開き、画面のファイルを載せる', () => {
+  for (const WEB_UI of [undefined, '', 'closed', 'true']) {
+    assert.equal(deployConfig(template, {...values, WEB_UI}), deployConfig(template, values), String(WEB_UI));
+  }
+  const closed = deployConfig(template, values);
+  assert.ok(!closed.includes('[assets]'));
+  const [before, assets] = deployConfig(template, {...values, WEB_UI:'open'}).split('\n[assets]\n');
+  assert.equal(before, closed.replace('WEB_UI = "closed"', 'WEB_UI = "open"'));
+  assert.equal(assets, `directory = "../../web/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/interactions", "/health"]
+`);
+});

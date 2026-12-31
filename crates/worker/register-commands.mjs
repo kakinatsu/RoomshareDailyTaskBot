@@ -19,6 +19,7 @@ const commands=[
     {type:3,name:'reason',description:'理由（任意）',required:false,max_length:100}]},
   {name:'member-rename',type:1,description:'会計の表示名を変える',options:[...target,
     {type:3,name:'name',description:'新しい表示名。省くと今の Discord の名前にする',required:false,max_length:32}]},
+  {name:'web-logout',type:1,description:'全員の WebUI のログインを無効にする（確認が出る）'},
 ];
 const names=commands.map(c=>`/${c.name}`).join('・');
 if(process.argv.includes('--apply')) {

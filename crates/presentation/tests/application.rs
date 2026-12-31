@@ -414,7 +414,7 @@ fn render_and_parse_five_labels_distinguishes_empty_and_missing_and_rejects_wron
     let mut s = session(members(), input(), Stage::Basic);
     s.definition = Definition::V1;
     for v in [
-        ui::menu(),
+        ui::menu(ui::WebUi::Open),
         ui::account(),
         ui::temporary(),
         ui::progress(&Entry::New, "準備中"),
@@ -581,7 +581,7 @@ fn 長い分数は埋め込みに表示し全員の負担額と増減を省略�
 #[test]
 fn メニューの戻るボタンは行き先を示し編集と区別する() {
     assert_eq!(
-        ui::menu()["components"][0]["components"][1]["label"],
+        ui::menu(ui::WebUi::Closed)["components"][0]["components"][1]["label"],
         "会計"
     );
     assert_eq!(ui::account()["content"], "### 会計メニュー");

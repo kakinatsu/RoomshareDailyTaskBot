@@ -1,6 +1,6 @@
 use crate::{
     clock::now,
-    configuration::var,
+    configuration::{var, web_ui},
     discord::client::{self, snowflake},
 };
 use roomshare_application::billing::flow::BillingScope;
@@ -11,6 +11,7 @@ use roomshare_domain::member::DiscordUserId;
 use roomshare_presentation::discord::route::{MenuRoute, RouteInteractionKind};
 use roomshare_presentation::discord::validation;
 use roomshare_presentation::error::Text;
+use roomshare_presentation::login::{LoginRoute, LOG_OUT_COMMAND};
 use roomshare_presentation::record::route::segment;
 use roomshare_presentation::{history, record as ui};
 use serde_json::{json, Value};
@@ -33,7 +34,9 @@ async fn command(v: Value, env: Env, ctx: Context) -> Result<Response> {
     Response::from_json(&callback(
         4,
         if data["name"] == "menu" {
-            ui::menu()
+            ui::menu(web_ui(&env))
+        } else if data["name"] == LOG_OUT_COMMAND {
+            crate::discord::login_http::command(&env)
         } else if data["name"] == "task" {
             roomshare_presentation::task::menu()
         } else if data["name"] == "pay" {
@@ -144,11 +147,18 @@ pub(crate) async fn respond(mut request: Request, env: Env, ctx: Context) -> Res
     }
     if kind == RouteInteractionKind::MessageComponent {
         let screen = MenuRoute::parse(id).map(|route| match route {
-            MenuRoute::Home => ui::menu(),
+            MenuRoute::Home => ui::menu(web_ui(&env)),
             MenuRoute::Account => ui::account(),
             MenuRoute::Temporary => ui::temporary(),
         });
         if let Some(screen) = screen {
+            return Response::from_json(&callback(update_kind, screen));
+        }
+        if let Some(route) = LoginRoute::parse(id) {
+            let origin = request.url()?.origin().ascii_serialization();
+            let screen =
+                crate::discord::login_http::respond(route, &env, guild_id, actor_id, &origin)
+                    .await?;
             return Response::from_json(&callback(update_kind, screen));
         }
     }

@@ -71,12 +71,19 @@ jobs:
       - run: pnpm run verify:scripts
       - run: pnpm run verify:rust
       - run: pnpm run verify:worker
+      - run: pnpm run verify:web
       # deploy には、ここで検査した成果物をそのまま渡す
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: worker-build
           path: crates/worker/build
+          if-no-files-found: error
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
           if-no-files-found: error
 
   # main への push は試験環境へ、手動の実行は本番へ出す。値は、それぞれの環境の Secrets に置く。
@@ -102,6 +109,10 @@ jobs:
         with:
           name: worker-build
           path: crates/worker/build
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
       - name: Write the deployment config
         env:
           WORKER_NAME: ${{ secrets.WORKER_NAME }}
@@ -113,6 +124,8 @@ jobs:
           TASK_CHANNEL_ID: ${{ secrets.TASK_CHANNEL_ID }}
           OPERATION_CHANNEL_ID: ${{ secrets.OPERATION_CHANNEL_ID }}
           DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          # 全部の画面がそろうまで、本番では Web を開かない
+          WEB_UI: ${{ github.event_name == 'workflow_dispatch' && 'closed' || 'open' }}
         run: node crates/worker/deploy-config.mjs
       - name: Apply D1 migrations
         env:

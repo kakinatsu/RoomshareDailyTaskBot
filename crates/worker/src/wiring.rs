@@ -6,6 +6,7 @@ use roomshare_application::billing::{
 };
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::GuildId;
+use roomshare_application::login::{LoginStore, Logins};
 use roomshare_application::member::MemberStore;
 use roomshare_application::record::{
     delivery::RecordPostStore, flow::RecordStore, query::AccountingReadStore, AppResult,
@@ -14,7 +15,7 @@ use roomshare_application::settlement::flow::SettlementStore;
 use roomshare_application::task::{delivery::TaskPostStore, TaskStore};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_persistence::{
-    member::d1::D1Members, record::d1::D1Accounting, task::d1::D1TaskStore,
+    login::d1::D1Logins, member::d1::D1Members, record::d1::D1Accounting, task::d1::D1TaskStore,
 };
 use worker::{Env, Result};
 
@@ -52,6 +53,12 @@ pub(crate) fn accounting(
 
 pub(crate) fn members(env: &Env, guild: GuildId) -> Result<impl MemberStore> {
     Ok(D1Members::new(env.d1("DB")?, guild))
+}
+
+pub(crate) fn logins(env: &Env, guild: GuildId) -> Result<Logins<impl LoginStore>> {
+    Ok(Logins {
+        store: D1Logins::new(env.d1("DB")?, guild),
+    })
 }
 
 pub(crate) fn tasks(

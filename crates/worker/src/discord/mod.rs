@@ -9,6 +9,8 @@ pub(crate) mod client;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod interaction;
 #[cfg(target_arch = "wasm32")]
+mod login_http;
+#[cfg(target_arch = "wasm32")]
 mod member_http;
 #[cfg(target_arch = "wasm32")]
 mod operation_http;

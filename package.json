@@ -9,11 +9,12 @@
     "check": "wrangler deploy --config crates/worker/wrangler.toml --dry-run",
     "test:docs": "python scripts/check_docs.py all",
     "test:core": "python scripts/check_core_purity.py && cargo test -p roomshare-domain -p roomshare-application --locked",
-    "verify": "pnpm run verify:scripts && pnpm run verify:docs && pnpm run verify:rust && pnpm run verify:worker",
+    "verify": "pnpm run verify:scripts && pnpm run verify:docs && pnpm run verify:rust && pnpm run verify:worker && pnpm run verify:web",
     "verify:scripts": "python scripts/check_core_purity.py && python scripts/check_guardrails.py && python -m unittest discover -s scripts",
     "verify:docs": "python scripts/check_docs.py all",
     "verify:rust": "cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo clippy -p roomshare-persistence -p roomshare-worker --target wasm32-unknown-unknown --locked -- -D warnings && cargo test --workspace --locked",
-    "verify:worker": "pnpm run build && pnpm test && pnpm run check"
+    "verify:worker": "pnpm run build && pnpm test && pnpm run check",
+    "verify:web": "pnpm --filter ./web run check && pnpm --filter ./web run test && pnpm --filter ./web run build"
   },
   "devDependencies": {
     "wrangler": "4.157.0"

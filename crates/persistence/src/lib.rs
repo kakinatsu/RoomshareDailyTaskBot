@@ -22,6 +22,7 @@ mod d1;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod d1_number;
 pub mod ledger;
+pub mod login;
 pub mod member;
 pub mod record;
 pub mod settlement;
