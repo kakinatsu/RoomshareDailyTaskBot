@@ -13,7 +13,7 @@ const MARGIN: i64 = 600_000;
 const IN_FLIGHT: i64 = 60_000;
 /// 自動で送り直す期間（3日）。
 pub const RETRY_PERIOD: Duration = Duration::from_millis(259_200_000);
-/// 1回の定時処理で送り直す記録と精算の数。
+/// 1回の処理で送る記録と精算の数。
 const BATCH: usize = 10;
 
 /// 何をきっかけに送るか。
