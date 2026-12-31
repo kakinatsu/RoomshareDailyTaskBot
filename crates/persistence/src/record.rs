@@ -209,6 +209,8 @@ pub struct ExpenseInputBody {
     pub adjustment: Option<AdjustmentInputBody>,
     #[serde(default)]
     pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expense_date: String,
     pub title: String,
     pub amount: String,
     pub payer: String,
@@ -225,6 +227,7 @@ impl From<&RecordForm> for ExpenseInputBody {
                 recurring: input.recurring().map(Into::into),
                 adjustment: None,
                 description: f.description.clone(),
+                expense_date: f.expense_date.clone(),
                 title: f.title.clone(),
                 amount: f.amount.clone(),
                 payer: f.payer.clone(),
@@ -242,6 +245,7 @@ impl From<&RecordForm> for ExpenseInputBody {
                     reference: a.reference.as_ref().map(ReferenceBody::from),
                 }),
                 description: String::new(),
+                expense_date: String::new(),
                 title: String::new(),
                 amount: a.form.amount.clone(),
                 payer: String::new(),
@@ -260,6 +264,7 @@ impl ExpenseInputBody {
             let form = ExpenseForm {
                 title: self.title.clone(),
                 description: self.description.clone(),
+                expense_date: self.expense_date.clone(),
                 amount: self.amount.clone(),
                 payer: self.payer.clone(),
                 participants: self.participants.clone(),
@@ -280,6 +285,7 @@ impl ExpenseInputBody {
         if self.recurring.is_some()
             || !self.title.is_empty()
             || !self.description.is_empty()
+            || !self.expense_date.is_empty()
             || !self.payer.is_empty()
             || !self.participants.is_empty()
             || self.split != crate::stored::split(SplitMethod::Share(ShareSplit::Equal))

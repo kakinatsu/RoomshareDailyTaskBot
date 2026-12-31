@@ -225,3 +225,21 @@ fn 種類の名前は書いて読むと同じ種類に戻る() {
     }
     assert_eq!(entry_kind("expense"), None);
 }
+
+#[test]
+fn 立替日は保存した日のまま読み_列が空なら登録した日とみなす() {
+    let book = BookId::parse("book").unwrap();
+    // 2026-12-28 00:00 JST
+    let start = Timestamp::from_unix_millis(1_798_383_600_000).unwrap();
+    // 記録した時刻は 1970-01-01 09:00 JST の3ミリ秒後。
+    let registered = Timestamp::from_signed_unix_millis(-32_400_000);
+    for (column, occurred_at) in [(Some("2026-12-28"), start), (None, registered)] {
+        let mut tables = tables();
+        tables.expenses[0].expense_date = column.map(Into::into);
+        let event = tables.decode().unwrap().remove(0).restore(&book).unwrap();
+        assert_eq!(
+            (event.meta.recorded_at, event.meta.occurred_at),
+            (Timestamp::from_unix_millis(3).unwrap(), occurred_at),
+        );
+    }
+}

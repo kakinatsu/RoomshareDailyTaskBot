@@ -8,6 +8,7 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::history::event_label;
+use crate::record::record_date;
 use crate::record::route::{prepare_id, BrowseRoute};
 use roomshare_application::error::{AppError, StorageError};
 use roomshare_application::ids::SessionId;
@@ -239,7 +240,7 @@ fn target_lines(
                 .join("\n");
             Ok(ja!(
                 "settlement.target_line",
-                at = seconds(e.recorded_at()),
+                date = record_date(r, 'f'),
                 delta = deltas,
                 kind = event_label(e),
                 title = match &r.preview {

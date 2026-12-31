@@ -57,6 +57,7 @@ fn every_app_error_shows_the_message_of_its_locale_key() {
             "confirmation.cannot_commit",
         ),
         (Expense(X::Description), "expense.invalid_input"),
+        (Expense(X::ExpenseDate), "expense.invalid_expense_date"),
         (Expense(X::Title), "expense.invalid_title"),
         (Expense(X::CandidatesChanged), "expense.candidates_changed"),
         (Expense(X::Terms(T::Malformed)), "expense.invalid_input"),

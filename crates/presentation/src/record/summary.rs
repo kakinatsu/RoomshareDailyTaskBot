@@ -1,12 +1,16 @@
 //! 立替・残高調整の内容の要約。
 use super::record_label;
 use crate::amount::{emphasized, grouped_number, yen};
+use crate::billing::format_jst_date;
+use crate::discord::seconds;
 use crate::error::UiResult;
 use crate::member_display::label as member_label;
 use roomshare_application::record::{
-    AdjustmentDraft, Member, Person, Preview, Reference, ReferenceTarget, Share,
+    AdjustmentDraft, Member, Person, Preview, Receipt, Reference, ReferenceTarget, Share,
 };
-use roomshare_domain::expense::{ShareSplit, SplitMethod};
+use roomshare_domain::expense::{ExpenseDate, ShareSplit, SplitMethod};
+use roomshare_domain::ledger::{RecordFamily, RecordStep};
+use roomshare_domain::time::Timestamp;
 use roomshare_domain::MemberId;
 
 pub(super) fn split_label(split: Option<SplitMethod>) -> &'static str {
@@ -55,6 +59,49 @@ pub(super) fn expense_person(
         share = grouped_number(&yen(&line.share, false)),
         weight = ratio_suffix(form, line.person.id())
     )
+}
+
+/// 「2026/12/28」。
+pub(crate) fn short_date(on: ExpenseDate) -> String {
+    let date = on.jst_date();
+    format!("{:04}/{:02}/{:02}", date.year, date.month, date.day)
+}
+
+/// 「2026/12/28（月）」。
+pub(crate) fn long_date(on: ExpenseDate) -> String {
+    format_jst_date(on.jst_date())
+}
+
+/// 確認に示す立替日の行。`now` より後の日なら、注意を添える。
+pub(super) fn date_line(p: &Preview, now: Timestamp) -> String {
+    let Some(on) = p.expense_date().or_else(|| ExpenseDate::day_of(now)) else {
+        return String::new();
+    };
+    let mut line = ja!("expense.date_line", date = long_date(on));
+    if on.is_after_day_of(now) {
+        line.push_str(ja!("expense.date_future"));
+    }
+    line
+}
+
+/// 記録に添える日付。立替の登録なら立替日、ほかはそれをした日時。`style` は Discord の時刻の書式。
+pub(crate) fn record_date(r: &Receipt, style: char) -> String {
+    let on = match r.step() {
+        RecordStep::Registered => expense_date(r),
+        RecordStep::Corrected | RecordStep::Cancelled => None,
+    };
+    on.map_or_else(|| format!("<t:{}:{style}>", seconds(r.at)), short_date)
+}
+
+/// 受領の立替日。
+pub(crate) fn expense_date(r: &Receipt) -> Option<ExpenseDate> {
+    match r.family() {
+        RecordFamily::Expense => r
+            .preview
+            .expense_date()
+            .or_else(|| ExpenseDate::day_of(r.at)),
+        RecordFamily::Adjustment => None,
+    }
 }
 
 pub fn summary(p: &Preview) -> UiResult<String> {

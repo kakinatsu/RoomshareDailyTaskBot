@@ -7,6 +7,7 @@ use crate::settlement::tables::{BalanceRow, PlanRow, SettlementRow, TargetRow, T
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::{self, AppResult, Confirmation, Receipt, ReceiptKind};
 use roomshare_application::settlement::Settlement;
+use roomshare_domain::expense::ExpenseDate;
 use roomshare_domain::ledger::{EntryKind, RecordKey, RecordNo};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
@@ -75,6 +76,11 @@ impl Tables {
             .find(|ch| ch.confirmation == id)
             .map(|ch| ch.decode(intent(&c.kind)?, events))
             .transpose()?;
+        // 立替日の列が空の版は、元の記録の立替日を引き継ぐ。
+        let p = match &ch {
+            Some(ch) => p.or_dated(ch.before.expense_date()),
+            None => p,
+        };
         c.decode(p, ch)
     }
     pub fn plan(&self, id: &str) -> AppResult<roomshare_application::settlement::flow::SavedPlan> {
@@ -147,7 +153,8 @@ impl Tables {
                             return Err(invalid());
                         }
                         let preview = read(self.expenses.iter().find(|e| e.confirmation == key))?
-                            .decode(&self.people, &self.shares)?;
+                            .decode(&self.people, &self.shares)?
+                            .or_dated(ExpenseDate::day_of(time(row.at)?));
                         events.push(LedgerEvent::of_record(
                             seq,
                             roomshare_domain::Actor::Recurring,
@@ -201,7 +208,10 @@ impl Tables {
                         kind,
                         confirmation: c.id().clone(),
                         guard: Some(c.guard().clone()),
-                        preview: c.preview().clone(),
+                        preview: c
+                            .preview()
+                            .clone()
+                            .or_dated(ExpenseDate::day_of(time(row.at)?)),
                         at: time(row.at)?,
                         delivery: delivery(
                             &read(self.posts.iter().find(|p| p.seq == row.seq))?.status,

@@ -109,7 +109,7 @@ export default {
               const source=await target.prepare("SELECT * FROM accounting_confirmations WHERE guild=? AND status='committed' AND family='expense' ORDER BY rowid LIMIT 1").bind(guild).first();
               await target.batch([
                 target.prepare("INSERT INTO accounting_confirmations SELECT guild,'injected-record',actor,'correct',family,'injected-draft',1,record_key,expires,'committed' FROM accounting_confirmations WHERE guild=? AND id=?").bind(guild,source.id),
-                target.prepare("INSERT INTO expense_versions SELECT guild,'injected-record',title||'改訂',description,amount,payer,payer_name,split FROM expense_versions WHERE guild=? AND confirmation=?").bind(guild,source.id),
+                target.prepare("INSERT INTO expense_versions(guild,confirmation,title,description,amount,payer,payer_name,split) SELECT guild,'injected-record',title||'改訂',description,amount,payer,payer_name,split FROM expense_versions WHERE guild=? AND confirmation=?").bind(guild,source.id),
                 target.prepare("INSERT INTO expense_people SELECT guild,'injected-record',member,position,name FROM expense_people WHERE guild=? AND confirmation=?").bind(guild,source.id),
                 target.prepare("INSERT INTO expense_shares SELECT guild,'injected-record',member,position,name,weight_n,weight_d,amount,share_n,share_d FROM expense_shares WHERE guild=? AND confirmation=?").bind(guild,source.id),
                 target.prepare("INSERT INTO record_changes SELECT guild,'injected-record',record,seq,NULL,'',0 FROM ledger_events WHERE guild=? AND confirmation=?").bind(guild,source.id),
@@ -134,7 +134,7 @@ export default {
                 const guild=accountGuard.args[0],source=accountEvent.args[5];
                 await target.batch([
                   target.prepare("INSERT INTO accounting_confirmations SELECT guild,'injected-other-confirmation','100000000000000008',kind,family,'injected-other-draft',revision,'injected-other-record',expires,'committed' FROM accounting_confirmations WHERE guild=? AND id=?").bind(guild,source),
-                  target.prepare("INSERT INTO expense_versions SELECT guild,'injected-other-confirmation',title,description,amount,payer,payer_name,split FROM expense_versions WHERE guild=? AND confirmation=?").bind(guild,source),
+                  target.prepare("INSERT INTO expense_versions(guild,confirmation,title,description,amount,payer,payer_name,split) SELECT guild,'injected-other-confirmation',title,description,amount,payer,payer_name,split FROM expense_versions WHERE guild=? AND confirmation=?").bind(guild,source),
                   target.prepare("INSERT INTO expense_people SELECT guild,'injected-other-confirmation',member,position,name FROM expense_people WHERE guild=? AND confirmation=?").bind(guild,source),
                   target.prepare("INSERT INTO expense_shares SELECT guild,'injected-other-confirmation',member,position,name,weight_n,weight_d,amount,share_n,share_d FROM expense_shares WHERE guild=? AND confirmation=?").bind(guild,source),...rival]);
               }else if(env.TEST_ACCOUNTING_RACE==='settled'){

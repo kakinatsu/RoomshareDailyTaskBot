@@ -272,7 +272,7 @@ where
         let (guard, input, stage, change) = match entry {
             Entry::New => (
                 None,
-                RecordForm::new_expense(&members, self.scope.actor),
+                RecordForm::new_expense(&members, self.scope.actor).dated_today(self.runtime.now()),
                 Stage::Basic,
                 None,
             ),
@@ -459,6 +459,12 @@ where
     /// フォームの送信。下書きを保存して、下書きの画面を返す。取消の理由なら、取消の確認を出す。
     pub async fn submit(&self, s: FormSession, submitted: Submission) -> Flow<Screen<F>, F> {
         let Submission { input, reason } = submitted;
+        // 送り直しでも同じ入力になるよう、送信した時刻ではなく準備した時刻をもとにする。
+        let prepared = s
+            .expires
+            .checked_sub(self.runtime.form_lifetime())
+            .ok_or_else(invalid)?;
+        let input = input.with_dated_input(prepared);
         let mut change = s.change.clone();
         match s.stage {
             Stage::Reason | Stage::CancelOther => {
@@ -736,7 +742,8 @@ where
         new_id: &RequestKey,
     ) -> Flow<Screen<F>, F> {
         let members = self.store.members().await?;
-        let input = RecordForm::new_expense(&members, self.scope.actor);
+        let input =
+            RecordForm::new_expense(&members, self.scope.actor).dated_today(self.runtime.now());
         let d = self
             .replace_draft(guard, request, new_id, input, None)
             .await?;

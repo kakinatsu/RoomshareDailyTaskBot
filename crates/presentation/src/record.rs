@@ -42,7 +42,7 @@ pub use form::{modal, parse, reason_text};
 pub use menu::{account, menu, temporary};
 pub use post::{change_post, public_post};
 pub use summary::summary;
-pub(crate) use summary::summary_details;
+pub(crate) use summary::{expense_date, long_date, record_date, summary_details};
 
 pub fn screen(screen: RecordScreen<Problem>) -> UiResult<Value> {
     match screen {
@@ -259,7 +259,7 @@ pub fn change_event_detail(r: &Receipt, page: usize) -> UiResult<Value> {
         &ja!(
             "change.event_body",
             kind = change_kind(ch),
-            summary = change_confirmation_body(ch, &r.preview)?
+            summary = change_confirmation_body(ch, &r.preview, r.at)?
         ),
         COLOR_ACCOUNTING,
         None,

@@ -20,7 +20,7 @@ fn 立替詳細は支払から始まり登録確認だけに件名と総額の�
     let es = events("1201", 1);
     let v = render_detail(&es, "record1", 0).unwrap();
     assert_eq!(v["embeds"][0]["title"], "牛乳　1,201円");
-    assert_eq!(body(&v), "支払：なつ\n\n> **なつ**　600¹⁄₂円（**＋600**¹⁄₂円）\n> **たろう**　600¹⁄₂円（**−600**¹⁄₂円）\n\n-# ID: E-1 ・ <@1> ・ <t:1:f>");
+    assert_eq!(body(&v), "支払：なつ\n\n> **なつ**　600¹⁄₂円（**＋600**¹⁄₂円）\n> **たろう**　600¹⁄₂円（**−600**¹⁄₂円）\n\n-# ID: E-1 ・ <@1> ・ 1970/01/01（木）");
     assert!(record::summary(&es[0].receipt().unwrap().preview)
         .unwrap()
         .starts_with("### 牛乳　1,201円\n支払：なつ"));
@@ -37,16 +37,16 @@ fn 立替と調整の詳細は末尾にだけidを示し取消済みを赤にし
         },
         reference: None,
     });
-    for (input, title, id) in [
-        (input("1201"), "牛乳　1,201円", "E-1"),
-        (adjustment, "残高調整　1,201円", "A-1"),
+    for (input, title, id, date) in [
+        (input("1201"), "牛乳　1,201円", "E-1", "1970/01/01（木）"),
+        (adjustment, "残高調整　1,201円", "A-1", "<t:1:f>"),
     ] {
         let registered =
             LedgerEvent::of_record(EventSeq::new(1).unwrap(), by(), receipt(&input, 1)).unwrap();
         let active = render_detail(std::slice::from_ref(&registered), "record1", 0).unwrap();
         assert_eq!(active["embeds"][0]["title"], title);
         assert_eq!(active["embeds"][0]["color"], COLOR_ACCOUNTING);
-        assert!(body(&active).ends_with(&format!("-# ID: {id} ・ <@1> ・ <t:1:f>")));
+        assert!(body(&active).ends_with(&format!("-# ID: {id} ・ <@1> ・ {date}")));
         assert_eq!(
             rows(&active),
             json!([
@@ -186,7 +186,7 @@ fn 長い詳細と取消確認は全ページを辿れ確認は最終ページ�
         assert!(page < 30);
     }
     assert!(page > 0);
-    assert!(descriptions.ends_with("-# ID: E-1 ・ <@1> ・ <t:1:f>"));
+    assert!(descriptions.ends_with("-# ID: E-1 ・ <@1> ・ 1970/01/01（木）"));
     let c = cancellation(
         &RequestKey::parse("cancel").unwrap(),
         r.change().unwrap().clone(),

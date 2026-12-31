@@ -13,7 +13,9 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::record::route::{prepare_id, BrowseRoute, RecordDetailView, HISTORY_PICK};
-use crate::record::{amount_text, reason_line, receipt_label, summary_details};
+use crate::record::{
+    amount_text, expense_date, long_date, reason_line, receipt_label, record_date, summary_details,
+};
 use crate::settlement::route::SettlementRoute;
 use crate::task::route::{HISTORY_PICK as TASK_HISTORY_PICK, LIST_PICK as TASK_LIST_PICK};
 use roomshare_application::error::invalid_data;
@@ -64,7 +66,7 @@ pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
             ja!(
                 "change.event_line",
                 actor = actor(entry.actor),
-                at = seconds(receipt.at),
+                date = record_date(receipt, 'f'),
                 kind = entry_label(EntryKind::Record(receipt.family(), receipt.step())),
                 reason = receipt.change().map(reason_line).unwrap_or_default()
             )
@@ -91,7 +93,7 @@ pub fn expense_detail(detail: &RecordDetail, page: usize) -> UiResult<Value> {
     body.push_str(&ja!(
         "record.detail_footer",
         actor = actor(head.actor),
-        at = seconds(r.at),
+        date = expense_date(r).map_or_else(|| format!("<t:{}:f>", seconds(r.at)), long_date),
         id = receipt_label(r)
     ));
     let mut rows = vec![];
@@ -201,7 +203,7 @@ pub fn accounting_history(history: &HistoryPage) -> UiResult<Value> {
             ja!(
                 "change.history_item",
                 amount = amount,
-                at = seconds(e.recorded_at()),
+                date = record_date(r, 'd'),
                 kind = kind,
                 title = title
             )
