@@ -535,7 +535,10 @@ pub fn step_of(change: Option<&Change>) -> RecordStep {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     /// 件名・金額・人・分け方。残高調整では、人・金額・理由。
+    /// 定期支払いの回では、金額だけ（最初に入れた画面と同じ）。
     Basic,
+    /// 定期支払いの回で、その回だけ変える件名・人・分け方。
+    Conditions,
     Ratio,
     /// 一人ずつの金額。
     Amounts,

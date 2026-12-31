@@ -424,7 +424,12 @@ async fn submit<
     let input = ui::parse(&s, data)?;
     let reason = match s.stage {
         Stage::Reason | Stage::CancelOther => ui::reason_text(data),
-        Stage::Basic | Stage::Ratio | Stage::Amounts | Stage::Details | Stage::Replace => None,
+        Stage::Basic
+        | Stage::Conditions
+        | Stage::Ratio
+        | Stage::Amounts
+        | Stage::Details
+        | Stage::Replace => None,
     };
     ui::screen(records.submit(s, Submission { input, reason }).await?)
 }

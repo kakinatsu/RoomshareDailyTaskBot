@@ -149,6 +149,8 @@ pub struct DraftScreen {
     pub draft: Draft,
     pub confirmation: Result<Confirmation, AppError>,
     pub basic: FormSession,
+    /// その回だけの条件を開くフォーム（定期支払いの回だけ）。
+    pub conditions: Option<FormSession>,
     /// 数値の段（比率・金額）を開くフォーム。
     pub numbers: Option<FormSession>,
     /// 説明の段を開くフォーム（立替だけ）。
@@ -336,6 +338,7 @@ where
                     Stage::Ratio => Some(SplitMethod::Share(ShareSplit::Ratio)),
                     Stage::Amounts => Some(SplitMethod::Amounts),
                     Stage::Basic
+                    | Stage::Conditions
                     | Stage::Details
                     | Stage::Reason
                     | Stage::CancelOther
@@ -388,6 +391,7 @@ where
             Stage::Basic
             | Stage::Ratio
             | Stage::Amounts
+            | Stage::Conditions
             | Stage::Details
             | Stage::Reason
             | Stage::CancelOther => self.frontend.check_form(&session)?,
@@ -473,7 +477,12 @@ where
                 ch.reason.text = text;
                 validate_reason(ch)?;
             }
-            Stage::Basic | Stage::Ratio | Stage::Amounts | Stage::Details | Stage::Replace => {}
+            Stage::Basic
+            | Stage::Conditions
+            | Stage::Ratio
+            | Stage::Amounts
+            | Stage::Details
+            | Stage::Replace => {}
         }
         let key = session_key(&s.id)?;
         if s.stage == Stage::CancelOther {
@@ -575,10 +584,15 @@ where
                 )
             };
             let basic = session(Stage::Basic).await?;
+            let conditions = match draft.input() {
+                RecordForm::Recurring(_, _) => Some(session(Stage::Conditions).await?),
+                RecordForm::Expense(_) | RecordForm::Adjustment(_) => None,
+            };
             let numbers = match stage {
                 Stage::Basic => None,
                 Stage::Ratio
                 | Stage::Amounts
+                | Stage::Conditions
                 | Stage::Details
                 | Stage::Reason
                 | Stage::CancelOther
@@ -594,19 +608,22 @@ where
                 Some(_) => Some(session(Stage::Reason).await?),
                 None => None,
             };
-            Ok::<_, F::Error>((basic, numbers, details, reason))
+            Ok::<_, F::Error>((basic, conditions, numbers, details, reason))
         };
         Ok(match sessions.await {
-            Ok((basic, numbers, details, reason)) => RecordScreen::Draft(Box::new(DraftScreen {
-                draft: draft.clone(),
-                confirmation,
-                basic,
-                numbers,
-                details,
-                reason,
-                page,
-                entry,
-            })),
+            Ok((basic, conditions, numbers, details, reason)) => {
+                RecordScreen::Draft(Box::new(DraftScreen {
+                    draft: draft.clone(),
+                    confirmation,
+                    basic,
+                    conditions,
+                    numbers,
+                    details,
+                    reason,
+                    page,
+                    entry,
+                }))
+            }
             Err(problem) => RecordScreen::Progress { entry, problem },
         })
     }

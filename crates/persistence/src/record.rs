@@ -566,6 +566,7 @@ pub fn delivery(code: &str) -> AppResult<Delivery> {
 fn stage_code(s: Stage) -> &'static str {
     match s {
         Stage::Basic => "basic",
+        Stage::Conditions => "conditions",
         Stage::Ratio => "ratio",
         Stage::Amounts => "amounts",
         Stage::Details => "details",
@@ -578,6 +579,7 @@ fn stage_code(s: Stage) -> &'static str {
 fn stage(code: &str) -> Option<Stage> {
     Some(match code {
         "basic" => Stage::Basic,
+        "conditions" => Stage::Conditions,
         "ratio" => Stage::Ratio,
         "amounts" => Stage::Amounts,
         "details" => Stage::Details,

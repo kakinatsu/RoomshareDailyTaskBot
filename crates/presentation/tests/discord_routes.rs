@@ -150,6 +150,7 @@ fn 会計の表示と入力と確定は対象と版とページを保って解�
     }
     for (code, stage) in [
         ("basic", Stage::Basic),
+        ("conditions", Stage::Conditions),
         ("ratio", Stage::Ratio),
         ("amounts", Stage::Amounts),
         ("details", Stage::Details),

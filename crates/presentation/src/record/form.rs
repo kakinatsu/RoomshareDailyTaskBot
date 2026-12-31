@@ -88,7 +88,7 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
             ja!("change.other_label"),
             ja!("change.other_form"),
         )),
-        Stage::Basic | Stage::Ratio | Stage::Amounts | Stage::Replace => None,
+        Stage::Basic | Stage::Conditions | Stage::Ratio | Stage::Amounts | Stage::Replace => None,
     };
     if let Some((id, value, max, label_text, title)) = text_stage {
         let mut c = text(id, value, max);
@@ -115,7 +115,7 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
         RecordForm::Adjustment(_) => return Err(Problem::Ui(ja!("form.invalid_numbers_stage"))),
         RecordForm::Expense(f) | RecordForm::Recurring(_, f) => f,
     };
-    if s.stage != Stage::Basic {
+    if !matches!(s.stage, Stage::Basic | Stage::Conditions) {
         if !matches!(s.stage, Stage::Ratio | Stage::Amounts)
             || form.participants.is_empty()
             || form.participants.len() > 5
@@ -147,6 +147,15 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
         let form = json!({"custom_id":submit_id(&s.id),"title":if ratio {ja!("expense.ratio_input")}else{ja!("expense.amounts_input")},"components":fields});
         validate_modal(&form)?;
         return Ok(form);
+    }
+    let amount = label(
+        ja!("expense.field.amount"),
+        text("amount", &form.amount, 100),
+    );
+    if s.stage == Stage::Basic && input.recurring().is_some() {
+        let v = json!({"custom_id":submit_id(&s.id),"title":ja!("billing.register_amount"),"components":[amount]});
+        validate_modal(&v)?;
+        return Ok(v);
     }
     // Discord の Checkbox Group は10件まで。
     if s.members.len() > 10 {
@@ -185,13 +194,18 @@ pub fn modal(s: &FormSession) -> UiResult<Value> {
             )
         })
         .collect::<Vec<_>>();
-    let form = json!({"custom_id":submit_id(&s.id),"title":ja!("expense.form_title"),"components":[
-        label(ja!("expense.field.title"),text("title",&form.title,100)),
-        label(ja!("expense.field.amount"),text("amount",&form.amount,100)),
+    let title = label(ja!("expense.field.title"), text("title", &form.title, 100));
+    let (form_title, mut components) = if s.stage == Stage::Conditions {
+        (ja!("expense.edit_conditions"), vec![title])
+    } else {
+        (ja!("expense.form_title"), vec![title, amount])
+    };
+    components.extend([
         label(ja!("expense.field.payer"),json!({"type":3,"custom_id":"payer","options":payer,"min_values":1,"max_values":1})),
         label(ja!("expense.field.participants"),json!({"type":22,"custom_id":"participants","options":people,"required":false,"min_values":0,"max_values":s.members.len()})),
         label(ja!("expense.field.split"),json!({"type":3,"custom_id":"split","options":splits,"min_values":1,"max_values":1}))
-    ]});
+    ]);
+    let form = json!({"custom_id":submit_id(&s.id),"title":form_title,"components":components});
     validate_modal(&form)?;
     Ok(form)
 }
@@ -203,7 +217,8 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
             return match s.stage {
                 Stage::Basic => parse_adjustment(s, a, data),
                 Stage::Details => Err(Problem::Ui(ja!("form.invalid_field"))),
-                Stage::Ratio
+                Stage::Conditions
+                | Stage::Ratio
                 | Stage::Amounts
                 | Stage::Reason
                 | Stage::CancelOther
@@ -212,6 +227,7 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
                     let expected = match s.stage {
                         Stage::Reason | Stage::CancelOther => [("reason".into(), 4)].into(),
                         Stage::Basic
+                        | Stage::Conditions
                         | Stage::Ratio
                         | Stage::Amounts
                         | Stage::Details
@@ -225,6 +241,7 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
         RecordForm::Expense(f) | RecordForm::Recurring(_, f) => f,
     };
     let text_stage = matches!(s.stage, Stage::Reason | Stage::Details | Stage::CancelOther);
+    let amount_only = s.stage == Stage::Basic && s.input.recurring().is_some();
     let expected: BTreeMap<String, i64> = if s.stage == Stage::Details {
         std::iter::once("description")
             .chain(s.selects_expense_date().then_some("expense_date"))
@@ -232,15 +249,18 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
             .collect()
     } else if text_stage {
         [("reason".into(), 4)].into()
-    } else if s.stage == Stage::Basic {
+    } else if amount_only {
+        [("amount".into(), 4)].into()
+    } else if matches!(s.stage, Stage::Basic | Stage::Conditions) {
         [
-            ("title", 4),
-            ("amount", 4),
-            ("payer", 3),
-            ("participants", 22),
-            ("split", 3),
+            Some(("title", 4)),
+            (s.stage == Stage::Basic).then_some(("amount", 4)),
+            Some(("payer", 3)),
+            Some(("participants", 22)),
+            Some(("split", 3)),
         ]
         .into_iter()
+        .flatten()
         .map(|(k, v)| (k.into(), v))
         .collect()
     } else {
@@ -270,7 +290,7 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
         }
         return Ok(s.input.with_expense(input));
     }
-    if s.stage != Stage::Basic {
+    if !matches!(s.stage, Stage::Basic | Stage::Conditions) {
         let mut input = form.clone();
         let numbers = if s.stage == Stage::Ratio {
             &mut input.ratios
@@ -285,6 +305,16 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
             numbers.insert(id.clone(), v);
         }
         return Ok(s.input.with_expense(input));
+    }
+    if amount_only {
+        let amount = value("amount")?;
+        if amount.chars().count() > 100 {
+            return Err(Problem::Ui(ja!("form.input_too_long")));
+        }
+        return Ok(s.input.with_expense(ExpenseForm {
+            amount,
+            ..form.clone()
+        }));
     }
     let choices = |id: &str| -> UiResult<Vec<String>> {
         values[id]["values"]
@@ -318,7 +348,11 @@ pub fn parse(s: &FormSession, data: &Value) -> UiResult<RecordForm> {
         return Err(Problem::Ui(ja!("form.selection_not_in_session")));
     }
     let title = value("title")?;
-    let amount = value("amount")?;
+    let amount = if s.stage == Stage::Conditions {
+        form.amount.clone()
+    } else {
+        value("amount")?
+    };
     if title.chars().count() > 100 || amount.chars().count() > 100 {
         return Err(Problem::Ui(ja!("form.input_too_long")));
     }
