@@ -22,7 +22,7 @@ async function assertCurrentTasks(db){
   assert.deepEqual(rows.map(r=>[r.guild,r.id,r.revision,r.state,r.due]),rows.map(r=>[r.guild,r.id,r.current_revision,r.current_state,r.current_due]));
 }
 async function fixture(t,bindings={},migrations=readdirSync(path('../persistence/migrations')).filter(f=>f.endsWith('.sql')).sort()){
-  const edits=new Map(),messages=new Map(),requests=[],fault={};let messageSerial=300000000000000000n;
+  const edits=new Map(),messages=new Map(),requests=[],fault={},profiles=new Map();let messageSerial=300000000000000000n;
   const mf=new Miniflare(convertV4MiniflareOptions({
     modulesRoot:path('.'),modules:[{type:'ESModule',path:path('tests/instrumented-entry.mjs')},{type:'ESModule',path:path('entry.mjs')},{type:'ESModule',path:path('random.mjs')},{type:'ESModule',path:path('build/worker.js')},{type:'CompiledWasm',path:path('build/worker_bg.wasm')},...readdirSync(path('build/snippets'),{recursive:true}).filter(f=>f.endsWith('.js')).map(f=>({type:'ESModule',path:join(path('build/snippets'),f)}))],
     compatibilityDate:'2026-11-04',host:'127.0.0.1',d1Databases:['DB'],bindings:{DISCORD_PUBLIC_KEY:key,DISCORD_APPLICATION_ID:app,DISCORD_GUILD_ID:guild,TASK_CHANNEL_ID:tasks,DISCORD_BOT_TOKEN:'test-only',FORM_SESSION_TTL_MS:'600000',...bindings},
@@ -31,6 +31,8 @@ async function fixture(t,bindings={},migrations=readdirSync(path('../persistence
       const body=request.method==='POST'||request.method==='PATCH'?await request.json():null;
       requests.push({method:request.method,path:url.pathname,body});
       if(url.pathname.startsWith('/api/v10/webhooks/')){edits.set(url.pathname,body);return new MockResponse('{}');}
+      const [,user]=url.pathname.split(`/api/v10/guilds/${guild}/members/`);
+      if(user)return new MockResponse(JSON.stringify(profiles.get(user)??{}),{status:profiles.has(user)?200:404});
       assert.ok(url.pathname.startsWith(`/api/v10/channels/${tasks}/messages`));
       if(request.method==='GET')return new MockResponse(JSON.stringify([...messages.values()]),{status:fault.historyStatus??200});
       if(request.method==='POST'){
@@ -72,7 +74,7 @@ async function fixture(t,bindings={},migrations=readdirSync(path('../persistence
   };
   async function detail(id,user=actor){return settled(click(`v1:t:detail:${id}:0`,user));}
   async function create(values={}){return fill(await prepare(),values);}
-  return {mf,db,fault,messages,requests,rawCall,call,settled,prepare,fill,rows,detail,create};
+  return {mf,db,url,profiles,fault,messages,requests,rawCall,call,settled,prepare,fill,rows,detail,create};
 }
 
 export {fixture, event, click, button, buttons, owned, app, guild, actor, channel, tasks, other, path, assertCurrentTasks};

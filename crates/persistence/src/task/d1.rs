@@ -3,6 +3,7 @@ use super::{
     KeyRow, OperationRow, PostRow, Stored, TaskRow,
 };
 use roomshare_application::ids::{ChannelId, GuildId, MessageId, SessionId};
+use roomshare_application::task::board::{Extent, Finished, TaskReadStore};
 use roomshare_application::task::delivery::{PostState, TaskPostStore};
 use roomshare_application::task::{
     Operation, OperationKey, Page, RecordSeq, Settlement, StoreError, TaskForm, TaskRecord,
@@ -19,6 +20,12 @@ use worker::{D1Database, D1PreparedStatement};
 #[derive(Deserialize)]
 struct SnapshotBody {
     body: String,
+}
+
+#[derive(Deserialize)]
+struct FinishedRow {
+    body: String,
+    actor: String,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +135,37 @@ impl D1TaskStore {
         statement.run().await.map(|_| ()).map_err(|_| failure)
     }
 
+    async fn list<T: serde::de::DeserializeOwned>(
+        &self,
+        sql: &str,
+        values: &[JsValue],
+    ) -> Stored<Vec<T>> {
+        self.sql(sql, values)?
+            .all()
+            .await
+            .and_then(|found| found.results())
+            .map_err(|_| StoreError::Unreadable)
+    }
+
+    async fn open_list(&self, window: &str, values: &[JsValue]) -> Stored<Vec<Task>> {
+        let query = format!("SELECT {} AS body FROM tasks t JOIN task_versions v ON v.guild=t.guild AND v.task=t.id AND v.revision=t.revision WHERE t.guild=?1 AND t.state='open' ORDER BY t.due IS NULL,t.due,t.created_seq {window}", snapshot_sql("v"));
+        self.list::<SnapshotBody>(&query, values)
+            .await?
+            .into_iter()
+            .map(|row| TaskSnapshotRow::decode(&row.body))
+            .collect()
+    }
+
+    /// `rest` は、WHERE に続く条件・並び順・件数。
+    async fn event_list(&self, rest: &str, values: &[JsValue]) -> Stored<Vec<TaskRecord>> {
+        let query = format!("SELECT e.*,{} AS before_body,{} AS after_body FROM task_events e LEFT JOIN tasks t ON t.guild=e.guild AND t.id=e.task LEFT JOIN task_versions a ON a.guild=e.guild AND a.task=e.task AND a.revision=e.revision LEFT JOIN task_versions b ON b.guild=e.guild AND b.task=e.task AND b.revision=e.revision-1 WHERE {rest}", snapshot_sql("b"), snapshot_sql("a"));
+        self.list::<EventSnapshotRow>(&query, values)
+            .await?
+            .into_iter()
+            .map(EventSnapshotRow::decode)
+            .collect()
+    }
+
     async fn assignees(&self, task: &str, revision: u64) -> Stored<Vec<AssigneeRow>> {
         self.sql("SELECT position,user FROM task_assignees WHERE guild=?1 AND task=?2 AND revision=?3 ORDER BY position", &[self.guild(), task.into(), number(revision)?])?
             .all().await.map_err(|_| StoreError::Unreadable)?
@@ -189,6 +227,43 @@ impl D1TaskStore {
         let c = CommandRow::encode(request)?;
         self.write("INSERT OR IGNORE INTO task_operations(guild,source,source_id,undo,actor,task,action,expected_revision,input,reason,created_at,status,confirmation) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
             &[self.guild(), c.key.source.into(), c.key.source_id.into(), number(u64::from(c.key.undo))?, c.actor.into(), c.task.into(), c.action.into(), c.expected_revision.map(number).transpose()?.unwrap_or(JsValue::NULL), c.input.map(Into::into).unwrap_or(JsValue::NULL), c.reason.map(Into::into).unwrap_or(JsValue::NULL), millis(now)?, if confirmation.is_some() { "awaiting" } else { "pending" }.into(), confirmation.map(|id| id.as_str().into()).unwrap_or(JsValue::NULL)])
+    }
+}
+
+impl TaskReadStore for D1TaskStore {
+    async fn open_count(&self) -> Stored<u64> {
+        self.open_task_count().await
+    }
+
+    async fn all_open(&self) -> Stored<Vec<Task>> {
+        self.open_list("", &[self.guild()]).await
+    }
+
+    async fn finished(&self, extent: Extent) -> Stored<Vec<Finished>> {
+        // SQLite は、負の上限を「すべて」と読む。
+        let limit = match extent {
+            Extent::Latest(count) => i64::from(count),
+            Extent::All => -1,
+        };
+        let query = format!("SELECT {} AS body,e.actor FROM tasks t JOIN task_versions v ON v.guild=t.guild AND v.task=t.id AND v.revision=t.revision JOIN task_events e ON e.guild=t.guild AND e.task=t.id AND e.revision=t.revision WHERE t.guild=?1 AND t.state IN ('done','cancelled') ORDER BY e.at DESC,e.seq DESC LIMIT ?2", snapshot_sql("v"));
+        self.list::<FinishedRow>(&query, &[self.guild(), number(limit)?])
+            .await?
+            .into_iter()
+            .map(|row| {
+                Ok(Finished {
+                    task: TaskSnapshotRow::decode(&row.body)?,
+                    actor: super::invalid(DiscordUserId::parse(&row.actor))?,
+                })
+            })
+            .collect()
+    }
+
+    async fn whole_history(&self, task: &TaskId) -> Stored<Vec<TaskRecord>> {
+        self.event_list(
+            "e.guild=?1 AND e.task=?2 ORDER BY e.revision",
+            &[self.guild(), task.as_str().into()],
+        )
+        .await
     }
 }
 
@@ -348,17 +423,8 @@ impl TaskStore for D1TaskStore {
     }
 
     async fn open_tasks(&self, page: Page) -> Stored<Vec<Task>> {
-        let query = format!("SELECT {} AS body FROM tasks t JOIN task_versions v ON v.guild=t.guild AND v.task=t.id AND v.revision=t.revision WHERE t.guild=?1 AND t.state='open' ORDER BY t.due IS NULL,t.due,t.created_seq LIMIT 11 OFFSET ?2", snapshot_sql("v"));
-        let rows = self
-            .sql(&query, &[self.guild(), offset(page)?])?
-            .all()
+        self.open_list("LIMIT 11 OFFSET ?2", &[self.guild(), offset(page)?])
             .await
-            .map_err(|_| StoreError::Unreadable)?
-            .results::<SnapshotBody>()
-            .map_err(|_| StoreError::Unreadable)?;
-        rows.into_iter()
-            .map(|row| TaskSnapshotRow::decode(&row.body))
-            .collect()
     }
 
     async fn records(&self, task: Option<&TaskId>, page: Page) -> Stored<Vec<TaskRecord>> {
@@ -370,15 +436,11 @@ impl TaskStore for D1TaskStore {
         } else {
             ("", vec![self.guild(), offset(page)?])
         };
-        let query = format!("SELECT e.*,{} AS before_body,{} AS after_body FROM task_events e LEFT JOIN tasks t ON t.guild=e.guild AND t.id=e.task LEFT JOIN task_versions a ON a.guild=e.guild AND a.task=e.task AND a.revision=e.revision LEFT JOIN task_versions b ON b.guild=e.guild AND b.task=e.task AND b.revision=e.revision-1 WHERE {filter} e.guild=?1 ORDER BY e.at DESC,e.seq DESC LIMIT 11 OFFSET ?2", snapshot_sql("b"), snapshot_sql("a"));
-        let rows = self
-            .sql(&query, &values)?
-            .all()
-            .await
-            .map_err(|_| StoreError::Unreadable)?
-            .results::<EventSnapshotRow>()
-            .map_err(|_| StoreError::Unreadable)?;
-        rows.into_iter().map(EventSnapshotRow::decode).collect()
+        self.event_list(
+            &format!("{filter} e.guild=?1 ORDER BY e.at DESC,e.seq DESC LIMIT 11 OFFSET ?2"),
+            &values,
+        )
+        .await
     }
 
     async fn record(&self, key: &OperationKey) -> Stored<Option<TaskRecord>> {

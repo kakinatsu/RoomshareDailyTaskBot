@@ -14,7 +14,7 @@ p { margin: 0; }
 a { color: var(--accent); }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 3px solid #f0a37f; outline-offset: 1px; }
-.panes > aside:focus { outline: none; }
+.panes > :is(main, aside):focus { outline: none; }
 
 .note { color: var(--quiet); font-size: 14px; }
 .primary {
@@ -43,7 +43,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 .frame { display: flex; flex-direction: column; min-height: 100dvh; }
 .frame > :not(nav) { flex: 1; min-width: 0; }
-.empty { display: flex; flex-direction: column; gap: 16px; padding: 24px 20px; }
 .frame nav {
   order: 1;
   position: sticky;
@@ -79,7 +78,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
     border-right: 1px solid var(--line);
   }
   .frame nav a { flex: none; justify-content: flex-start; padding: 0 14px; }
-  .empty { padding: 28px 32px; }
 }
 
 h2 { margin: 0; font-size: 16px; line-height: 1.4; }
@@ -179,6 +177,8 @@ input::placeholder { color: #6b716e; }
 .row .what { display: flex; flex-direction: column; min-width: 0; }
 .row .title { font-weight: 500; overflow-wrap: anywhere; }
 .row[aria-current] { margin: 0 -12px; padding: 9px 12px; border-radius: 8px; background: #f6ece6; }
+.row.ended .title { color: var(--quiet); }
+.overdue { color: var(--accent); font-weight: 700; }
 .row.cancelled .title, .row.cancelled .amount, .total.cancelled { color: var(--quiet); text-decoration: line-through; }
 
 .detail { display: flex; flex-direction: column; gap: 18px; overflow-wrap: anywhere; }

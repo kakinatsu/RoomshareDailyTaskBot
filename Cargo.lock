@@ -786,6 +786,7 @@ name = "roomshare-web"
 version = "0.1.0"
 dependencies = [
  "form_urlencoded",
+ "futures-util",
  "num-bigint",
  "roomshare-application",
  "roomshare-domain",

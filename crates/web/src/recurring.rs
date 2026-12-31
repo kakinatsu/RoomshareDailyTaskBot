@@ -1,7 +1,7 @@
 //! 定期支払いの表と、1回分・設定の中身。
 
 use crate::ledger::{occurrences, Occurrence as Past, Split};
-use crate::value::{Amount, Moment, Months, Names, Who};
+use crate::value::{Amount, Moment, Months, Names, People, Who};
 use roomshare_application::billing::table::{
     columns, total, Billings, Occurrence, Plan, Row, Status,
 };
@@ -208,16 +208,16 @@ pub(crate) fn waiting(billings: &Billings<'_>) -> AppResult<Vec<WaitingBill>> {
 
 pub(crate) fn table(
     billings: &Billings<'_>,
-    members: &[Member],
+    people: &People,
     month: BillingMonth,
 ) -> AppResult<RecurringTable> {
     let shown = columns(month).map_err(|_| invalid_data())?;
     let rows = billings.rows(&shown)?;
     let payers = rows
         .iter()
-        .map(|row| member(members, &row.plan.rule.terms.form().payer))
+        .map(|row| member(&people.members, &row.plan.rule.terms.form().payer))
         .collect::<AppResult<Vec<_>>>()?;
-    let names = Names::new(members, payers.iter().copied(), []);
+    let names = Names::new(people, payers.iter().copied(), []);
     Ok(RecurringTable {
         month: month.to_string(),
         previous: month.back(1).ok().map(|m| m.to_string()),
@@ -316,7 +316,7 @@ fn is_automatic(terms: &BillingTerms) -> bool {
 }
 
 /// 設定の内容に出る人。
-fn people<'a>(
+fn parties<'a>(
     plan: &Plan,
     members: &'a [Member],
 ) -> AppResult<Vec<(&'a MemberId, &'a DisplayName)>> {
@@ -370,7 +370,7 @@ fn terms(plan: &Plan, members: &[Member], names: &Names<'_>) -> AppResult<Terms>
 
 pub(crate) fn occurrence(
     billings: &Billings<'_>,
-    members: &[Member],
+    people: &People,
     rule: BillingRuleNo,
     month: BillingMonth,
 ) -> AppResult<Option<OccurrenceDetail>> {
@@ -381,13 +381,13 @@ pub(crate) fn occurrence(
         return Ok(None);
     };
     let actors = occurrence.skip.map(|skip| Actor::Member(skip.actor));
-    let names = Names::new(members, people(plan, members)?, actors);
+    let names = Names::new(people, parties(plan, &people.members)?, actors);
     Ok(Some(OccurrenceDetail {
         title: plan.rule.terms.form().title,
         months: Months::of(occurrence.id).ok_or_else(invalid_data)?,
         day: day(occurrence.scheduled.at)?,
         status: status(plan, &occurrence)?,
-        terms: terms(plan, members, &names)?,
+        terms: terms(plan, &people.members, &names)?,
         skip: occurrence
             .skip
             .map(|skip| -> AppResult<_> {
@@ -407,13 +407,13 @@ pub(crate) fn occurrence(
 
 pub(crate) fn rule(
     billings: &Billings<'_>,
-    members: &[Member],
+    people: &People,
     rule: BillingRuleNo,
 ) -> AppResult<Option<RuleDetail>> {
     let Some(plan) = billings.plan(rule) else {
         return Ok(None);
     };
-    let names = Names::new(members, people(plan, members)?, []);
+    let names = Names::new(people, parties(plan, &people.members)?, []);
     let schedule = plan.rule.terms.schedule();
     let planned = |occurrence: ScheduledOccurrence| -> AppResult<_> {
         Ok(Planned {
@@ -427,7 +427,7 @@ pub(crate) fn rule(
     Ok(Some(RuleDetail {
         number: format!("R-{}", rule.get()),
         title: plan.rule.terms.form().title,
-        terms: terms(plan, members, &names)?,
+        terms: terms(plan, &people.members, &names)?,
         interval: schedule.interval.get(),
         first: planned(first)?,
         next: billings.next(plan)?.map(planned).transpose()?,

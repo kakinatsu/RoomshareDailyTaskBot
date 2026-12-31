@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import type { Change, Content, Occurrence, RecordDetail, SettlementState, Step } from './api-types.ts';
+import type { Change, Content, Moment, Occurrence, RecordDetail, SettlementState, Who } from './api-types.ts';
 import { itemTitle, longDay, monthsName, reasonText, SPLITS, whoName, yen } from './format.ts';
 import { linkOf, Loaded } from './LedgerPage.tsx';
 import { useRemote } from './remote.ts';
@@ -60,9 +60,15 @@ function Detail({ id, record }: { id: string; record: RecordDetail }) {
       <section>
         <h2>この記録の変更</h2>
         <ol className="steps">
-          {steps.map((step, index) => (
+          {steps.map(({ at, actor, action, reason, changes }, index) => (
             <li key={index}>
-              <StepView step={step} />
+              <StepView
+                at={at}
+                actor={actor}
+                action={ACTIONS[action]}
+                reason={reason && reasonText(reason)}
+                differences={action === 'corrected' ? changes.map(describe) : []}
+              />
             </li>
           ))}
         </ol>
@@ -123,42 +129,50 @@ function Standing({ standing }: { standing: SettlementState }) {
 
 const ACTIONS = { registered: '登録', corrected: '訂正', cancelled: '取消' };
 
-function StepView({ step }: { step: Step }) {
-  const { at, actor, action, reason, changes } = step;
+export type Difference = { name: string; before: string; after: string };
+
+/** 誰がいつ何をしたかの1回分。 */
+export function StepView(props: {
+  at: Moment;
+  actor: Who;
+  action: string;
+  reason: string | null;
+  differences: Difference[];
+}) {
+  const { at, actor, action, reason, differences } = props;
   return (
     <>
       <p className="note">
         {longDay(at.day)} {at.time}　{whoName(actor)}
       </p>
       <p>
-        <b>{ACTIONS[action]}</b>
+        <b>{action}</b>
       </p>
-      {action === 'corrected' && changes.length > 0 && (
+      {differences.length > 0 && (
         <dl className="changes">
-          {changes.map((change) => {
-            const { name, before, after } = describe(change);
-            return (
-              <Fragment key={name}>
-                <dt>{name}</dt>
-                <dd>
-                  {before} → {after}
-                </dd>
-              </Fragment>
-            );
-          })}
+          {differences.map(({ name, before, after }) => (
+            <Fragment key={name}>
+              <dt>{name}</dt>
+              <dd>
+                {before} → {after}
+              </dd>
+            </Fragment>
+          ))}
         </dl>
       )}
-      {reason && <p>理由：{reasonText(reason)}</p>}
+      {reason && <p>理由：{reason}</p>}
     </>
   );
 }
 
-function describe(change: Change): { name: string; before: string; after: string } {
-  const words = (name: string, { before, after }: { before: string; after: string }) => ({
-    name,
-    before: before || 'なし',
-    after: after || 'なし',
-  });
+/** 言葉の変更。空なら「なし」と出す。 */
+export const words = (name: string, { before, after }: { before: string; after: string }): Difference => ({
+  name,
+  before: before || 'なし',
+  after: after || 'なし',
+});
+
+function describe(change: Change): Difference {
   switch (change.field) {
     case 'title':
       return words('件名', change);

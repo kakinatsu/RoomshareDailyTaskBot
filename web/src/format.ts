@@ -1,4 +1,4 @@
-import type { Amount, LineItem, Months, Reason, Split, Who } from './api-types.ts';
+import type { Amount, Deadline, LineItem, Months, Reason, Split, Who } from './api-types.ts';
 
 const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const SUBSCRIPT = '₀₁₂₃₄₅₆₇₈₉';
@@ -28,6 +28,13 @@ export function shortDay(day: string): string {
 
 /** 「2026/12/25」。 */
 export const longDay = (day: string) => parts(day).join('/');
+
+/** 「1/3 まで」「あした 18:00 まで」。 */
+export function deadlineText({ day, time, nearness }: Deadline): string {
+  const near = nearness === 'today' ? '今日' : nearness === 'tomorrow' ? 'あした' : null;
+  const until = time ? `${near ?? shortDay(day)} ${time} まで` : near ? `${near}まで` : `${shortDay(day)} まで`;
+  return nearness === 'overdue' ? `${until}（過ぎています）` : until;
+}
 
 /** 「2026年12月」。 */
 export function monthName(month: string): string {

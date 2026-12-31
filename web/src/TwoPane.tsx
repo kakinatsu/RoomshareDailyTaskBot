@@ -14,7 +14,7 @@ export function TwoPane(props: {
   const pane = useMovedFocus(opened, list);
   return (
     <div className={opened === null ? 'panes' : 'panes selected'}>
-      <main ref={list}>{children}</main>
+      <main ref={list} tabIndex={-1}>{children}</main>
       {opened !== null && (
         <aside ref={pane} tabIndex={-1} aria-label="選んだもの" key={opened}>
           <Link to={back.to} className="back">
@@ -48,16 +48,17 @@ function useKeptScroll(selected: boolean) {
   return list;
 }
 
-/** 1件を開いたらその中身へ、閉じたら元の行へ、キーボードと読み上げの位置を移す。 */
+/** 1件を開いたらその中身へ、閉じたら元の行（なければ一覧の先頭）へ、キーボードと読み上げの位置を移す。 */
 function useMovedFocus(opened: string | null, list: RefObject<HTMLElement | null>) {
   const detail = useRef<HTMLElement>(null);
   const last = useRef<string | null>(null);
   useEffect(() => {
+    if (opened === last.current) return;
     // 画面の幅によって隠している行は、選ばない。
     const row = [...(list.current?.querySelectorAll('a') ?? [])].find(
       (link) => link.getAttribute('href') === last.current && link.offsetParent !== null,
     );
-    (opened === null ? row : detail.current)?.focus({ preventScroll: true });
+    (opened === null ? (row ?? list.current) : detail.current)?.focus({ preventScroll: true });
     last.current = opened;
   }, [opened, list]);
   return detail;

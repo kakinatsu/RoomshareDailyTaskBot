@@ -119,13 +119,19 @@ function Filters(props: {
 }
 
 /** 読み込み中と失敗の案内を挟んで、読めた内容を出す。 */
-export function Loaded<T>(props: { remote: Remote<T>; reload: () => void; children: (content: T) => ReactNode }) {
-  const { remote, reload, children } = props;
+export function Loaded<T>(props: {
+  remote: Remote<T>;
+  reload: () => void;
+  /** 見つからなかったときの案内。 */
+  missing?: string;
+  children: (content: T) => ReactNode;
+}) {
+  const { remote, reload, missing = 'この記録は見つかりませんでした。', children } = props;
   switch (remote.state) {
     case 'loading':
       return <p role="status">読んでいます…</p>;
     case 'missing':
-      return <p>この記録は見つかりませんでした。</p>;
+      return <p>{missing}</p>;
     case 'unreadable':
       return <p role="status">この条件では出せません。日付や月を確かめてください。</p>;
     case 'failed':

@@ -12,7 +12,7 @@ use roomshare_application::record::{
     delivery::RecordPostStore, flow::RecordStore, query::AccountingReadStore, AppResult,
 };
 use roomshare_application::settlement::flow::SettlementStore;
-use roomshare_application::task::{delivery::TaskPostStore, TaskStore};
+use roomshare_application::task::{board::TaskReadStore, delivery::TaskPostStore, TaskStore};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_persistence::{
     login::d1::D1Logins, member::d1::D1Members, record::d1::D1Accounting, task::d1::D1TaskStore,
@@ -65,7 +65,7 @@ pub(crate) fn tasks(
     env: &Env,
     guild: GuildId,
     actor: DiscordUserId,
-) -> Result<impl TaskStore + TaskPostStore> {
+) -> Result<impl TaskStore + TaskPostStore + TaskReadStore> {
     Ok(D1TaskStore::new(env.d1("DB")?, guild, actor))
 }
 

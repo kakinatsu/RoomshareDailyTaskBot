@@ -8,13 +8,17 @@ use roomshare_application::billing::{BillingRule, BillingSkip};
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins};
+use roomshare_application::member::{MemberDirectory, ProfileUnavailable};
 use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::{AppResult, Member};
+use roomshare_application::task::board::{Extent, Finished, TaskReadStore};
+use roomshare_application::task::{StoreError, TaskRecord};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
-use roomshare_domain::member::DiscordUserId;
+use roomshare_domain::member::{DiscordProfile, DiscordUserId};
+use roomshare_domain::task::{Task, TaskId};
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::BookId;
-use roomshare_web::{respond, Incoming, Method, Reply};
+use roomshare_web::{respond, Incoming, Method, Reply, Sources};
 use std::cell::RefCell;
 use std::future::Future;
 use std::pin::pin;
@@ -97,6 +101,35 @@ impl AccountingReadStore for EmptyBook {
     }
 }
 
+/// タスクのない保存先。
+struct NoTasks;
+
+impl TaskReadStore for NoTasks {
+    async fn open_count(&self) -> Result<u64, StoreError> {
+        Ok(0)
+    }
+    async fn all_open(&self) -> Result<Vec<Task>, StoreError> {
+        Ok(vec![])
+    }
+    async fn finished(&self, _: Extent) -> Result<Vec<Finished>, StoreError> {
+        Ok(vec![])
+    }
+    async fn whole_history(&self, _: &TaskId) -> Result<Vec<TaskRecord>, StoreError> {
+        Ok(vec![])
+    }
+}
+
+struct NoOne;
+
+impl MemberDirectory for NoOne {
+    async fn profile(
+        &self,
+        _: DiscordUserId,
+    ) -> Result<Option<DiscordProfile>, ProfileUnavailable> {
+        Ok(None)
+    }
+}
+
 /// この試験の保存先は待たないので、1回で終わる。
 fn run<T>(future: impl Future<Output = T>) -> T {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
@@ -139,7 +172,13 @@ impl Site {
             &self.logins,
             LoginKey::new(secret(new_login)),
             at(now),
-            |_| Ok(EmptyBook),
+            |_| {
+                Ok(Sources {
+                    accounting: EmptyBook,
+                    tasks: NoTasks,
+                    directory: NoOne,
+                })
+            },
         ))
     }
     fn log_in(&self, link: u8, new_login: u8, now: u64) -> Reply {
@@ -328,6 +367,11 @@ fn 読めない条件は断り_ない記録や設定は見つからないと返�
         ("/api/recurring/occurrence", "rule=1&month=2026-12", 404),
         ("/api/recurring/rule", "rule=0", 404),
         ("/api/recurring/rule", "rule=1", 404),
+        ("/api/menu", "", 200),
+        ("/api/tasks", "", 200),
+        ("/api/tasks/finished", "", 200),
+        ("/api/task", "", 404),
+        ("/api/task", "id=none", 404),
     ] {
         assert_eq!(ask(path, query), expected, "{path}?{query}");
     }
