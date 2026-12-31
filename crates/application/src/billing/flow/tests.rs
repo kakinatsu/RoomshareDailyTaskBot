@@ -528,7 +528,7 @@ impl BillingFrontend for FakeFrontend {
     fn check_amount_form(&self, _session: &FormSession) -> AppResult<()> {
         Ok(())
     }
-    fn requests_postponed(&self, _error: AppError) {}
+    fn catch_up_postponed(&self, _error: AppError) {}
 }
 
 #[derive(Default)]
@@ -536,6 +536,7 @@ struct Poster {
     delivered_rules: Cell<usize>,
     delivered_endings: Cell<usize>,
     delivered_requests: Cell<usize>,
+    delivered_unsent: Cell<usize>,
     checked_posting: Cell<usize>,
     no_channel: Cell<bool>,
 }
@@ -561,6 +562,10 @@ impl BillingPublisher for Poster {
     async fn deliver_requests(&self) -> AppResult<()> {
         self.delivered_requests
             .set(self.delivered_requests.get() + 1);
+        Ok(())
+    }
+    async fn deliver_unsent(&self) -> AppResult<()> {
+        self.delivered_unsent.set(self.delivered_unsent.get() + 1);
         Ok(())
     }
 }
@@ -665,12 +670,12 @@ fn 固定型は予定と分担の入力を経て確認画面から作成し公�
     assert!(store.state.borrow().billing_draft.is_none());
 }
 
-/// 初回 2026-11-25 18:00 の設定を `now` に作り、作られた回と、依頼の配送を呼んだ回数を返す。
+/// 初回 2026-11-25 18:00 の設定を `now` に作り、作られた回と、依頼・記録の配送を呼んだ回数を返す。
 fn create_at(
     store: &FakeStore,
     kind: BillingKind,
     now: Timestamp,
-) -> (BillingScreen, Vec<BillingMonth>, usize) {
+) -> (BillingScreen, Vec<BillingMonth>, [usize; 2]) {
     let runtime = FakeRuntime::new(now);
     let delivery = Poster::default();
     let b = flow(store, &runtime, &delivery, channel(10));
@@ -702,42 +707,59 @@ fn create_at(
     };
     let screen = block_on(b.create(&session.id)).unwrap();
     let months = block_on(BillingFlowStore::occurrence_months(store, rule_no(1))).unwrap();
-    (screen, months, delivery.delivered_requests.get())
+    (
+        screen,
+        months,
+        [
+            delivery.delivered_requests.get(),
+            delivery.delivered_unsent.get(),
+        ],
+    )
 }
 
 #[test]
-fn 変動型は作成した直後に予定日時を過ぎた回だけ依頼を作り配送を呼ぶ() {
-    for (now, months) in [
-        (jst(2026, 11, 25, 17), vec![]),
-        (jst(2026, 11, 25, 18), vec![month("2026-11")]),
-        (
-            jst(2027, 1, 24, 12),
-            vec![month("2026-11"), month("2026-12")],
-        ),
+fn 作成した直後に予定日時を過ぎた回だけを作り方式に合う配送を呼ぶ() {
+    for (kind, delivered) in [
+        (BillingKind::Variable, [1, 0]),
+        (BillingKind::Fixed, [0, 1]),
     ] {
-        assert_eq!(
-            create_at(&FakeStore::new(), BillingKind::Variable, now),
-            (BillingScreen::Created { rule: rule_no(1) }, months, 1)
-        );
+        for (now, months) in [
+            (jst(2026, 11, 25, 17), vec![]),
+            (jst(2026, 11, 25, 18), vec![month("2026-11")]),
+            (
+                jst(2027, 1, 24, 12),
+                vec![month("2026-11"), month("2026-12")],
+            ),
+        ] {
+            assert_eq!(
+                create_at(&FakeStore::new(), kind, now),
+                (
+                    BillingScreen::Created { rule: rule_no(1) },
+                    months,
+                    delivered
+                )
+            );
+        }
     }
 }
 
 #[test]
-fn 固定型は予定日時を過ぎて作成しても回を作らず定時処理を待つ() {
-    assert_eq!(
-        create_at(&FakeStore::new(), BillingKind::Fixed, jst(2027, 1, 24, 12)),
-        (BillingScreen::Created { rule: rule_no(1) }, vec![], 0)
-    );
-}
-
-#[test]
-fn 作成した直後に依頼を保存できなくても作成は成功として返す() {
-    let store = FakeStore::new();
-    store.state.borrow_mut().fail_due_unknown = true;
-    assert_eq!(
-        create_at(&store, BillingKind::Variable, jst(2026, 11, 25, 18)),
-        (BillingScreen::Created { rule: rule_no(1) }, vec![], 0)
-    );
+fn 作成した直後に回を保存できなくても作成は成功とし配送は呼ぶ() {
+    for (kind, delivered) in [
+        (BillingKind::Variable, [1, 0]),
+        (BillingKind::Fixed, [0, 1]),
+    ] {
+        let store = FakeStore::new();
+        store.state.borrow_mut().fail_due_unknown = true;
+        assert_eq!(
+            create_at(&store, kind, jst(2026, 11, 25, 18)),
+            (
+                BillingScreen::Created { rule: rule_no(1) },
+                vec![],
+                delivered
+            )
+        );
+    }
 }
 
 #[test]

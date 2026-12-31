@@ -19,7 +19,7 @@ function envelope(type,data,extra={}) {
   return {id:String(serial++),type,application_id:app,guild_id:guild,channel_id:channel,member:{user:{id:actor}},token:`test_${serial}`,data,...extra};
 }
 const owned={id:'100000000000000006',application_id:app,flags:64,author:{bot:true,id:app},interaction_metadata:{user:{id:actor}}};
-/** 試験の設定の、初回の予定日より前。変動型を作った直後に依頼が出ないようにする。 */
+/** 試験の設定の、初回の予定日より前。作った直後に回が処理されないようにする。 */
 const BEFORE_FIRST_RUN='2025-01-01T00:00:00Z';
 function signed(body,timestamp=String(Math.floor(Date.now()/1000))) {
   return {method:'POST',body,headers:{'X-Signature-Timestamp':timestamp,'X-Signature-Ed25519':sign(null,Buffer.from(timestamp+body),privateKey).toString('hex')}};
@@ -82,13 +82,14 @@ async function fixture(t,bindings={}) {
     return parsed;
   }
   async function setClock(time) {
-    clock.at=time&&Date.parse(time);
+    clock.time=time;clock.at=time&&Date.parse(time);
     await (await mf.getWorker()).fetch('http://test/__test/clock',{method:'POST',body:JSON.stringify(clock)});
   }
   /** Worker の時計を `time` にして `action` を行う。 */
   async function at(time,action) {
+    const before=clock.time;
     await setClock(time);
-    try{return await action();}finally{await setClock();}
+    try{return await action();}finally{await setClock(before);}
   }
   async function click(id,extra={}) { return call(envelope(3,{component_type:2,custom_id:id},{message:owned,...extra})); }
   async function settled(event) {

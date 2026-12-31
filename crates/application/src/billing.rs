@@ -49,6 +49,10 @@ impl BillingInput {
             first_run: FirstRunDate::parse(&self.first_run)?,
         })
     }
+    /// `now` に作成したら、すでに予定日時を過ぎている回。
+    pub fn overdue(&self, now: Timestamp) -> Result<Vec<ScheduledOccurrence>, BillingError> {
+        self.schedule()?.due(now, None, &[])
+    }
     pub fn validate(&self, members: &[Member]) -> AppResult<BillingTerms> {
         let schedule = self.schedule().map_err(|_| invalid_data())?;
         match self.kind {
@@ -91,6 +95,10 @@ impl FixedTerms {
     }
     pub fn schedule(&self) -> BillingSchedule {
         self.schedule
+    }
+    /// `count` 回分の立替の合計額。
+    pub fn total(&self, count: usize) -> num_bigint::BigInt {
+        self.expense.terms().amount().as_integer() * num_bigint::BigInt::from(count)
     }
     pub fn preview(&self) -> Preview {
         Preview::Expense {

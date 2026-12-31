@@ -439,8 +439,8 @@ pub trait BillingFrontend {
     fn check_session(&self, session: &BillingSession, now: Timestamp) -> Result<(), Self::Error>;
     /// 変動型の金額入力フォームが収まるか確かめる。
     fn check_amount_form(&self, session: &FormSession) -> Result<(), Self::Error>;
-    /// 作成の直後の処理がエラーで止まり、登録依頼の残りを定時処理に任せたことを運用の記録に残す。
-    fn requests_postponed(&self, error: Self::Error);
+    /// 作成の直後の処理がエラーで止まり、過ぎた回の残りを定時処理に任せたことを運用の記録に残す。
+    fn catch_up_postponed(&self, error: Self::Error);
 }
 
 #[expect(
@@ -458,6 +458,8 @@ pub trait BillingPublisher {
     async fn deliver_endings(&self) -> Result<(), Self::Error>;
     /// 未整理の変動型登録依頼を送信・更新する。
     async fn deliver_requests(&self) -> Result<(), Self::Error>;
+    /// まだ送れていない記録の投稿を、定時処理と同じ条件と件数で送る。
+    async fn deliver_unsent(&self) -> Result<(), Self::Error>;
 }
 
 fn unavailable() -> AppError {
@@ -896,25 +898,26 @@ where
         }
         let no = self.commit_create(&session, now).await?;
         self.delivery.deliver_rules().await?;
-        if let Err(error) = self.request_due(no, now).await {
-            self.frontend.requests_postponed(error);
+        if let Err(error) = self.catch_up(no, now).await {
+            self.frontend.catch_up_postponed(error);
         }
         Ok(BillingScreen::Created { rule: no })
     }
 
-    /// 作成した変動型に予定日時を過ぎた回があれば、定時処理を待たずに登録依頼を出す。
-    async fn request_due(&self, no: BillingRuleNo, now: Timestamp) -> Result<(), F::Error>
+    /// 作成した設定に予定日時を過ぎた回があれば、定時処理を待たずに処理する。
+    async fn catch_up(&self, no: BillingRuleNo, now: Timestamp) -> Result<(), F::Error>
     where
         S: BillingStore,
     {
         let rule = self.find_rule(no).await?;
-        match rule.terms.kind() {
-            BillingKind::Fixed => Ok(()),
-            BillingKind::Variable => {
-                run_rule_due(self.store, &rule, now).await?;
-                Ok(self.delivery.deliver_requests().await?)
-            }
-        }
+        let recorded = run_rule_due(self.store, &rule, now).await;
+        // 途中の回で止まっても、保存できた回は投稿する。
+        let delivered = match rule.terms.kind() {
+            BillingKind::Fixed => self.delivery.deliver_unsent().await,
+            BillingKind::Variable => self.delivery.deliver_requests().await,
+        };
+        recorded?;
+        Ok(delivered?)
     }
 
     pub async fn confirm_end(&self, id: &SessionId) -> Result<BillingScreen, F::Error> {

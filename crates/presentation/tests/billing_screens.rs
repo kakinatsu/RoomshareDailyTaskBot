@@ -466,6 +466,39 @@ fn 請求回詳細は状態色を変え終了境界後の登録を出さず請�
     }
 }
 #[test]
+fn 作成確認は初回が前月以前なら過ぎた回の件数と対象月と固定型の合計額を示す() {
+    // 初回 2026-11-25 18:00、毎月。JST の時刻で確かめる。
+    let jst = |date: &str| {
+        let first_run = FirstRunDate::parse(date).unwrap();
+        BillingSchedule {
+            first_run,
+            ..session(BillingStage::Confirm).input.schedule().unwrap()
+        }
+        .occurrence(month(0))
+        .unwrap()
+        .at
+    };
+    let fixed = BillingKind::Fixed;
+    for (kind, now, warning) in [
+        (fixed, "2026-11-30", None),
+        (fixed, "2026-12-01", Some("⚠️ 予定日時を過ぎた回が1件あります（2026年11月分）。作成するとすぐ、立替1件・合計1,200円を自動登録します。")),
+        (fixed, "2027-01-25", Some("⚠️ 予定日時を過ぎた回が3件あります（2026年11月分から2027年1月分まで）。作成するとすぐ、立替3件・合計3,600円を自動登録します。")),
+        (BillingKind::Variable, "2026-11-30", None),
+        (BillingKind::Variable, "2026-12-25", Some("⚠️ 予定日時を過ぎた回が2件あります（2026年11月分から2026年12月分まで）。作成するとすぐ、登録依頼を投稿します。")),
+    ] {
+        let mut s = session(BillingStage::Confirm);
+        s.input.kind = kind;
+        s.input.expense.amount = "1200".into();
+        let v = ui::confirmation(&s, jst(now)).unwrap();
+        check(&v);
+        assert_eq!(
+            body(&v).lines().find(|l| l.starts_with("⚠️")),
+            warning,
+            "{now}"
+        );
+    }
+}
+#[test]
 fn 作成確認は黄で緑確定と灰修正と赤破棄を別行にする() {
     let s = session(BillingStage::Confirm);
     let v = ui::confirmation(&s, s.expires).unwrap();
