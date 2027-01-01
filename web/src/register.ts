@@ -26,3 +26,20 @@ export function newOperation(): string {
   const text = btoa(String.fromCharCode(...bytes));
   return text.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 }
+
+/**
+ * 断られた後に使う操作の ID。見ていた内容が変わったときは、確かめ直した別の操作として新しくする。
+ * ほかの理由では、先に送った同じ操作がまだ処理中でも2件にならないように、替えない。
+ */
+export function nextOperation(operation: string, reason: NotRecorded): string {
+  switch (reason) {
+    case 'membersChanged':
+    case 'alreadyUsed':
+      return newOperation();
+    case 'input':
+    case 'cannotPost':
+    case 'postingUnknown':
+    case 'busy':
+      return operation;
+  }
+}

@@ -1,5 +1,6 @@
 import { type ReactNode, useDeferredValue, useEffect, useState } from 'react';
 import type { Balance, Ledger, Line, LineItem, Months, WaitingBill } from './api-types.ts';
+import { NEW_EXPENSE, useEntry } from './entry.tsx';
 import { itemTitle, monthName, monthsName, shortDay, whoName, yen } from './format.ts';
 import { ExpensePage } from './ExpensePage.tsx';
 import { RecordView } from './RecordView.tsx';
@@ -10,8 +11,6 @@ import { TwoPane } from './TwoPane.tsx';
 
 const EMPTY = { title: '', kind: '', payer: '', from: '', to: '' };
 type Conditions = typeof EMPTY;
-
-const NEW_EXPENSE = '/expense/new';
 
 const KINDS = [
   ['', 'すべて'],
@@ -25,7 +24,7 @@ export function LedgerPage({ url }: { url: URL }) {
   const [filtering, setFiltering] = useState(false);
   // 打っている間は、前の結果を出したまま、落ち着いた内容で読む。
   const query = useSettled(new URLSearchParams(conditions).toString(), 200);
-  const { remote, reload } = useRemote<Ledger>(`/api/ledger?${query}`);
+  const { remote, reload } = useRemote<Ledger>(`/api/ledger?${query}`, { moment: String(useEntry().sent) });
   const id = url.searchParams.get('id');
   const entering = url.pathname === NEW_EXPENSE;
   const opened = entering || (url.pathname !== '/' && id !== null) ? url.pathname + url.search : null;
@@ -42,7 +41,7 @@ export function LedgerPage({ url }: { url: URL }) {
       back={{ to: '/', name: '台帳へ戻る' }}
       detail={
         entering ? (
-          <ExpensePage onRecorded={reload} />
+          <ExpensePage />
         ) : (
           id && (url.pathname === '/settlement' ? <SettlementView id={id} /> : <RecordView id={id} />)
         )

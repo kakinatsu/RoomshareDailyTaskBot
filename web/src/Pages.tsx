@@ -1,4 +1,5 @@
 import type { Menu } from './api-types.ts';
+import { EntryKeeper, NEW_EXPENSE } from './entry.tsx';
 import { LedgerPage } from './LedgerPage.tsx';
 import { RecurringPage } from './RecurringPage.tsx';
 import { useRemote } from './remote.ts';
@@ -6,7 +7,7 @@ import { Link, Router } from './route.tsx';
 import { TasksPage } from './TasksPage.tsx';
 
 const PAGES = [
-  { path: '/', name: '台帳', under: ['/record', '/settlement', '/expense/new'] },
+  { path: '/', name: '台帳', under: ['/record', '/settlement', NEW_EXPENSE] },
   { path: '/recurring', name: '定期支払い', under: [] },
   { path: '/tasks', name: 'タスク', under: ['/tasks/finished'] },
 ] as const;
@@ -18,10 +19,12 @@ export function Pages() {
         const current =
           PAGES.find(({ path, under }) => [path, ...under].some((known) => known === url.pathname)) ?? PAGES[0];
         return (
-          <div className="frame">
-            <Navigation current={current.path} />
-            <Page path={current.path} url={url} />
-          </div>
+          <EntryKeeper path={url.pathname}>
+            <div className="frame">
+              <Navigation current={current.path} />
+              <Page path={current.path} url={url} />
+            </div>
+          </EntryKeeper>
         );
       }}
     </Router>

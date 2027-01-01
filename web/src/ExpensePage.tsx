@@ -1,4 +1,4 @@
-import { type FocusEvent, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import { type FocusEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import type {
   Candidate,
   ExpenseInput,
@@ -8,79 +8,45 @@ import type {
   NotRecorded,
   PastExpense,
   Recorded,
-  RegisterExpense,
   Rest,
   Split,
   TermsInput,
 } from './api-types.ts';
+import { type Entry, useEntry, withTerms } from './entry.tsx';
 import { digits, shortDay, SPLITS, yen } from './format.ts';
 import { Balances, LedgerRow, Loaded, useSettled } from './LedgerPage.tsx';
-import { newOperation, register } from './register.ts';
-import { Login, useRemote } from './remote.ts';
+import { useRemote } from './remote.ts';
 
 /** 立替を登録する画面。 */
-export function ExpensePage({ onRecorded }: { onRecorded: () => void }) {
-  const { remote, reload } = useRemote<NewExpense>('/api/expense/new');
+export function ExpensePage() {
+  const { entry, recorded, sent, start: begin, close } = useEntry();
+  const { remote, reload } = useRemote<NewExpense>('/api/expense/new', { moment: String(sent) });
   // 読み直しに失敗しても、入力の途中の画面は閉じない。
   const [start, setStart] = useState<NewExpense | null>(null);
   useEffect(() => {
     if (remote.state === 'ready') setStart(remote.content);
   }, [remote]);
-  const [round, setRound] = useState(0);
-  const [recorded, setRecorded] = useState<Recorded | null>(null);
-  if (recorded) {
-    const again = () => {
-      setRecorded(null);
-      setRound(round + 1);
-    };
-    return <Result recorded={recorded} again={again} />;
-  }
+  useEffect(() => {
+    if (start && !entry && !recorded) begin(start.input);
+  }, [start, entry, recorded, begin]);
+  if (recorded) return <Result recorded={recorded} again={close} />;
   return (
     <article className="detail">
       <h1>立替を登録</h1>
-      {start ? (
-        <Form
-          key={round}
-          start={start}
-          reload={reload}
-          done={(result) => {
-            setRecorded(result);
-            onRecorded();
-          }}
-        />
-      ) : (
+      {!start ? (
         <Loaded remote={remote} reload={reload}>{() => null}</Loaded>
+      ) : start.members.length === 0 ? (
+        <p>会計メンバーがいません。Discord で会計メンバーに参加してから使ってください。</p>
+      ) : (
+        entry && <Form start={start} entry={entry} />
       )}
     </article>
   );
 }
 
-/** 金額と比率で分けるときに、一人ずつ打った値。分け方を変えて戻しても残す。 */
-type Values = Record<Exclude<Split, 'equal'>, Record<string, string>>;
-
-const valuesOf = ({ split, shares }: TermsInput, before: Values): Values =>
-  split === 'equal'
-    ? before
-    : { ...before, [split]: Object.fromEntries(shares.map(({ member, value }) => [member, value])) };
-
-type Stage =
-  | { state: 'editing'; refused: NotRecorded | null }
-  | { state: 'sending' }
-  /** 送ったが、登録できたか分からない。確かめるときは、同じ要求を送り直す。 */
-  | { state: 'unknown'; request: RegisterExpense };
-
-function Form(props: { start: NewExpense; reload: () => void; done: (result: Recorded) => void }) {
-  const { start, reload, done } = props;
-  const { expired } = useContext(Login);
-  const [first] = useState(start.input);
-  const [terms, setTerms] = useState<Omit<TermsInput, 'shares'>>(first.terms);
-  const [sharing, setSharing] = useState(first.terms.shares.map(({ member }) => member));
-  const [values, setValues] = useState(valuesOf(first.terms, { ratio: {}, amounts: {} }));
-  const [day, setDay] = useState(first.day);
-  const [memo, setMemo] = useState(first.memo);
-  const [stage, setStage] = useState<Stage>({ state: 'editing', refused: null });
-  const operation = useRef(newOperation());
-
+function Form({ start, entry }: { start: NewExpense; entry: Entry }) {
+  const { sent, edit, send } = useEntry();
+  const { terms, sharing, values, day, memo, stage, operation } = entry;
   const { split } = terms;
   const input: ExpenseInput = {
     terms: {
@@ -93,54 +59,23 @@ function Form(props: { start: NewExpense; reload: () => void; done: (result: Rec
     memo,
   };
   const body = JSON.stringify(input);
-  const calculation = useRemote<ExpensePreview>('/api/expense/preview', { body: useSettled(body, 150) });
+  const calculation = useRemote<ExpensePreview>('/api/expense/preview', {
+    moment: String(sent),
+    body: useSettled(body, 150),
+  });
   const calculated = calculation.remote.state === 'ready' ? calculation.remote : null;
   const preview = calculated?.content;
   /** 今の入力について計算した結果が、出ているか。 */
   const settled = calculated !== null && !calculated.stale && calculated.body === body;
 
-  const change = (part: Partial<typeof terms>) => setTerms((now) => ({ ...now, ...part }));
-  const recall = (past: TermsInput) => {
-    const { shares, ...rest } = past;
-    setTerms(rest);
-    setSharing(shares.map(({ member }) => member));
-    setValues((now) => valuesOf(past, now));
-  };
-
-  const send = async (request: RegisterExpense) => {
-    const before = stage;
-    setStage({ state: 'sending' });
-    const outcome = await register(request, fetch);
-    switch (outcome.state) {
-      case 'recorded':
-        done(outcome.result);
-        return;
-      case 'refused':
-        operation.current = newOperation();
-        setStage({ state: 'editing', refused: outcome.reason });
-        reload();
-        calculation.reload();
-        return;
-      case 'loggedOut':
-        setStage(before);
-        expired();
-        return;
-      case 'unknown':
-        setStage({ state: 'unknown', request });
-    }
-  };
-
+  const change = (part: Partial<typeof terms>) => edit((now) => ({ terms: { ...now.terms, ...part } }));
+  const fill = (method: Exclude<Split, 'equal'>, member: string, value: string) =>
+    edit((now) => ({ values: { ...now.values, [method]: { ...now.values[method], [member]: value } } }));
   const nameOf = (member: string) => start.members.find((one) => one.member === member)?.name ?? '';
 
+  // 欄で Enter を押しただけでは登録しないよう、送信ボタン（type="submit"）は置かない。
   return (
-    <form
-      className="entry"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (stage.state !== 'editing' || !settled || preview?.problem !== null) return;
-        void send({ operation: operation.current, membersVersion: start.membersVersion, input });
-      }}
-    >
+    <form className="entry" onSubmit={(event) => event.preventDefault()}>
       {stage.state === 'editing' && stage.refused && (
         <Notice title="まだ登録していません">{REFUSALS[stage.refused]}</Notice>
       )}
@@ -150,7 +85,7 @@ function Form(props: { start: NewExpense; reload: () => void; done: (result: Rec
         </Notice>
       )}
       <fieldset disabled={stage.state !== 'editing'}>
-        <TitleAndAmount title={terms.title} amount={terms.amount} change={change} recall={recall} />
+        <TitleAndAmount title={terms.title} amount={terms.amount} change={change} recall={(past) => edit((now) => withTerms(now, past))} />
         <div role="group" aria-labelledby="payer">
           <span id="payer" className="label">支払った人</span>
           <div className="choices">
@@ -180,24 +115,26 @@ function Form(props: { start: NewExpense; reload: () => void; done: (result: Rec
             preview={preview}
             settled={settled}
             toggle={(member) =>
-              setSharing((now) => (now.includes(member) ? now.filter((one) => one !== member) : [...now, member]))
+              edit(({ sharing: now }) => ({
+                sharing: now.includes(member) ? now.filter((one) => one !== member) : [...now, member],
+              }))
             }
             fill={(member, value) => {
-              if (split !== 'equal') setValues((now) => ({ ...now, [split]: { ...now[split], [member]: value } }));
+              if (split !== 'equal') fill(split, member, value);
             }}
           />
           {split === 'amounts' && preview?.rest && (
             <RestLine
               rest={preview.rest}
               nameOf={nameOf}
-              fill={(member, value) => setValues((now) => ({ ...now, amounts: { ...now.amounts, [member]: value } }))}
+              fill={(member, value) => fill('amounts', member, value)}
             />
           )}
           <p className="note">貸し借りは、登録した後の額です。＋は受け取る額、−は払う額です。</p>
         </div>
         <div className="extras">
-          <Day day={day} today={first.day} change={setDay} />
-          <Memo memo={memo} change={setMemo} />
+          <Day day={day} today={start.input.day} change={(next) => edit(() => ({ day: next }))} />
+          <Memo memo={memo} change={(next) => edit(() => ({ memo: next }))} />
         </div>
       </fieldset>
       {calculation.remote.state === 'failed' && (
@@ -208,16 +145,17 @@ function Form(props: { start: NewExpense; reload: () => void; done: (result: Rec
       )}
       <div className="submit">
         {stage.state === 'unknown' ? (
-          <button type="button" className="primary" onClick={() => void send(stage.request)}>
+          <button type="button" className="primary" onClick={() => void send(stage.request, stage)}>
             もう一度確かめる
           </button>
         ) : (
           <>
             {preview?.problem && <p className="note" role="status">{PROBLEMS[preview.problem]}</p>}
             <button
-              type="submit"
+              type="button"
               className="primary"
               disabled={stage.state === 'sending' || !settled || preview?.problem !== null}
+              onClick={() => void send({ operation, membersVersion: start.membersVersion, input }, stage)}
             >
               {stage.state === 'sending' ? '登録しています…' : '登録する'}
             </button>
@@ -428,7 +366,7 @@ function Day({ day, today, change }: { day: string; today: string; change: (day:
   return (
     <span className="day">
       立替日 {shortDay(day)}
-      {day === today && '（今日）'}
+      {day === today ? '（今日）' : day > today && '（未来の日付です）'}
       <button type="button" className="plain" aria-label="立替日を変える" onClick={() => setChanging(true)}>
         変える
       </button>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { RegisterExpense } from '../src/api-types.ts';
-import { newOperation, register } from '../src/register.ts';
+import { newOperation, nextOperation, register } from '../src/register.ts';
 
 const request = { operation: 'x' } as RegisterExpense;
 
@@ -24,4 +24,10 @@ test('登録していないと言い切れる答えのほかは、結果が分�
   assert.deepEqual(await cut, { state: 'unknown' });
   const halfway = register(request, async () => new Response('{"pos', { status: 200 }));
   assert.deepEqual(await halfway, { state: 'unknown' });
+});
+
+test('断られても、先の要求がまだ処理中かもしれない間は、同じ操作として送り直す', () => {
+  for (const reason of ['input', 'cannotPost', 'postingUnknown', 'busy'] as const)
+    assert.equal(nextOperation('x', reason), 'x');
+  for (const reason of ['membersChanged', 'alreadyUsed'] as const) assert.notEqual(nextOperation('x', reason), 'x');
 });

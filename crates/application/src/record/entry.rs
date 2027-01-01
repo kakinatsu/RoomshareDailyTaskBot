@@ -58,36 +58,18 @@ pub async fn register<S: EntryStore, P: RecordPublisher>(
 where
     P::Error: From<AppError>,
 {
-    let Registration {
-        operation,
-        members_version,
-        form,
-    } = registration;
-    let id = ConfirmationId::for_request(&RequestKey::from(operation));
+    let id = ConfirmationId::for_request(&RequestKey::from(&registration.operation));
     let receipt = match store.recorded(&id).await? {
         Some(receipt) => receipt,
-        None => {
-            let current = store.members_version().await?;
-            if current.version != *members_version {
-                return Err(AppError::from(FormError::CandidatesChanged).into());
-            }
-            let preview = preview(form, &current.members)?;
-            publisher.check_posting().await?;
-            let receipt = Receipt {
-                recurring: None,
-                kind: ReceiptKind::Registered {
-                    record: RecordKey::parse(operation.as_str()).ok_or(AppError::IdUnavailable)?,
-                    no: None,
-                },
-                confirmation: id,
-                preview,
-                at: now,
-                delivery: Delivery::Pending,
-            };
-            store.record(&receipt, *members_version).await?
-        }
+        None => match record_new(store, publisher, registration, &id, now).await {
+            Ok(receipt) => receipt,
+            // 確かめている間に、先に送られた同じ操作が記録を終えていれば、その結果を返す。
+            Err(refused) => store.recorded(&id).await?.ok_or(refused)?,
+        },
     };
-    if !registered(&receipt).is_some_and(|expense| expense.matches_form(form) == Ok(true)) {
+    if !registered(&receipt)
+        .is_some_and(|expense| expense.matches_form(&registration.form) == Ok(true))
+    {
         return Err(AppError::from(FormError::AlreadySubmitted).into());
     }
     if receipt.delivery != Delivery::Sent {
@@ -95,6 +77,42 @@ where
         let _unsent = publisher.publish(receipt.record()).await;
     }
     Ok(receipt.record().clone())
+}
+
+/// 見ていた会計メンバーと投稿できるかを確かめて、記録する。
+async fn record_new<S: EntryStore, P: RecordPublisher>(
+    store: &S,
+    publisher: &P,
+    registration: &Registration,
+    id: &ConfirmationId,
+    now: Timestamp,
+) -> Result<Receipt, P::Error>
+where
+    P::Error: From<AppError>,
+{
+    let Registration {
+        operation,
+        members_version,
+        form,
+    } = registration;
+    let current = store.members_version().await?;
+    if current.version != *members_version {
+        return Err(AppError::from(FormError::CandidatesChanged).into());
+    }
+    let preview = preview(form, &current.members)?;
+    publisher.check_posting().await?;
+    let receipt = Receipt {
+        recurring: None,
+        kind: ReceiptKind::Registered {
+            record: RecordKey::parse(operation.as_str()).ok_or(AppError::IdUnavailable)?,
+            no: None,
+        },
+        confirmation: id.clone(),
+        preview,
+        at: now,
+        delivery: Delivery::Pending,
+    };
+    Ok(store.record(&receipt, *members_version).await?)
 }
 
 /// 新しい立替の登録なら、その内容。
@@ -105,3 +123,6 @@ fn registered(receipt: &Receipt) -> Option<&Expense> {
         | (ReceiptKind::Changed { .. }, _) => None,
     }
 }
+
+#[cfg(test)]
+mod tests;
