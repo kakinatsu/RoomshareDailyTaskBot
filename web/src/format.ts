@@ -1,4 +1,4 @@
-import type { Amount, Deadline, LineItem, Months, Reason, Split, Who } from './api-types.ts';
+import type { Amount, Deadline, LineItem, Months, Reason, ReasonChoice, Split, Who } from './api-types.ts';
 
 const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const SUBSCRIPT = '₀₁₂₃₄₅₆₇₈₉';
@@ -6,16 +6,18 @@ const SUBSCRIPT = '₀₁₂₃₄₅₆₇₈₉';
 const small = (text: string, glyphs: string) =>
   text.replace(/\d/g, (digit) => glyphs.charAt('0123456789'.indexOf(digit)));
 
+/** 整数の文字に、桁の区切りを入れる。小数が付いていれば、そのまま返す。 */
+export const grouped = (whole: string) => (/^\d+$/.test(whole) ? whole.replace(/\B(?=(\d{3})+$)/g, ',') : whole);
+
 /** 「1,600¹⁄₂円」。`signed` なら、受け取る額に＋を付ける。 */
 export const yen = (amount: Amount, signed = false) => `${digits(amount, signed)}円`;
 
 /** 「1,600¹⁄₂」。見出しに「円」と書いた表で使う。 */
 export function digits({ sign, whole, fraction }: Amount, signed = false): string {
   const mark = sign === 'minus' ? '−' : signed && sign === 'plus' ? '＋' : '';
-  const grouped = whole.replace(/\B(?=(\d{3})+$)/g, ',');
-  if (!fraction) return `${mark}${grouped}`;
+  if (!fraction) return `${mark}${grouped(whole)}`;
   const rest = `${small(fraction.numerator, SUPERSCRIPT)}⁄${small(fraction.denominator, SUBSCRIPT)}`;
-  return `${mark}${whole === '0' ? '' : grouped}${rest}`;
+  return `${mark}${whole === '0' ? '' : grouped(whole)}${rest}`;
 }
 
 const parts = (date: string) => date.split('-').map((part) => part.replace(/^0/, ''));
@@ -65,11 +67,16 @@ export function whoName(who: Who): string {
 
 export const SPLITS: Record<Split, string> = { equal: '均等', ratio: '比率', amounts: '金額' };
 
-const REASONS = { mistake: '誤登録', fullRefund: '全額返金', noCharge: '請求なし', other: 'その他' };
+export const REASONS: Record<ReasonChoice, string> = {
+  mistake: '誤登録',
+  fullRefund: '全額返金',
+  noCharge: '今回は請求がなかった',
+  other: 'その他',
+};
 
 export function reasonText({ choice, text }: Reason): string {
-  if (!choice) return text;
-  return text.trim() ? `${REASONS[choice]}：${text}` : REASONS[choice];
+  // 「その他」のほかは、確定したときの選択肢の文が `text` に入っている。
+  return choice === 'other' ? `${REASONS.other}：${text}` : text;
 }
 
 export function itemTitle(item: LineItem): string {

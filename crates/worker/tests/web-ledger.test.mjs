@@ -153,4 +153,10 @@ test('Discord で作った定期支払いを、表・1回分・設定で見ら�
   assert.deepEqual({...skipped, skip: null}, {...detail, status: {kind: 'noCharge'}});
   assert.deepEqual([skip.actor, skip.at.day], [{kind: 'named', name: 'みなと'}, today()]);
   assert.deepEqual((await read('/api/ledger')).waiting, []);
+
+  // WebUI で「今回は請求がなかった」として取り消すと、その回も請求なしになる。
+  const {seen, recurring, reasons} = await read(`/api/expense/change?id=billing_1_${last}`);
+  assert.deepEqual([recurring, reasons.includes('noCharge')], [true, true]);
+  await read('/api/expense/cancel', 200, {operation: 'AAAAAAAAAAAAAAAAAAAAAA', seen, reason: 'noCharge', text: ''});
+  assert.deepEqual((await read(`/api/recurring/occurrence?rule=1&month=${last}`)).status, {kind: 'noCharge'});
 });

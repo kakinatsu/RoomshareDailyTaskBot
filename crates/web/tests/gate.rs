@@ -5,7 +5,7 @@
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
 use roomshare_application::billing::{BillingRule, BillingSkip};
-use roomshare_application::error::AppError;
+use roomshare_application::error::{AppError, StorageError};
 use roomshare_application::ids::{ConfirmationId, SessionId};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins};
@@ -13,10 +13,11 @@ use roomshare_application::member::{MemberDirectory, ProfileUnavailable};
 use roomshare_application::record::delivery::RecordPublisher;
 use roomshare_application::record::entry::{EntryStore, MembersVersion};
 use roomshare_application::record::query::AccountingReadStore;
-use roomshare_application::record::{AppResult, Member, Receipt};
+use roomshare_application::record::{AppResult, Change, Member, Receipt};
 use roomshare_application::task::board::{Extent, Finished, TaskReadStore};
 use roomshare_application::task::{StoreError, TaskRecord};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
+use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::{DiscordProfile, DiscordUserId};
 use roomshare_domain::task::{Task, TaskId};
@@ -114,6 +115,9 @@ impl EntryStore for EmptyBook {
     }
     async fn recorded(&self, _: &ConfirmationId) -> AppResult<Option<Receipt>> {
         Ok(None)
+    }
+    async fn change_target(&self, _: &RecordKey, _: ChangeIntent) -> AppResult<Change> {
+        Err(StorageError::ReceiptReadFailed.into())
     }
     async fn record(&self, receipt: &Receipt, _: u64) -> AppResult<Receipt> {
         Ok(receipt.clone())

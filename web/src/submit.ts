@@ -1,17 +1,23 @@
-import type { NotRecorded, Recorded, RegisterExpense } from './api-types.ts';
+import type { CancelExpense, CorrectExpense, NotRecorded, Recorded, RegisterExpense } from './api-types.ts';
+
+/** 立替を確定する要求。 */
+export type Request =
+  | { path: '/api/expense'; body: RegisterExpense }
+  | { path: '/api/expense/correct'; body: CorrectExpense }
+  | { path: '/api/expense/cancel'; body: CancelExpense };
 
 export type Outcome =
   | { state: 'recorded'; result: Recorded }
-  /** 登録していない。 */
+  /** 記録していない。 */
   | { state: 'refused'; reason: NotRecorded }
   | { state: 'loggedOut' }
-  /** 通信が切れたか、サーバーが応えられず、登録できたか分からない。 */
+  /** 通信が切れたか、サーバーが応えられず、記録できたか分からない。 */
   | { state: 'unknown' };
 
-/** 立替を登録する。同じ `operation` で送り直しても、登録は1件だけになる。 */
-export async function register(request: RegisterExpense, send: typeof fetch): Promise<Outcome> {
+/** 立替を登録・訂正・取消する。同じ `operation` で送り直しても、1回だけ記録する。 */
+export async function submit({ path, body }: Request, send: typeof fetch): Promise<Outcome> {
   try {
-    const response = await send('/api/expense', { method: 'POST', body: JSON.stringify(request) });
+    const response = await send(path, { method: 'POST', body: JSON.stringify(body) });
     if (response.status === 200) return { state: 'recorded', result: (await response.json()) as Recorded };
     if (response.status === 409) return { state: 'refused', reason: (await response.json()) as NotRecorded };
     return { state: response.status === 401 ? 'loggedOut' : 'unknown' };
@@ -34,6 +40,7 @@ export function newOperation(): string {
 export function nextOperation(operation: string, reason: NotRecorded): string {
   switch (reason) {
     case 'membersChanged':
+    case 'recordChanged':
     case 'alreadyUsed':
       return newOperation();
     case 'input':

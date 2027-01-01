@@ -30,7 +30,7 @@ test('WebUI で立替を登録すると、Discord に投稿し、台帳と貸し
   const after = [yen(600), yen(300, 'minus'), yen(300, 'minus')];
   const preview = await ask('/api/expense/preview', 200, request.input);
   assert.equal(preview.problem, null);
-  assert.deepEqual(preview.rows.map(r => [r.share, r.balance]), after.map(balance => [yen(300), balance]));
+  assert.deepEqual(preview.rows.map(r => [r.share, r.after]), after.map(balance => [yen(300), balance]));
   assert.equal(await count(f, 'ledger_events'), 0, '計算だけでは記録しない');
 
   const result = await ask(PATH, 200, request);
@@ -109,4 +109,82 @@ test('入力が規則に合わなければ登録せず、Discord の下書きに
   assert.equal(await count(f, 'ledger_events'), 0);
   await ask(PATH, 200, request);
   assert.deepEqual(await f.active(), draft);
+});
+
+/** 900円の立替を登録し、訂正・取消する画面を開いたところ。 */
+async function changing(t) {
+  const {f, ask, request} = await entering(t);
+  const {line} = await ask(PATH, 200, request);
+  const open = () => ask(`${PATH}/change?id=${line.item.record}`);
+  return {f, ask, open, record: line.item.record, request, shown: await open()};
+}
+const corrected = ({seen, input}, amount, reason = '') =>
+  ({operation: newOperation(), seen, input: {...input, terms: {...input.terms, amount}}, reason});
+
+test('WebUI で訂正し取り消すと、元の投稿に返信し、変更の記録に残る', async t => {
+  const {f, ask, open, record, request, shown} = await changing(t);
+  assert.deepEqual(shown.input, request.input);
+  assert.deepEqual([shown.recurring, shown.seen.settled, shown.reasons], [false, false, ['mistake', 'fullRefund', 'other']]);
+  const {rows, problem} = await ask(`${PATH}/correct/preview`, 200, {record, input: corrected(shown, '1200').input});
+  assert.equal(problem, null);
+  assert.deepEqual([rows[0].before, rows[0].after], [yen(600), yen(800)]);
+  assert.equal((await ask(`${PATH}/correct/preview`, 200, {record, input: shown.input})).problem, 'unchanged');
+
+  const correction = corrected(shown, '1200', '打ち間違い');
+  const result = await ask(`${PATH}/correct`, 200, correction);
+  assert.deepEqual([result.posted, balances(result)[0]], [true, yen(800)]);
+  assert.deepEqual(await ask(`${PATH}/correct`, 200, correction), result, '送り直しても1回だけ');
+  const other = {...correction, reason: '別の理由'};
+  assert.equal(await ask(`${PATH}/correct`, 409, other), 'alreadyUsed', '同じ ID で違う内容は断る');
+  assert.equal(f.posts.length, 2);
+  assert.ok(f.posts[1].message_reference, '元の投稿への返信');
+  assert.match(messageText(f.posts[1]), /打ち間違い/);
+
+  const after = await open();
+  assert.deepEqual(after.cancelled.map(c => c.after.sign), ['zero', 'zero', 'zero']);
+  const cancel = {operation: newOperation(), seen: after.seen, reason: 'other', text: ' '};
+  assert.equal(await ask(`${PATH}/cancel`, 409, cancel), 'input', '「その他」には説明が要る');
+  const done = await ask(`${PATH}/cancel`, 200, {...cancel, reason: 'mistake'});
+  assert.equal(done.line.item.cancelled, true);
+  assert.deepEqual(balances(done)[0], zero);
+  const {steps} = await ask(`/api/record?id=${record}`);
+  assert.deepEqual(steps.map(s => [s.action, s.reason]), [
+    ['registered', null],
+    ['corrected', {choice: null, text: '打ち間違い'}],
+    ['cancelled', {choice: 'mistake', text: '誤登録'}],
+  ]);
+  assert.equal(await count(f, 'ledger_events'), 3);
+  await ask(`${PATH}/change?id=${record}`, 404);
+});
+
+test('見ている間に立替が変わるか精算に入ったら、訂正も取消もせず、断る', async t => {
+  const {f, ask, open, shown} = await changing(t);
+  const cancel = seen => ({operation: newOperation(), seen, reason: 'fullRefund', text: ''});
+  await ask(`${PATH}/correct`, 200, corrected(shown, '1200'));
+  assert.equal(await ask(`${PATH}/correct`, 409, corrected(shown, '1500')), 'recordChanged');
+  assert.equal(await ask(`${PATH}/cancel`, 409, cancel(shown.seen)), 'recordChanged');
+
+  const again = await open();
+  const act = async id => (await f.settled(envelope(3, {component_type: 2, custom_id: id}, {message: owned}))).screen;
+  await act(button(await act(button(await act('v1:e:balances'), '精算案を見る')), 'この案で精算を確定'));
+  const before = await count(f, 'ledger_events');
+  assert.equal(await ask(`${PATH}/correct`, 409, corrected(again, '1500')), 'recordChanged');
+  assert.equal(await count(f, 'ledger_events'), before);
+
+  const settled = await open();
+  const rename = "INSERT INTO accounting_member_changes(guild,roster_version,request,actor,kind,member_no,old_name,new_name,at) VALUES(?,1,'1',?,'rename',2,'利用者2','ふたりめ',0)";
+  await f.db.prepare(rename).bind(guild, actor).run();
+  assert.equal(await ask(`${PATH}/cancel`, 409, cancel(settled.seen)), 'membersChanged');
+  settled.seen = (await open()).seen;
+  assert.equal(settled.seen.settled, true);
+  await act(button((await f.fill(await act('v1:r:adjust'), {amount: '100', increase: ['M-2'], decrease: ['M-1'], adjustment_reason: '補正'})).screen, 'この内容で登録'));
+  const adjustment = (await f.events()).at(-1);
+  await ask(`${PATH}/change?id=${adjustment.record}`, 404);
+  const mistaken = {...cancel({...settled.seen, record: adjustment.record, version: adjustment.seq, settled: false}), reason: 'mistake'};
+  assert.equal(await ask(`${PATH}/cancel`, 409, mistaken), 'input', '残高調整は、立替として取り消せない');
+  const both = await Promise.allSettled([1, 2].map(() => ask(`${PATH}/cancel`, 200, cancel(settled.seen))));
+  assert.deepEqual(both.map(b => b.status).sort(), ['fulfilled', 'rejected'], '同時の取消は1回だけ成立する');
+  assert.equal(await count(f, 'ledger_events'), before + 2);
+  const {balances: now} = await ask('/api/ledger');
+  assert.deepEqual(now.map(b => b.amount), [yen(900, 'minus'), yen(500), yen(400)], '差額は次の精算に入る');
 });

@@ -299,9 +299,13 @@ export type PreviewRow = { member: string,
  */
 share: Amount, 
 /**
- * 登録した後の貸し借り。
+ * 今の貸し借り。
  */
-balance: Amount, };
+before: Amount, 
+/**
+ * 確定した後の貸し借り。
+ */
+after: Amount, };
 
 export type Rest = { 
 /**
@@ -313,7 +317,7 @@ amount: Amount,
  */
 last: string | null, };
 
-export type InputProblem = "title" | "amount" | "payer" | "participants" | "ratios" | "amounts" | "mismatch" | "day" | "memo";
+export type InputProblem = "title" | "amount" | "payer" | "participants" | "ratios" | "amounts" | "mismatch" | "day" | "memo" | "unchanged";
 
 export type PastExpense = { line: Line, terms: TermsInput, };
 
@@ -323,10 +327,58 @@ export type RegisterExpense = {
  */
 operation: string, membersVersion: number, input: ExpenseInput, };
 
+export type ExpenseToChange = { seen: SeenExpense, 
+/**
+ * 参加中の人、停止中の人の順。
+ */
+members: Array<Candidate>, input: ExpenseInput, 
+/**
+ * 今日（`YYYY-MM-DD`）。
+ */
+today: string, 
+/**
+ * 定期支払いの立替か。立替日は変えられない。
+ */
+recurring: boolean, 
+/**
+ * 取り消した後の貸し借り。会計メンバーごと。
+ */
+cancelled: Array<BalanceChange>, 
+/**
+ * 選べる取消の理由。
+ */
+reasons: Array<ReasonChoice>, };
+
+export type SeenExpense = { record: string, version: number, settled: boolean, membersVersion: number, };
+
+export type BalanceChange = { name: string, before: Amount, after: Amount, };
+
+export type CorrectionToPreview = { record: string, input: ExpenseInput, };
+
+export type CorrectExpense = { 
+/**
+ * [`RegisterExpense`] と同じ、操作の ID。
+ */
+operation: string, seen: SeenExpense, input: ExpenseInput, 
+/**
+ * 書かなくてもよい。
+ */
+reason: string, };
+
+export type CancelExpense = { 
+/**
+ * [`RegisterExpense`] と同じ、操作の ID。
+ */
+operation: string, seen: SeenExpense, reason: ReasonChoice, 
+/**
+ * 理由が「その他」のときの説明。
+ */
+text: string, };
+
 export type Recorded = { line: Line, 
 /**
  * Discord に投稿できたか。できていなければ、あとで自動で送り直す。
  */
 posted: boolean, balances: Array<Balance>, };
 
-export type NotRecorded = "input" | "membersChanged" | "alreadyUsed" | "cannotPost" | "postingUnknown" | "busy";
+export type NotRecorded = "input" | "membersChanged" | "recordChanged" | "alreadyUsed" | "cannotPost" | "postingUnknown" | "busy";

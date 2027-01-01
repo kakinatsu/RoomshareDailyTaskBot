@@ -1,11 +1,16 @@
-//! 下書きと確認を挟まずに、1回の操作で立替を記録する手順。
+//! 下書きと確認を挟まずに、1回の操作で立替を登録・訂正・取消する手順。
 
-use super::{calculate, AppResult, Delivery, Member, Preview, Receipt, ReceiptKind, RecordForm};
-use crate::error::{AppError, FormError};
+use super::{
+    calculate, change_delta, check_change, validate_reason, AppResult, Change, Delivery, Member,
+    Preview, ReasonInput, Receipt, ReceiptKind, RecordForm,
+};
+use crate::error::{AdjustmentError, AppError, ChangeError, FormError, SettlementError};
 use crate::ids::{ConfirmationId, RequestKey, SessionId};
 use crate::record::delivery::RecordPublisher;
-use roomshare_domain::expense::{Expense, ExpenseForm, ExpenseInputError};
-use roomshare_domain::ledger::RecordKey;
+use roomshare_domain::change::{ChangeIntent, ReasonPreset};
+use roomshare_domain::expense::{ExpenseForm, ExpenseInputError};
+use roomshare_domain::ledger::{RecordFamily, RecordKey};
+use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
 
 /// 会計メンバー（参加中と停止中の全員）と、その版。
@@ -24,19 +29,68 @@ pub trait EntryStore {
     async fn members_version(&self) -> AppResult<MembersVersion>;
     /// 操作 `id` で記録した受領。ほかの人の操作なら誤り。
     async fn recorded(&self, id: &ConfirmationId) -> AppResult<Option<Receipt>>;
-    /// 会計メンバーが `members_version` のままなら、`receipt` を台帳の末尾に書く。
+    /// 立替 `record` の今の内容。取り消してあれば誤り。
+    async fn change_target(&self, record: &RecordKey, intent: ChangeIntent) -> AppResult<Change>;
+    /// 会計メンバーが `members_version` のままで、訂正・取消の対象も `receipt` を作ったときのままなら、`receipt` を台帳の末尾に書く。
     /// 同じ操作がすでに記録されていれば、書かずにその受領を返す。
     async fn record(&self, receipt: &Receipt, members_version: u64) -> AppResult<Receipt>;
 }
 
-/// 新しい立替の登録。
+/// 立替に対する、1回の操作。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Registration {
+pub struct Submission {
     /// 入力を始めるときに決めた操作。送り直しても変わらない。
     pub operation: SessionId,
     /// 利用者が見ていた会計メンバーの版。
     pub members_version: u64,
-    pub form: ExpenseForm,
+    pub action: Action,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Register(ExpenseForm),
+    /// 利用者が見ていた `seen` の立替を、訂正するか取り消す。
+    Revise {
+        seen: Seen,
+        revision: Revision,
+    },
+}
+
+/// 利用者が見ていた立替。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub record: RecordKey,
+    /// 見ていた版のイベント。
+    pub version: EventSeq,
+    pub settled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Revision {
+    Correct { form: ExpenseForm, reason: String },
+    Cancel { reason: ReasonPreset, text: String },
+}
+
+impl Revision {
+    fn intent(&self) -> ChangeIntent {
+        match self {
+            Self::Correct { .. } => ChangeIntent::Correct,
+            Self::Cancel { .. } => ChangeIntent::Cancel,
+        }
+    }
+
+    fn reason(&self) -> ReasonInput {
+        match self {
+            Self::Correct { reason, .. } => ReasonInput {
+                preset: None,
+                text: reason.clone(),
+            },
+            Self::Cancel { reason, text } => ReasonInput {
+                preset: Some(*reason),
+                text: text.clone(),
+            },
+        }
+    }
 }
 
 /// 立替日まで決まっている入力を確かめ、記録する内容にする。
@@ -48,28 +102,34 @@ pub fn preview(form: &ExpenseForm, members: &[Member]) -> AppResult<Preview> {
     Ok(preview)
 }
 
-/// 立替を1件だけ記録して公開し、その記録を返す。公開に失敗しても、記録は残る。
-pub async fn register<S: EntryStore, P: RecordPublisher>(
+/// `change` の立替を `form` に訂正したときの、確かめた内容。定期支払いの立替日は変えられない。
+pub fn correction(change: &Change, form: &ExpenseForm, members: &[Member]) -> AppResult<Preview> {
+    let form = dated(change, form);
+    let preview = preview(&form, members)?;
+    check_change(&RecordForm::Expense(form), Some(change))?;
+    Ok(preview)
+}
+
+/// 操作を1回だけ記録して公開し、その記録を返す。公開に失敗しても、記録は残る。
+pub async fn submit<S: EntryStore, P: RecordPublisher>(
     store: &S,
     publisher: &P,
-    registration: &Registration,
+    submission: &Submission,
     now: Timestamp,
 ) -> Result<RecordKey, P::Error>
 where
     P::Error: From<AppError>,
 {
-    let id = ConfirmationId::for_request(&RequestKey::from(&registration.operation));
+    let id = ConfirmationId::for_request(&RequestKey::from(&submission.operation));
     let receipt = match store.recorded(&id).await? {
         Some(receipt) => receipt,
-        None => match record_new(store, publisher, registration, &id, now).await {
+        None => match record_new(store, publisher, submission, &id, now).await {
             Ok(receipt) => receipt,
             // 確かめている間に、先に送られた同じ操作が記録を終えていれば、その結果を返す。
             Err(refused) => store.recorded(&id).await?.ok_or(refused)?,
         },
     };
-    if !registered(&receipt)
-        .is_some_and(|expense| expense.matches_form(&registration.form) == Ok(true))
-    {
+    if !is_result_of(&submission.action, &receipt) {
         return Err(AppError::from(FormError::AlreadySubmitted).into());
     }
     if receipt.delivery != Delivery::Sent {
@@ -79,34 +139,46 @@ where
     Ok(receipt.record().clone())
 }
 
-/// 見ていた会計メンバーと投稿できるかを確かめて、記録する。
+/// 利用者が見ていたものが今も同じかと、投稿できるかを確かめて、記録する。
 async fn record_new<S: EntryStore, P: RecordPublisher>(
     store: &S,
     publisher: &P,
-    registration: &Registration,
+    submission: &Submission,
     id: &ConfirmationId,
     now: Timestamp,
 ) -> Result<Receipt, P::Error>
 where
     P::Error: From<AppError>,
 {
-    let Registration {
+    let Submission {
         operation,
         members_version,
-        form,
-    } = registration;
+        action,
+    } = submission;
     let current = store.members_version().await?;
     if current.version != *members_version {
         return Err(AppError::from(FormError::CandidatesChanged).into());
     }
-    let preview = preview(form, &current.members)?;
+    let (kind, preview) = match action {
+        Action::Register(form) => (
+            ReceiptKind::Registered {
+                record: RecordKey::parse(operation.as_str()).ok_or(AppError::IdUnavailable)?,
+                no: None,
+            },
+            preview(form, &current.members)?,
+        ),
+        Action::Revise { seen, revision } => {
+            let change = store.change_target(&seen.record, revision.intent()).await?;
+            revise(change, seen, revision, &current.members)?
+        }
+    };
     publisher.check_posting().await?;
     let receipt = Receipt {
-        recurring: None,
-        kind: ReceiptKind::Registered {
-            record: RecordKey::parse(operation.as_str()).ok_or(AppError::IdUnavailable)?,
-            no: None,
+        recurring: match &kind {
+            ReceiptKind::Registered { .. } => None,
+            ReceiptKind::Changed { target, .. } => target.recurring,
         },
+        kind,
         confirmation: id.clone(),
         preview,
         at: now,
@@ -115,12 +187,68 @@ where
     Ok(store.record(&receipt, *members_version).await?)
 }
 
-/// 新しい立替の登録なら、その内容。
-fn registered(receipt: &Receipt) -> Option<&Expense> {
-    match (&receipt.kind, &receipt.preview) {
-        (ReceiptKind::Registered { .. }, Preview::Expense { expense, .. }) => Some(expense),
-        (ReceiptKind::Registered { .. }, Preview::Adjustment { .. })
-        | (ReceiptKind::Changed { .. }, _) => None,
+fn revise(
+    mut change: Change,
+    seen: &Seen,
+    revision: &Revision,
+    members: &[Member],
+) -> AppResult<(ReceiptKind, Preview)> {
+    if change.previous != seen.version {
+        return Err(ChangeError::Stale.into());
+    }
+    if change.settled != seen.settled {
+        return Err(SettlementError::ClosedChanged.into());
+    }
+    // ここで扱うのは立替だけ。残高調整は、2人を変えないなどの別の決まりを持つ。
+    if change.family() != RecordFamily::Expense {
+        return Err(AdjustmentError::FixedTerms.into());
+    }
+    change.reason = revision.reason();
+    let preview = match revision {
+        Revision::Correct { form, .. } => correction(&change, form, members)?,
+        Revision::Cancel { .. } => {
+            validate_reason(&change)?;
+            change.before.clone()
+        }
+    };
+    Ok((
+        ReceiptKind::Changed {
+            delta: change_delta(&change.before, &preview, change.intent),
+            target: Box::new(change),
+        },
+        preview,
+    ))
+}
+
+/// `receipt` が、`action` を記録したものか。
+fn is_result_of(action: &Action, receipt: &Receipt) -> bool {
+    let holds = |form: &ExpenseForm| match &receipt.preview {
+        Preview::Expense { expense, .. } => expense.matches_form(form) == Ok(true),
+        Preview::Adjustment { .. } => false,
+    };
+    match (action, &receipt.kind) {
+        (Action::Register(form), ReceiptKind::Registered { .. }) => holds(form),
+        (Action::Revise { seen, revision }, ReceiptKind::Changed { target, .. }) => {
+            target.record == seen.record
+                && target.previous == seen.version
+                && target.intent == revision.intent()
+                && target.reason == revision.reason()
+                && match revision {
+                    Revision::Correct { form, .. } => holds(&dated(target, form)),
+                    Revision::Cancel { .. } => true,
+                }
+        }
+        (Action::Register(_), ReceiptKind::Changed { .. })
+        | (Action::Revise { .. }, ReceiptKind::Registered { .. }) => false,
+    }
+}
+
+/// 定期支払いなら、立替日を元のままにした `form`。
+fn dated(change: &Change, form: &ExpenseForm) -> ExpenseForm {
+    let kept = change.recurring.and(change.before.expense_date());
+    ExpenseForm {
+        expense_date: kept.map_or_else(|| form.expense_date.clone(), |on| on.to_string()),
+        ..form.clone()
     }
 }
 

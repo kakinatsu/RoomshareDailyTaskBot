@@ -1,8 +1,9 @@
 //! 画面が使う TypeScript の型を、この crate の型から作る。
 
 use crate::entry::{
-    Candidate, ExpenseInput, ExpensePreview, InputProblem, NewExpense, NotRecorded, PastExpense,
-    PreviewRow, Recorded, RegisterExpense, Rest, ShareInput, TermsInput,
+    BalanceChange, CancelExpense, Candidate, CorrectExpense, CorrectionToPreview, ExpenseInput,
+    ExpensePreview, ExpenseToChange, InputProblem, NewExpense, NotRecorded, PastExpense,
+    PreviewRow, Recorded, RegisterExpense, Rest, SeenExpense, ShareInput, TermsInput,
 };
 use crate::ledger::{
     Action, Balance, Change, Content, Found, Included, Ledger, Line, LineItem, Month, Occurrence,
@@ -42,7 +43,8 @@ fn 画面の型は_この窓口の型と同じ() {
             OpenTask, FinishedTask, Done, FinishedMonth, Deadline, DeadlineNearness, TaskDetail,
             TaskStanding, TaskStep, TaskStepAction, TaskChange, ExpenseInput, TermsInput,
             ShareInput, NewExpense, Candidate, ExpensePreview, PreviewRow, Rest, InputProblem,
-            PastExpense, RegisterExpense, Recorded, NotRecorded,
+            PastExpense, RegisterExpense, ExpenseToChange, SeenExpense, BalanceChange,
+            CorrectionToPreview, CorrectExpense, CancelExpense, Recorded, NotRecorded,
         )
     );
     if std::env::var_os("UPDATE_TYPES").is_some() {
