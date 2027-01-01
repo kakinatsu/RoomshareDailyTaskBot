@@ -173,4 +173,22 @@ impl ExpenseTerms {
     pub fn shares(&self) -> &BTreeMap<MemberId, ExactAmount> {
         &self.shares
     }
+
+    /// `member` が負担する額。負担しない人は 0。
+    pub fn share_of(&self, member: &MemberId) -> ExactAmount {
+        self.shares
+            .get(member)
+            .cloned()
+            .unwrap_or_else(ExactAmount::zero)
+    }
+
+    /// `member` の残高の増減（支払った額 − 負担する額）。
+    pub fn delta_of(&self, member: &MemberId) -> ExactAmount {
+        let paid = if *member == self.payer {
+            ExactAmount::from_yen(&self.amount)
+        } else {
+            ExactAmount::zero()
+        };
+        paid.minus(&self.share_of(member))
+    }
 }

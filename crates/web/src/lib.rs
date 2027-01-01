@@ -9,6 +9,7 @@
 )]
 
 mod cookie;
+pub mod entry;
 pub mod ledger;
 pub mod recurring;
 pub mod tasks;
@@ -16,11 +17,14 @@ pub mod tasks;
 mod types;
 pub mod value;
 
+use entry::NotRecorded;
 use roomshare_application::billing::table::{Billings, Plan};
 use roomshare_application::error::{invalid_data, AppError, MembersError};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins, LOGIN_LIFETIME};
 use roomshare_application::member::MemberDirectory;
+use roomshare_application::record::delivery::RecordPublisher;
+use roomshare_application::record::entry::{register, EntryStore};
 use roomshare_application::record::overview::Overview;
 use roomshare_application::record::query::{AccountingReadStore, BalanceRow};
 use roomshare_application::record::AppResult;
@@ -64,6 +68,8 @@ pub enum Reply {
     Done,
     /// 求められた内容（JSON）。
     Found(String),
+    /// 記録しなかった。その理由（JSON）。
+    NotRecorded(String),
     BadRequest,
     /// ログインした。この `Set-Cookie` を返す。
     LoggedIn {
@@ -86,43 +92,53 @@ impl Reply {
             Self::LinkUnusable | Self::LoginRequired => 401,
             Self::ForeignOrigin => 403,
             Self::NotFound => 404,
+            Self::NotRecorded(_) => 409,
             Self::Failed(_) => 503,
         }
     }
 }
 
 /// 確かめた操作者のために開いた、保存先と Discord の名簿。
-pub struct Sources<A, T, D> {
+pub struct Sources<A, T, D, P> {
+    pub actor: DiscordUserId,
     pub accounting: A,
     pub tasks: T,
     pub directory: D,
+    pub publisher: P,
 }
 
 /// `new_login` は、ログインが成立したときにブラウザーへ渡す鍵。
 /// `sources` は、確かめた操作者のために保存先を開く。
 pub async fn respond<
     S: LoginStore,
-    A: AccountingReadStore,
+    A: AccountingReadStore + EntryStore,
     T: TaskReadStore,
     D: MemberDirectory,
+    P: RecordPublisher<Error = AppError>,
 >(
     request: Incoming<'_>,
     logins: &Logins<S>,
     new_login: LoginKey,
     now: Timestamp,
-    sources: impl FnOnce(DiscordUserId) -> AppResult<Sources<A, T, D>>,
+    sources: impl FnOnce(DiscordUserId) -> AppResult<Sources<A, T, D, P>>,
 ) -> Reply {
     answer(request, logins, new_login, now, sources)
         .await
         .unwrap_or_else(Reply::Failed)
 }
 
-async fn answer<S: LoginStore, A: AccountingReadStore, T: TaskReadStore, D: MemberDirectory>(
+async fn answer<
+    S: LoginStore,
+    A: AccountingReadStore + EntryStore,
+    T: TaskReadStore,
+    D: MemberDirectory,
+    P: RecordPublisher<Error = AppError>,
+>(
     request: Incoming<'_>,
     logins: &Logins<S>,
     new_login: LoginKey,
     now: Timestamp,
-    sources: impl FnOnce(DiscordUserId) -> AppResult<Sources<A, T, D>>,
+    sources: impl FnOnce(DiscordUserId) -> AppResult<Sources<A, T, D, P>>,
 ) -> Result<Reply, AppError> {
     if request.method != Method::Get && request.origin != Some(request.own_origin) {
         return Ok(Reply::ForeignOrigin);
@@ -149,10 +165,15 @@ async fn answer<S: LoginStore, A: AccountingReadStore, T: TaskReadStore, D: Memb
 }
 
 /// ログイン中の人の要求。
-async fn operate<A: AccountingReadStore, T: TaskReadStore, D: MemberDirectory>(
+async fn operate<
+    A: AccountingReadStore + EntryStore,
+    T: TaskReadStore,
+    D: MemberDirectory,
+    P: RecordPublisher<Error = AppError>,
+>(
     request: Incoming<'_>,
     now: Timestamp,
-    sources: impl FnOnce() -> AppResult<Sources<A, T, D>>,
+    sources: impl FnOnce() -> AppResult<Sources<A, T, D, P>>,
 ) -> Result<Reply, AppError> {
     match (request.method, request.path) {
         (Method::Get, "/api/session") => Ok(Reply::Done),
@@ -177,6 +198,46 @@ async fn operate<A: AccountingReadStore, T: TaskReadStore, D: MemberDirectory>(
             match book.overview.record(&key) {
                 Some(record) => found(&ledger::record(&book.overview, record, &book.people)?),
                 None => Ok(Reply::NotFound),
+            }
+        }
+        (Method::Get, "/api/expense/new") => {
+            let sources = sources()?;
+            let current = sources.accounting.members_version().await?;
+            found(&entry::start(current, sources.actor, now)?)
+        }
+        (Method::Get, "/api/expense/past") => {
+            let title = value(request.query, "title").unwrap_or_default();
+            let book = Book::read(&sources()?, now).await?;
+            found(&entry::past(&book.overview, &book.people, &title)?)
+        }
+        (Method::Post, "/api/expense/preview") => {
+            let Ok(input) = serde_json::from_str(request.body) else {
+                return Ok(Reply::BadRequest);
+            };
+            let store = sources()?.accounting;
+            let (members, events) = (store.members().await?, store.events().await?);
+            let now = BalanceRow::of(&store.book()?, members, &events)?;
+            found(&entry::preview(&input, &now)?)
+        }
+        (Method::Post, "/api/expense") => {
+            let Some(registration) = serde_json::from_str(request.body)
+                .ok()
+                .and_then(|request| entry::registration(&request))
+            else {
+                return Ok(Reply::BadRequest);
+            };
+            let sources = sources()?;
+            let (store, publisher) = (&sources.accounting, &sources.publisher);
+            match register(store, publisher, &registration, now).await {
+                Ok(key) => {
+                    let book = Book::read(&sources, now).await?;
+                    let (overview, balances) = (&book.overview, &book.balances);
+                    found(&entry::recorded(overview, balances, &book.people, &key)?)
+                }
+                Err(error) => match NotRecorded::of(error) {
+                    Some(reason) => Ok(Reply::NotRecorded(json(&reason)?)),
+                    None => Err(error),
+                },
             }
         }
         (Method::Get, "/api/settlement") => {
@@ -250,7 +311,7 @@ async fn operate<A: AccountingReadStore, T: TaskReadStore, D: MemberDirectory>(
     }
 }
 
-impl<A: AccountingReadStore, T, D: MemberDirectory> Sources<A, T, D> {
+impl<A: AccountingReadStore, T, D: MemberDirectory, P> Sources<A, T, D, P> {
     async fn people(&self, shown: Vec<Actor>) -> AppResult<People> {
         // タスクは会計とは独立なので、会計メンバーがまだいなくても見られる。
         let members = match self.accounting.members().await {
@@ -271,8 +332,8 @@ struct Book {
 }
 
 impl Book {
-    async fn read<A: AccountingReadStore, T, D: MemberDirectory>(
-        sources: &Sources<A, T, D>,
+    async fn read<A: AccountingReadStore, T, D: MemberDirectory, P>(
+        sources: &Sources<A, T, D, P>,
         now: Timestamp,
     ) -> AppResult<Self> {
         let store = &sources.accounting;
@@ -316,9 +377,11 @@ fn found_or_missing(content: Option<&impl Serialize>) -> Result<Reply, AppError>
 }
 
 fn found(content: &impl Serialize) -> Result<Reply, AppError> {
-    serde_json::to_string(content)
-        .map(Reply::Found)
-        .map_err(|_| invalid_data())
+    json(content).map(Reply::Found)
+}
+
+fn json(content: &impl Serialize) -> AppResult<String> {
+    serde_json::to_string(content).map_err(|_| invalid_data())
 }
 
 fn value(query: &str, wanted: &str) -> Option<String> {

@@ -15,7 +15,7 @@ use roomshare_domain::expense::{ExpenseDate, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordStep;
 use roomshare_domain::member::DisplayName;
 use roomshare_domain::{Actor, ExactAmount, MemberId, SettlementId, SettlementTransfer};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// 会計メンバーの、今の貸し借り。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -149,7 +149,7 @@ pub struct Share {
     pub amount: Amount,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub enum Split {
@@ -281,14 +281,14 @@ pub struct Included {
     pub line: Line,
 }
 
-type Shown<'a> = (&'a MemberId, &'a DisplayName);
+pub(crate) type Shown<'a> = (&'a MemberId, &'a DisplayName);
 
-fn shown_members(balances: &[BalanceRow]) -> impl Iterator<Item = Shown<'_>> {
+pub(crate) fn shown_members(balances: &[BalanceRow]) -> impl Iterator<Item = Shown<'_>> {
     balances.iter().map(|b| (b.member.id(), b.member.name()))
 }
 
 /// 一覧の行に名前が出る人。
-fn shown_in_line(preview: &Preview) -> Vec<Shown<'_>> {
+pub(crate) fn shown_in_line(preview: &Preview) -> Vec<Shown<'_>> {
     match preview {
         Preview::Expense { expense, payer, .. } => vec![(expense.terms().payer(), payer)],
         Preview::Adjustment { people, .. } => people.iter().map(|p| (p.id(), p.name())).collect(),
@@ -307,7 +307,7 @@ fn shown_in_transfers(settlement: &Settlement) -> impl Iterator<Item = Shown<'_>
         .map(|m| (m.id(), m.name()))
 }
 
-fn balances(rows: &[BalanceRow], names: &Names<'_>) -> Vec<Balance> {
+pub(crate) fn balances(rows: &[BalanceRow], names: &Names<'_>) -> Vec<Balance> {
     rows.iter()
         .map(|row| Balance {
             member: row.member.id().as_str().into(),
@@ -375,7 +375,7 @@ fn month_of(day: ExpenseDate) -> String {
     format!("{:04}-{:02}", day.year, day.month)
 }
 
-fn line(row: &Row, names: &Names<'_>) -> AppResult<Line> {
+pub(crate) fn line(row: &Row, names: &Names<'_>) -> AppResult<Line> {
     let item = match &row.item {
         Item::Record(record) => record_line(record.latest(), names)?,
         Item::Settlement(settlement) => LineItem::Settlement {
@@ -564,6 +564,16 @@ impl From<SplitMethod> for Split {
             SplitMethod::Share(ShareSplit::Equal) => Self::Equal,
             SplitMethod::Share(ShareSplit::Ratio) => Self::Ratio,
             SplitMethod::Amounts => Self::Amounts,
+        }
+    }
+}
+
+impl From<Split> for SplitMethod {
+    fn from(split: Split) -> Self {
+        match split {
+            Split::Equal => Self::Share(ShareSplit::Equal),
+            Split::Ratio => Self::Share(ShareSplit::Ratio),
+            Split::Amounts => Self::Amounts,
         }
     }
 }

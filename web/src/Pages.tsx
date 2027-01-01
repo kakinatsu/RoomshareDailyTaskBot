@@ -6,7 +6,7 @@ import { Link, Router } from './route.tsx';
 import { TasksPage } from './TasksPage.tsx';
 
 const PAGES = [
-  { path: '/', name: '台帳', under: ['/record', '/settlement'] },
+  { path: '/', name: '台帳', under: ['/record', '/settlement', '/expense/new'] },
   { path: '/recurring', name: '定期支払い', under: [] },
   { path: '/tasks', name: 'タスク', under: ['/tasks/finished'] },
 ] as const;
@@ -31,7 +31,7 @@ export function Pages() {
 type Path = (typeof PAGES)[number]['path'];
 
 function Navigation({ current }: { current: Path }) {
-  const { remote } = useRemote<Menu>('/api/menu', current);
+  const { remote } = useRemote<Menu>('/api/menu', { moment: current });
   const open = remote.state === 'ready' ? remote.content.openTasks : 0;
   return (
     <nav aria-label="メニュー">

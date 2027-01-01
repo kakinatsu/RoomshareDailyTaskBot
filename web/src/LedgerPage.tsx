@@ -1,6 +1,7 @@
 import { type ReactNode, useDeferredValue, useEffect, useState } from 'react';
 import type { Balance, Ledger, Line, LineItem, Months, WaitingBill } from './api-types.ts';
 import { itemTitle, monthName, monthsName, shortDay, whoName, yen } from './format.ts';
+import { ExpensePage } from './ExpensePage.tsx';
 import { RecordView } from './RecordView.tsx';
 import { type Remote, useRemote } from './remote.ts';
 import { Link } from './route.tsx';
@@ -9,6 +10,8 @@ import { TwoPane } from './TwoPane.tsx';
 
 const EMPTY = { title: '', kind: '', payer: '', from: '', to: '' };
 type Conditions = typeof EMPTY;
+
+const NEW_EXPENSE = '/expense/new';
 
 const KINDS = [
   ['', 'すべて'],
@@ -21,10 +24,11 @@ export function LedgerPage({ url }: { url: URL }) {
   const [conditions, setConditions] = useState(EMPTY);
   const [filtering, setFiltering] = useState(false);
   // 打っている間は、前の結果を出したまま、落ち着いた内容で読む。
-  const query = useSettled(new URLSearchParams(conditions).toString());
+  const query = useSettled(new URLSearchParams(conditions).toString(), 200);
   const { remote, reload } = useRemote<Ledger>(`/api/ledger?${query}`);
   const id = url.searchParams.get('id');
-  const opened = url.pathname === '/' || id === null ? null : url.pathname + url.search;
+  const entering = url.pathname === NEW_EXPENSE;
+  const opened = entering || (url.pathname !== '/' && id !== null) ? url.pathname + url.search : null;
   const change = (part: Partial<Conditions>) => setConditions((now) => ({ ...now, ...part }));
   const narrowed = [conditions.kind, conditions.payer, conditions.from, conditions.to].some(Boolean);
   const [members, setMembers] = useState<Balance[]>([]);
@@ -36,9 +40,20 @@ export function LedgerPage({ url }: { url: URL }) {
     <TwoPane
       opened={opened}
       back={{ to: '/', name: '台帳へ戻る' }}
-      detail={id && (url.pathname === '/settlement' ? <SettlementView id={id} /> : <RecordView id={id} />)}
+      detail={
+        entering ? (
+          <ExpensePage onRecorded={reload} />
+        ) : (
+          id && (url.pathname === '/settlement' ? <SettlementView id={id} /> : <RecordView id={id} />)
+        )
+      }
     >
-      <h1>台帳</h1>
+      <header className="heading">
+        <h1>台帳</h1>
+        <Link to={NEW_EXPENSE} className="primary add" current={entering}>
+          立替を登録
+        </Link>
+      </header>
       <div className="search">
         <label>
           件名でさがす
@@ -66,12 +81,13 @@ export function LedgerPage({ url }: { url: URL }) {
   );
 }
 
-function useSettled(value: string): string {
+/** `delay` ミリ秒の間、変わらなかった値。 */
+export function useSettled(value: string, delay: number): string {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), 200);
+    const timer = setTimeout(() => setSettled(value), delay);
     return () => clearTimeout(timer);
-  }, [value]);
+  }, [value, delay]);
   return useDeferredValue(settled);
 }
 

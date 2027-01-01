@@ -163,9 +163,9 @@ impl FakeStore {
 }
 
 impl BillingFlowStore for FakeStore {
-    async fn roster(&self) -> AppResult<BillingRoster> {
+    async fn roster(&self) -> AppResult<MembersVersion> {
         let s = self.state.borrow();
-        Ok(BillingRoster {
+        Ok(MembersVersion {
             version: s.roster_version,
             members: s.members.clone(),
         })

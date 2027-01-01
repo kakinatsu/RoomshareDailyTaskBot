@@ -6,6 +6,7 @@ use roomshare_application::ids::GuildId;
 use roomshare_application::login::{LoginStore, Logins};
 use roomshare_application::member::MemberStore;
 use roomshare_application::record::delivery::RecordPostStore;
+use roomshare_application::record::entry::EntryStore;
 use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::AppResult;
 use roomshare_application::settlement::flow::SettlementStore;
@@ -20,6 +21,7 @@ use worker::{Env, Result};
 
 pub(crate) trait AccountingStore:
     AccountingReadStore
+    + EntryStore
     + RecordStore
     + RecordPostStore
     + BillingStore
@@ -32,6 +34,7 @@ pub(crate) trait AccountingStore:
 
 impl<T> AccountingStore for T where
     T: AccountingReadStore
+        + EntryStore
         + RecordStore
         + RecordPostStore
         + BillingStore

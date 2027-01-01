@@ -244,3 +244,89 @@ reason: string | null, changes: Array<TaskChange>, };
 export type TaskStepAction = "added" | "changed" | "completed" | "reopened" | "cancelled" | "addUndone" | "changeUndone" | "completionUndone" | "reopeningUndone";
 
 export type TaskChange = { "field": "title", before: string, after: string, } | { "field": "deadline", before: Deadline | null, after: Deadline | null, } | { "field": "assignees", before: Array<Who>, after: Array<Who>, } | { "field": "memo", before: string, after: string, };
+
+export type ExpenseInput = { terms: TermsInput, 
+/**
+ * 立替日（`YYYY-MM-DD`）。
+ */
+day: string, memo: string, };
+
+export type TermsInput = { title: string, amount: string, 
+/**
+ * 支払った人。選んでいなければ空。
+ */
+payer: string, split: Split, 
+/**
+ * 負担する人。
+ */
+shares: Array<ShareInput>, };
+
+export type ShareInput = { member: string, 
+/**
+ * 分け方が金額なら額、比率なら比率。均等では使わない。
+ */
+value: string, };
+
+export type NewExpense = { 
+/**
+ * 会計メンバーの版。登録するときに、そのまま送り返す。
+ */
+membersVersion: number, 
+/**
+ * 参加中の人、停止中の人の順。
+ */
+members: Array<Candidate>, input: ExpenseInput, };
+
+export type Candidate = { member: string, name: string, };
+
+export type ExpensePreview = { 
+/**
+ * 会計メンバーごと。まだ計算できなければ `null`。
+ */
+rows: Array<PreviewRow> | null, 
+/**
+ * 一人ずつ金額を決めるときの、残りの額。
+ */
+rest: Rest | null, 
+/**
+ * 登録できない理由。最初に見つかった1つ。
+ */
+problem: InputProblem | null, };
+
+export type PreviewRow = { member: string, 
+/**
+ * 負担しない人は 0。
+ */
+share: Amount, 
+/**
+ * 登録した後の貸し借り。
+ */
+balance: Amount, };
+
+export type Rest = { 
+/**
+ * 決めた額が総額より多ければ、負になる。
+ */
+amount: Amount, 
+/**
+ * 残りの額を入れれば、ちょうど分け終わる人。
+ */
+last: string | null, };
+
+export type InputProblem = "title" | "amount" | "payer" | "participants" | "ratios" | "amounts" | "mismatch" | "day" | "memo";
+
+export type PastExpense = { line: Line, terms: TermsInput, };
+
+export type RegisterExpense = { 
+/**
+ * 入力を始めるときに作る ID。16バイトの乱数を、URL で使える Base64（パディングなし）で書く。
+ */
+operation: string, membersVersion: number, input: ExpenseInput, };
+
+export type Recorded = { line: Line, 
+/**
+ * Discord に投稿できたか。できていなければ、あとで自動で送り直す。
+ */
+posted: boolean, balances: Array<Balance>, };
+
+export type NotRecorded = "input" | "membersChanged" | "alreadyUsed" | "cannotPost" | "postingUnknown" | "busy";

@@ -83,7 +83,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 h2 { margin: 0; font-size: 16px; line-height: 1.4; }
 ul, ol, dl, dd { margin: 0; padding: 0; }
 ul { list-style: none; }
-input, select, button:not(.primary, .plain) {
+input:not([type="checkbox"]), select, textarea, button:not(.primary, .plain) {
   min-height: 46px;
   width: 100%;
   padding: 0 14px;
@@ -138,6 +138,63 @@ input::placeholder { color: #6b716e; }
 
 .waiting { margin-bottom: 16px; padding: 12px 16px; border: 2px solid var(--accent); border-radius: 12px; }
 .waiting a { display: flex; align-items: center; min-height: 44px; font-weight: 700; }
+
+.heading { display: contents; }
+.add {
+  order: 1;
+  position: sticky;
+  bottom: calc(67px + max(8px, env(safe-area-inset-bottom)));
+  box-shadow: 0 0 0 10px #fff;
+}
+
+.entry, .entry fieldset { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.entry fieldset { margin: 0; padding: 0; border: 0; }
+.entry [role="group"] { display: flex; flex-direction: column; gap: 6px; }
+.entry label, .entry .label { font-weight: 500; }
+.entry label:has(> input:not([type="checkbox"]), > textarea) { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.entry :is(input, textarea) { font-size: 16px; font-weight: 400; }
+textarea { padding-block: 10px; resize: vertical; }
+button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink) !important; color: #fff !important; }
+.primary:disabled { background: var(--line); color: var(--quiet); cursor: default; }
+.between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.title-amount { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 6px 12px; }
+.extras { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
+.extras label { flex: 1 1 100%; }
+.extras .plain { align-self: center; }
+.day { display: flex; align-items: center; gap: 8px; }
+.submit {
+  position: sticky;
+  bottom: calc(57px + max(8px, env(safe-area-inset-bottom)));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: -8px 0 -20px;
+  padding: 8px 0 12px;
+  background: #fff;
+}
+/* 名前の後の「（停止中）」は、その前だけで折り返す。 */
+.choices button, .shares label { word-break: keep-all; overflow-wrap: anywhere; }
+.choices button { padding-inline: 4px; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.entry .splits { flex-direction: row; }
+.splits button { width: auto; }
+.past { grid-column: 1 / -1; max-height: 240px; overflow-y: auto; border: 1px solid #868d89; border-radius: 8px; }
+.past li + li { border-top: 1px solid var(--line); }
+.past button { display: block; padding: 8px 14px; border: 0; text-align: left; }
+.shares { width: 100%; border-collapse: collapse; }
+.shares :is(th, td) { padding: 3px 0 3px 8px; font-weight: 400; text-align: right; white-space: nowrap; }
+.shares thead th { color: var(--quiet); font-size: 14px; }
+.shares :is(th, td):first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.shares thead th { word-break: keep-all; white-space: normal; }
+.shares.wide td input { width: 56px; }
+.shares.wide :is(td, label) { font-size: 14px; }
+.shares label { display: flex; align-items: center; gap: 8px; min-height: 46px; }
+.shares input[type="checkbox"] { flex: none; width: 20px; height: 20px; accent-color: var(--ink); }
+.shares td input { width: 92px; padding: 0 10px; text-align: right; }
+.shares .amount { font-size: 14px; font-weight: 700; }
+.shares[aria-busy="true"] td { color: var(--quiet); }
+.rest button { width: auto; }
+.notice { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border: 2px solid var(--accent); border-radius: 12px; }
 
 .months { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .months a { display: flex; align-items: center; min-height: 44px; }
@@ -200,6 +257,9 @@ input::placeholder { color: #6b716e; }
 .transfers li { display: flex; justify-content: space-between; gap: 12px; font-size: 18px; }
 
 @media (min-width: 800px) {
+  .heading { display: flex; align-items: center; justify-content: space-between; }
+  .add { position: static; width: auto; min-height: 44px; padding: 0 20px; box-shadow: none; }
+  .submit { bottom: -24px; margin-bottom: -24px; padding-bottom: 24px; }
   .bills { display: table; }
   .scroll { overflow-x: auto; }
   .one-month { display: none; }
