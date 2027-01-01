@@ -1,8 +1,8 @@
 use crate::discord::route::{RouteInput, RouteInteractionKind, RouteParseError, RouteResult};
-use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
-use roomshare_application::ids::{InteractionId, SessionId};
-use roomshare_application::record::flow::Entry;
-use roomshare_application::record::Stage;
+use roomshare_application::ids::{ConfirmationId, InteractionId, RequestKey, SessionId};
+use roomshare_dialogue::draft::DraftGuard;
+use roomshare_dialogue::record::flow::Entry;
+use roomshare_dialogue::record::Stage;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;

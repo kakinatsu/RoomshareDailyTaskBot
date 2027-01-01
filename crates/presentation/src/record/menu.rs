@@ -4,7 +4,7 @@ use crate::discord::route::MenuRoute;
 use crate::discord::{button, message_rows, primary_button};
 use crate::login::LoginRoute;
 use crate::task::route::TaskEntry;
-use roomshare_application::record::flow::Entry;
+use roomshare_dialogue::record::flow::Entry;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

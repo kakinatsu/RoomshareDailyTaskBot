@@ -2,16 +2,18 @@
 //!
 //! フォームの制約と取消理由の文言は [`Frontend`] が、公開先の確認と配送は [`RecordPublisher`] が受け持つ。
 
-use super::{
-    calculate, cancellation, validate_reason, AppResult, Change, Confirmation, Definition, Draft,
-    Drafts, FormSession, Member, ReasonInput, Receipt, RecordForm, Reference, Stage,
-};
-use crate::draft::{DraftGuard, RequestKey};
-use crate::error::{
+use crate::draft::DraftGuard;
+use crate::record::{cancellation, Confirmation, Definition, Draft, Drafts, FormSession, Stage};
+use roomshare_application::error::{
     AppError, ChangeError, ConfirmationError, DraftError, FormError, FormUse, SettlementError,
     StorageError,
 };
-use crate::ids::{ChannelId, GuildId, IdUnavailable, SessionId};
+use roomshare_application::ids::{ChannelId, GuildId, IdUnavailable, RequestKey, SessionId};
+use roomshare_application::record::delivery::RecordPublisher;
+use roomshare_application::record::{
+    calculate, validate_reason, AppResult, Change, Member, ReasonInput, Receipt, RecordForm,
+    Reference,
+};
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordFamily, RecordKey};
@@ -110,19 +112,6 @@ pub trait Frontend {
     fn check_form(&self, s: &FormSession) -> Result<(), Self::Error>;
     /// 取消の理由の選択肢を選んだときの、理由の本文。「その他」は空（利用者が書く）。
     fn preset_reason(&self, preset: ReasonPreset) -> String;
-}
-
-#[expect(
-    async_fn_in_trait,
-    reason = "Workers は単一スレッドで実行され Send を要求しない"
-)]
-pub trait RecordPublisher {
-    type Error;
-
-    /// 記録を公開する場所が使えるか（確定の前に確かめる）。
-    async fn check_posting(&self) -> Result<(), Self::Error>;
-    /// 確定した記録 `record` の、まだ公開していない受領を公開する。
-    async fn publish(&self, record: &RecordKey) -> Result<(), Self::Error>;
 }
 
 /// 準備をどこから始めるか。
@@ -321,7 +310,7 @@ where
             Entry::Resume => {
                 let d = current.ok_or(AppError::Draft(DraftError::NotFound))?;
                 // 数値の段の入力が足りなければ、その段から続ける。
-                let numbers = d.input().numbers_stage();
+                let numbers = Stage::of_numbers(d.input());
                 let stage = if numbers != Stage::Basic && calculate(d.input(), &members).is_err() {
                     numbers
                 } else {
@@ -571,7 +560,7 @@ where
         }
         let members = self.store.members().await?;
         let confirmation = self.prepare_confirmation(draft.guard()).await;
-        let stage = draft.input().numbers_stage();
+        let stage = Stage::of_numbers(draft.input());
         let entry = Entry::Known(draft.guard().clone(), stage);
         let sessions = async {
             let session = |stage| {

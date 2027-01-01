@@ -9,10 +9,10 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::record::route::{prepare_id, BrowseRoute, RecordDetailView};
-use roomshare_application::billing::flow::{OccurrenceBlock, SkipSource};
 use roomshare_application::billing::*;
 use roomshare_application::ids::SessionId;
-use roomshare_application::record::flow::Entry;
+use roomshare_dialogue::billing::flow::{OccurrenceBlock, SkipSource};
+use roomshare_dialogue::record::flow::Entry;
 use roomshare_domain::billing::*;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;

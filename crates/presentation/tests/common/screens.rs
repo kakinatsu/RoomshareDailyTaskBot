@@ -1,10 +1,10 @@
 //! 画面の試験で使う、立替と精算の例。
-use roomshare_application::draft::ConfirmationId;
-use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+use roomshare_application::ids::{ChannelId, ConfirmationId, GuildId, SessionId};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::query::{HistoryPage, RecordDetail};
 use roomshare_application::record::*;
 use roomshare_application::settlement::{Plan, Settlement};
+use roomshare_dialogue::record::{Definition, FormSession, Stage};
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordKey, RecordNo};
@@ -52,7 +52,6 @@ pub fn receipt(input: &RecordForm, n: u64) -> Receipt {
             no: Some(RecordNo::new(n).unwrap()),
         },
         confirmation: ConfirmationId::restore(&format!("confirmation{n}")).unwrap(),
-        guard: None,
         preview: calculate(input, &members()).unwrap(),
         at: at(),
         delivery: Delivery::Sent,

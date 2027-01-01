@@ -36,7 +36,8 @@ Cloudflare Workers 上の単一の Rust Worker（WASM）と、保存先の Cloud
 | 場所 | 内容 |
 |---|---|
 | [`crates/domain/`](crates/domain/) | ドメイン層。メンバー、タスク、台帳、立替、残高調整、精算、定期支払い、金額の計算。 |
-| [`crates/application/`](crates/application/) | アプリケーション層。下書きから確認・確定までの手順と、アプリ層の誤り。保存先は trait で受けます。 |
+| [`crates/application/`](crates/application/) | アプリケーション層。記録・精算・定期支払い・タスクの規則と手順、アプリ層の誤り。保存先は trait で受けます。 |
+| [`crates/dialogue/`](crates/dialogue/) | Discord の対話。入力欄の段・下書き・確認を経て確定するまでの手順。 |
 | [`crates/persistence/`](crates/persistence/) | 永続化層。D1 での実装と、マイグレーション（[`migrations/`](crates/persistence/migrations/)）。 |
 | [`crates/presentation/`](crates/presentation/) | プレゼンテーション層。Discord の画面とフォームの読み取り、日本語の文言（[`locales/ja.json`](crates/presentation/locales/ja.json)）。 |
 | [`crates/web/`](crates/web/) | WebUI の窓口。ログインと送信元を確かめ、ブラウザーからの要求を各操作へ渡します。 |
@@ -78,7 +79,7 @@ pnpm run verify
 
 `pnpm run verify` は、CI と同等のコード検査とテストを一括実行します。文書検査についても、PR 本文や差分を必要とする項目（下の「文書と検査器の検証」を参照）以外はすべて実行されます。各コマンドの定義と、一部だけを実行するための `verify:*` スクリプトは [package.json](package.json) に記載しています。このうち `cargo test --workspace --locked` は各 crate の Rust テストを、`pnpm test` はビルド済み Worker をローカルの workerd・D1 および模擬 Discord API 上で結合テストします。なお、Discord や Cloudflare への実際の登録・投稿は行わないため、これらの成功だけでは実 Discord の応答期限・権限や実 D1 障害時の挙動までは確認できません。確認済みの範囲と残る確認は[試験の到達範囲](docs/implementation/試験の到達範囲.md)を参照してください。
 
-業務層だけを検査・試験する場合は `pnpm run test:core` を使えます。Python の依存検査に成功した後、`domain`・`application` の Rust 試験を実行します（[package.json](package.json)）。
+業務層と Discord の対話だけを検査・試験する場合は `pnpm run test:core` を使えます。Python の依存検査に成功した後、`domain`・`application`・`dialogue` の Rust 試験を実行します（[package.json](package.json)）。
 
 ### 文書と検査器の検証
 

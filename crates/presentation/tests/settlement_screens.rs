@@ -5,10 +5,11 @@
 )]
 mod common;
 use common::screens::*;
-use roomshare_application::draft::RequestKey;
+use roomshare_application::ids::RequestKey;
 use roomshare_application::record::query::BalanceRow;
 use roomshare_application::record::Delivery;
 use roomshare_application::record::*;
+use roomshare_dialogue::record::Drafts;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::{ExactAmount, MemberId};
 use roomshare_presentation::discord::validation;

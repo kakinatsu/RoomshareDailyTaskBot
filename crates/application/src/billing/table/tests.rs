@@ -1,6 +1,6 @@
 use super::*;
 use crate::billing::{BillingInput, BillingKind};
-use crate::draft::ConfirmationId;
+use crate::ids::ConfirmationId;
 use crate::ledger::LedgerEvent;
 use crate::record::{
     calculate, change_delta, Change, Delivery, Member, ReasonInput, Receipt, ReceiptKind,
@@ -80,7 +80,6 @@ impl Book {
             recurring: Some(of),
             kind,
             confirmation: ConfirmationId::restore(&format!("c-{}", seq.get())).unwrap(),
-            guard: None,
             preview: calculate(&RecordForm::Expense(form("費目", amount)), &members()).unwrap(),
             at: now(),
             delivery: Delivery::Sent,

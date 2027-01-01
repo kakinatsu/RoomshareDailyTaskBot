@@ -9,8 +9,9 @@ use crate::discord::{
     COLOR_DANGER,
 };
 use crate::error::{Problem, UiResult};
-use roomshare_application::billing::flow::DraftEditTarget;
 use roomshare_application::billing::*;
+use roomshare_dialogue::billing::flow::DraftEditTarget;
+use roomshare_dialogue::billing::{BillingSession, BillingStage};
 use roomshare_domain::billing::*;
 use serde_json::Value;
 

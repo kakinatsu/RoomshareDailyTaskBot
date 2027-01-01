@@ -4,14 +4,13 @@
     reason = "試験では期待しない画面を中身付きで落とす"
 )]
 use super::*;
-use crate::draft::{ConfirmationId, DraftGuard, RequestKey};
 use crate::error::BotError;
-use crate::ids::MessageId;
+use crate::ids::{ConfirmationId, MessageId};
 use crate::post::{Attempts, Claim, PostState};
 use crate::record::{calculate, Delivery, Receipt, ReceiptKind, RecordForm};
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::{RecordKey, RecordNo};
-use roomshare_domain::revision::{EventSeq, Revision};
+use roomshare_domain::revision::EventSeq;
 use roomshare_domain::settlement::SettlementStatus;
 use roomshare_domain::{MemberId, SettlementId};
 use std::cell::{Cell, RefCell};
@@ -64,10 +63,6 @@ fn expense(seq: u64, amount: &str, members: &[Member]) -> LedgerEvent {
             no: RecordNo::new(seq),
         },
         confirmation: ConfirmationId::restore(&format!("op-{seq}")).unwrap(),
-        guard: Some(DraftGuard::new(
-            RequestKey::parse("d").unwrap(),
-            Revision::new(1).unwrap(),
-        )),
         preview: calculate(&input, members).unwrap(),
         at: at(1000 + seq),
         delivery: Delivery::Pending,

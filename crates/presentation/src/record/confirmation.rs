@@ -14,10 +14,11 @@ use crate::discord::{
     success_button, COLOR_CONFIRM, COLOR_DANGER,
 };
 use crate::error::{Text, UiResult};
-use roomshare_application::draft::DraftGuard;
 use roomshare_application::ids::SessionId;
-use roomshare_application::record::flow::{DraftScreen, Entry};
-use roomshare_application::record::{Confirmation, Draft, FormSession, Preview, RecordForm, Stage};
+use roomshare_application::record::{Preview, RecordForm};
+use roomshare_dialogue::draft::DraftGuard;
+use roomshare_dialogue::record::flow::{DraftScreen, Entry};
+use roomshare_dialogue::record::{Confirmation, Draft, FormSession, Stage};
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordFamily;

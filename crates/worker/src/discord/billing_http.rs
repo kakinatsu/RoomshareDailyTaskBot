@@ -5,14 +5,16 @@ use crate::{
     discord::{billing_delivery::Delivery, interaction, record_http},
     wiring::AccountingStore,
 };
-use roomshare_application::billing::flow::{
+use roomshare_application::billing::*;
+use roomshare_application::ids::{IdUnavailable, SessionId};
+use roomshare_application::record::{AppResult, RecordForm};
+use roomshare_dialogue::billing::flow::{
     AmountOpening, AmountSubmission, BillingFrontend, BillingRuntime, BillingScope,
     BillingSessionKind, Billings, DraftEditTarget, ScheduleInput,
 };
-use roomshare_application::billing::*;
-use roomshare_application::ids::{IdUnavailable, SessionId};
-use roomshare_application::record::flow::Scope;
-use roomshare_application::record::{AppResult, FormSession, RecordForm};
+use roomshare_dialogue::billing::{BillingSession, BillingStage};
+use roomshare_dialogue::record::flow::Scope;
+use roomshare_dialogue::record::FormSession;
 use roomshare_domain::time::Timestamp;
 use roomshare_presentation::billing as view;
 use roomshare_presentation::billing::route::BillingRoute;
@@ -195,7 +197,7 @@ async fn work(
     };
     let flow = billings(store, &delivery, scope);
     let screen = match BillingRoute::parse(route, kind).map_err(|_| view::unavailable())? {
-        BillingRoute::Quit => roomshare_application::billing::flow::BillingScreen::QuitSkip,
+        BillingRoute::Quit => roomshare_dialogue::billing::flow::BillingScreen::QuitSkip,
         BillingRoute::List(page) => flow.list(page).await?,
         BillingRoute::New => flow.new_rule().await?,
         BillingRoute::Kind(kind) => flow.start_kind(kind).await?,

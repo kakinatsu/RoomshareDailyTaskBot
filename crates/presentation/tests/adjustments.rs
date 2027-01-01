@@ -9,6 +9,7 @@ mod common;
 use common::*;
 use roomshare_application::error::invalid_data;
 use roomshare_application::record::*;
+use roomshare_dialogue::record::{Definition, Drafts, FormSession, Stage};
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
@@ -86,7 +87,6 @@ fn event(n: u64, old: Option<&Event>, input: RecordForm, cancel: bool) -> Event 
         recurring: None,
         kind,
         confirmation: cid(&format!("op-{n}")),
-        guard: Some(guard(&format!("draft-{n}"), 1)),
         preview,
         at: at(1000),
         delivery: Delivery::Pending,

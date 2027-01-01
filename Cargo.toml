@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "crates/domain",
     "crates/application",
+    "crates/dialogue",
     "crates/persistence",
     "crates/presentation",
     "crates/web",

@@ -1,6 +1,6 @@
 use crate::billing::{BillingRule, BillingSkip};
-use crate::draft::ConfirmationId;
 use crate::error::{invalid_data, StorageError};
+use crate::ids::ConfirmationId;
 use crate::ledger::{EventBody, LedgerEvent};
 use crate::record::{AppResult, Member, Receipt};
 use crate::settlement::checkpoint_balances;

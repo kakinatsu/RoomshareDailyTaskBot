@@ -43,7 +43,6 @@ fn event(seq: u64, millis: u64) -> LedgerEvent {
             no: RecordNo::new(seq),
         },
         confirmation: ConfirmationId::restore(&format!("confirmation-{seq}")).unwrap(),
-        guard: None,
         preview: calculate(&form, &members).unwrap(),
         at: at(millis),
         delivery: Delivery::Sent,

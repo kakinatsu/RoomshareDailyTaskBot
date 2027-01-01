@@ -21,11 +21,11 @@ use crate::task::route::{HISTORY_PICK as TASK_HISTORY_PICK, LIST_PICK as TASK_LI
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::SessionId;
 use roomshare_application::ledger::LedgerEvent as Event;
-use roomshare_application::record::flow::Entry;
 use roomshare_application::record::query::{
     HistoryItem, HistoryPage, RecordDetail, HISTORY_PAGE_SIZE,
 };
 use roomshare_application::record::Preview;
+use roomshare_dialogue::record::flow::Entry;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::{EntryKind, RecordFamily, RecordStep};
 use serde_json::Value;

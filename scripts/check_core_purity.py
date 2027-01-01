@@ -4,8 +4,8 @@ From the repository root:
     python scripts/check_core_purity.py
     python -m unittest discover -s scripts -p test_check_core_purity.py
 
-The pure crates (crates/domain, crates/application) hold business rules and
-calculations only. JSON and Discord/D1 belong to persistence, presentation and
+The pure crates (crates/domain, crates/application, crates/dialogue) hold business
+rules, calculations and the Discord dialogue steps only. JSON and Discord/D1 belong to persistence, presentation and
 worker, so a normal or build dependency on any crate below, direct or
 indirect, fails.
 Optional dependencies count too: dependencies are resolved with every feature on.
@@ -25,7 +25,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-PURE = ("roomshare-domain", "roomshare-application")
+PURE = ("roomshare-domain", "roomshare-application", "roomshare-dialogue")
 FORBIDDEN_PREFIXES = (
     # serialization
     "serde", "bincode", "postcard", "ciborium", "prost", "rmp",

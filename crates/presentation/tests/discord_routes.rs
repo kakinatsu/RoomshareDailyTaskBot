@@ -1,11 +1,11 @@
 #![allow(clippy::unwrap_used, reason = "試験の入力と期待値は検証済みの型で作る")]
-use roomshare_application::billing::flow::{DraftEditTarget, SkipSource};
 use roomshare_application::billing::BillingKind;
-use roomshare_application::draft::{ConfirmationId, DraftGuard, RequestKey};
-use roomshare_application::ids::{InteractionId, SessionId};
-use roomshare_application::record::flow::Entry;
-use roomshare_application::record::Stage;
+use roomshare_application::ids::{ConfirmationId, InteractionId, RequestKey, SessionId};
 use roomshare_application::settlement::flow::PlanView;
+use roomshare_dialogue::billing::flow::{DraftEditTarget, SkipSource};
+use roomshare_dialogue::draft::DraftGuard;
+use roomshare_dialogue::record::flow::Entry;
+use roomshare_dialogue::record::Stage;
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;

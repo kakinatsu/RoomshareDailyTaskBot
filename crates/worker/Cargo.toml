@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 roomshare-domain = { path = "../domain" }
 roomshare-application = { path = "../application" }
+roomshare-dialogue = { path = "../dialogue" }
 roomshare-persistence = { path = "../persistence" }
 roomshare-presentation = { path = "../presentation" }
 roomshare-web = { path = "../web" }

@@ -3,12 +3,12 @@ use roomshare_application::billing::delivery::{
     BillingRequestClaim, BillingRequestOutcome, BillingRequestStore, BillingResultDelivery,
     BillingResultView,
 };
-use roomshare_application::billing::flow::{
-    ConfirmSkipOutcome, ConfirmSkipRequest, SkipConfirmation, SkipSource,
-};
 use roomshare_application::billing::{occurrence_state, BillingRequest, BillingSkip};
 use roomshare_application::ids::ChannelId;
 use roomshare_application::record::Member;
+use roomshare_dialogue::billing::flow::{
+    ConfirmSkipOutcome, ConfirmSkipRequest, SkipConfirmation, SkipSource,
+};
 use roomshare_domain::billing::OccurrenceState;
 
 #[derive(Deserialize)]

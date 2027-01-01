@@ -3,10 +3,10 @@ use crate::{
     configuration::{var, web_ui},
     discord::client::{self, snowflake},
 };
-use roomshare_application::billing::flow::BillingScope;
 use roomshare_application::error::AppError;
 use roomshare_application::ids::{ChannelId, GuildId};
-use roomshare_application::record::flow::Scope;
+use roomshare_dialogue::billing::flow::BillingScope;
+use roomshare_dialogue::record::flow::Scope;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_presentation::discord::route::{MenuRoute, RouteInteractionKind};
 use roomshare_presentation::discord::validation;

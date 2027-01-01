@@ -3,17 +3,18 @@
 //! 保存先（[`BillingFlowStore`]）には検証済みの要求と期待する版だけを渡し、
 //! 画面の段階・期限・業務条件の判定をここに集める。
 
-use super::{
-    occurrence_state, BillingDraft, BillingInput, BillingKind, BillingRule, BillingSession,
-    BillingSkip, BillingStage, BillingTerms,
+use crate::billing::{BillingDraft, BillingSession, BillingStage};
+use crate::draft::{DraftGuard, CONFIRMATION_LIFETIME, DRAFT_LIFETIME};
+use crate::record::{Definition, FormSession, Stage};
+use roomshare_application::billing::{
+    occurrence_state, BillingInput, BillingKind, BillingRule, BillingSkip, BillingTerms,
 };
-use crate::draft::{DraftGuard, RequestKey, CONFIRMATION_LIFETIME, DRAFT_LIFETIME};
-use crate::error::{invalid_data, AppError, BillingFlowError, DraftError, FormError, StorageError};
-use crate::ids::{ChannelId, GuildId, IdUnavailable, SessionId};
-use crate::ledger::LedgerEvent;
-use crate::record::{
-    AppResult, Definition, Delivery, FormSession, Member, Receipt, RecordForm, Stage,
+use roomshare_application::error::{
+    invalid_data, AppError, BillingFlowError, DraftError, FormError, StorageError,
 };
+use roomshare_application::ids::{ChannelId, GuildId, IdUnavailable, RequestKey, SessionId};
+use roomshare_application::ledger::LedgerEvent;
+use roomshare_application::record::{AppResult, Delivery, Member, Receipt, RecordForm};
 use roomshare_domain::billing::{
     BillingError, BillingMonth, BillingOccurrence, BillingRuleNo, OccurrenceState,
     ScheduledOccurrence, VariableSplitError,
@@ -800,7 +801,7 @@ where
                 | None,
             ) => {}
         }
-        let stage = match RecordForm::Expense(input.expense.clone()).numbers_stage() {
+        let stage = match Stage::of_numbers(&RecordForm::Expense(input.expense.clone())) {
             Stage::Ratio if session.stage == BillingStage::People => BillingStage::Ratio,
             Stage::Amounts if session.stage == BillingStage::People => BillingStage::Amounts,
             Stage::Basic

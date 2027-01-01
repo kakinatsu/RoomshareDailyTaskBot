@@ -5,8 +5,8 @@
 )]
 use super::*;
 use crate::draft::ConfirmationStatus;
-use crate::error::AdjustmentError;
-use crate::record::{AdjustmentDraft, Delivery, ReferenceTarget};
+use roomshare_application::error::AdjustmentError;
+use roomshare_application::record::{AdjustmentDraft, Delivery, ReferenceTarget};
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::expense::{ExpenseForm, ExpenseInputError, ShareSplit};
 use roomshare_domain::ledger::RecordNo;
