@@ -1,18 +1,20 @@
 use super::{exact, exact_parts, invalid, member_id, millis, parse, read, time, ExpenseInputBody};
-use roomshare_application::draft::{ConfirmationId, ConfirmationStatus, DraftGuard, RequestKey};
 #[cfg(any(target_arch = "wasm32", test))]
 use roomshare_application::ids::MessageId;
 #[cfg(target_arch = "wasm32")]
 use roomshare_application::ids::SessionId;
+use roomshare_application::ids::{ConfirmationId, RequestKey};
 use roomshare_application::ledger::LedgerEvent;
 #[cfg(target_arch = "wasm32")]
 use roomshare_application::post::{UnsentPost, UnsentTarget};
 #[cfg(any(target_arch = "wasm32", test))]
 use roomshare_application::record::delivery::PublicPost;
 use roomshare_application::record::{
-    self, AppResult, Change, Confirmation, Draft, Member, Person, Preview, ReasonInput, RecordForm,
-    Reference, ReferenceTarget,
+    self, AppResult, Change, Member, Person, Preview, ReasonInput, RecordForm, Reference,
+    ReferenceTarget,
 };
+use roomshare_dialogue::draft::{ConfirmationStatus, DraftGuard};
+use roomshare_dialogue::record::{Confirmation, Draft};
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};

@@ -1,6 +1,7 @@
 use super::tables::*;
 use super::*;
-use roomshare_application::record::{AdjustmentDraft, Drafts};
+use roomshare_application::record::AdjustmentDraft;
+use roomshare_dialogue::record::Drafts;
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::expense::ShareSplit;
 fn key(s: &str) -> RequestKey {
@@ -298,7 +299,7 @@ fn 公開の投稿の状態を読む() {
 
 #[test]
 fn 公開投稿の保存行から確認と台帳番号とメッセージ識別子を復元する() {
-    use roomshare_application::draft::ConfirmationId;
+    use roomshare_application::ids::ConfirmationId;
     use roomshare_application::ids::MessageId;
     use roomshare_application::post::{Attempts, PostState};
     use roomshare_application::record::delivery::PublicPost;

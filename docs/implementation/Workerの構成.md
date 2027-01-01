@@ -1,6 +1,6 @@
 # Worker の構成
 
-`crates/worker` は、Cloudflare Workers・D1・Discord と業務層を接続する。業務の判断と計算は `application`・`domain`、Discord の画面と操作識別子の解釈は `presentation`、ブラウザーからの要求の判断は `web`、保存は `persistence` が担当する。業務上の期待結果は[業務仕様](../specs/仕様書.md)、受付の信頼境界は[セキュリティ設計](セキュリティ設計.md)による。
+`crates/worker` は、Cloudflare Workers・D1・Discord と業務層を接続する。業務の判断と計算は `application`・`domain`、Discord の下書きと確認の手順は `dialogue`、Discord の画面と操作識別子の解釈は `presentation`、ブラウザーからの要求の判断は `web`、保存は `persistence` が担当する。業務上の期待結果は[業務仕様](../specs/仕様書.md)、受付の信頼境界は[セキュリティ設計](セキュリティ設計.md)による。
 
 ## 入口と配線
 

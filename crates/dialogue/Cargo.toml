@@ -1,0 +1,36 @@
+[package]
+name = "roomshare-dialogue"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+publish = false
+
+# Discord の対話（入力欄の段・下書き・確認）。serde・Discord の通信・D1 に依存しない。
+[dependencies]
+roomshare-domain = { path = "../domain" }
+roomshare-application = { path = "../application" }
+
+# 「コンパイルできないこと」の試験（tests/compile_fail）。試験だけで使う。
+[dev-dependencies]
+trybuild = "1"
+
+# コーディング方針（docs/implementation/コーディング方針.md）の機械による検査。
+# 試験のコードでは外す。単体試験は lib.rs の cfg_attr、tests/ の試験は各ファイルの先頭の allow で外す。
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
+as_conversions = "deny"
+arithmetic_side_effects = "deny"
+float_arithmetic = "deny"
+wildcard_enum_match_arm = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

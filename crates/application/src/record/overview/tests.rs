@@ -1,6 +1,5 @@
 use super::*;
-use crate::draft::ConfirmationId;
-use crate::ids::SessionId;
+use crate::ids::{ConfirmationId, SessionId};
 use crate::record::{
     calculate, change_delta, AdjustmentDraft, Change, Delivery, Member, ReasonInput, RecordForm,
 };
@@ -80,7 +79,6 @@ impl Book {
             recurring,
             kind,
             confirmation: ConfirmationId::restore(&format!("c-{}", seq.get())).unwrap(),
-            guard: None,
             preview: calculate(form, &members()).unwrap(),
             at: noon(day),
             delivery: Delivery::Sent,

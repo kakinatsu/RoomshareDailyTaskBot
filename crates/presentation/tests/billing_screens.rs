@@ -3,9 +3,10 @@
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
 use roomshare_application::billing::*;
-use roomshare_application::draft::ConfirmationId;
-use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+use roomshare_application::ids::{ChannelId, ConfirmationId, GuildId, SessionId};
 use roomshare_application::record::{self, Delivery, Receipt, ReceiptKind, RecordForm};
+use roomshare_dialogue::billing::{BillingSession, BillingStage};
+use roomshare_dialogue::record::FormSession;
 use roomshare_domain::expense::ShareSplit;
 use roomshare_domain::{
     ledger::{RecordKey, RecordNo},
@@ -160,7 +161,6 @@ fn receipt(n: u64) -> Receipt {
             no: Some(RecordNo::new(n).unwrap()),
         },
         confirmation: ConfirmationId::restore("confirmation").unwrap(),
-        guard: None,
         preview: record::calculate(
             &RecordForm::Expense(input(BillingKind::Fixed).expense),
             &members(),
@@ -592,7 +592,7 @@ fn 定期モーダルは全入力段階で検証を通り金額と予定に入�
         }
     }
     let s = ui::shared_session(&session(BillingStage::People));
-    let v = ui::amount_modal(&record::FormSession {
+    let v = ui::amount_modal(&FormSession {
         input: RecordForm::Recurring(
             rule(1).occurrence(month(0)).unwrap(),
             input(BillingKind::Fixed).expense,
@@ -616,8 +616,7 @@ fn 立替と残高調整の金額欄は例を示し長過ぎる例は検証で�
         reference: None,
     });
     for input in [s.input.clone(), adjustment] {
-        let v = roomshare_presentation::record::modal(&record::FormSession { input, ..s.clone() })
-            .unwrap();
+        let v = roomshare_presentation::record::modal(&FormSession { input, ..s.clone() }).unwrap();
         roomshare_presentation::discord::validation::validate_modal(&v).unwrap();
         assert_eq!(
             v["components"]

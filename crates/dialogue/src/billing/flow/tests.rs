@@ -4,8 +4,8 @@
     reason = "試験では期待しない画面を中身付きで落とす"
 )]
 use super::*;
-use crate::draft::ConfirmationId;
-use crate::record::{calculate, ReceiptKind};
+use roomshare_application::ids::ConfirmationId;
+use roomshare_application::record::{calculate, ReceiptKind};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::expense::ShareSplit;
 use roomshare_domain::ledger::RecordNo;
@@ -148,7 +148,6 @@ impl FakeStore {
                 no: RecordNo::new(seq),
             },
             confirmation: ConfirmationId::restore(&format!("c-{seq}")).unwrap(),
-            guard: None,
             preview,
             at: at(1000 + seq),
             delivery: Delivery::Sent,
@@ -433,7 +432,6 @@ impl BillingFlowStore for FakeStore {
                     no: RecordNo::new(seq),
                 },
                 confirmation: ConfirmationId::restore("race-c").unwrap(),
-                guard: None,
                 preview,
                 at: request.now(),
                 delivery: Delivery::Sent,
@@ -520,7 +518,9 @@ impl BillingPublisher for Poster {
     async fn check_posting(&self) -> AppResult<()> {
         self.checked_posting.set(self.checked_posting.get() + 1);
         if self.no_channel.get() {
-            return Err(AppError::Bot(crate::error::BotError::InvalidSettings));
+            return Err(AppError::Bot(
+                roomshare_application::error::BotError::InvalidSettings,
+            ));
         }
         Ok(())
     }
@@ -665,7 +665,9 @@ fn 公開先が使えないと定期設定も配送予約も作らない() {
 
     assert_eq!(
         block_on(flow(&store, &runtime, &delivery, channel).create(&id)),
-        Err(AppError::Bot(crate::error::BotError::InvalidSettings))
+        Err(AppError::Bot(
+            roomshare_application::error::BotError::InvalidSettings
+        ))
     );
     let state = store.state.borrow();
     assert!(state.rules.is_empty());

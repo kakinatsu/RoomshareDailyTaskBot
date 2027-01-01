@@ -170,7 +170,7 @@ fn every_app_error_shows_the_message_of_its_locale_key() {
 
 #[test]
 fn domain_and_draft_errors_become_the_matching_app_errors() {
-    use roomshare_application::draft::{ConfirmError, DiscardError, ReplaceError, SaveError};
+    use roomshare_dialogue::draft::{ConfirmError, DiscardError, ReplaceError, SaveError};
     use roomshare_domain::settlement::SettlementConfirmError;
     let mismatch = AppError::Confirmation(ConfirmationError::Mismatch);
     let unavailable = AppError::Draft(DraftError::Unavailable);

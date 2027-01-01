@@ -6,22 +6,23 @@ use crate::record::d1::{seen, D1Accounting};
 use crate::record::tables::{DraftRow, ExpenseRow};
 use crate::record::{json, millis, parse, post_state};
 use roomshare_application::billing::delivery::{BillingPostOutcome, BillingPostStore};
-use roomshare_application::billing::flow::{
+use roomshare_application::billing::{BillingEndingPost, BillingKind, BillingSkip, BillingStore};
+use roomshare_application::error::{AppError, DraftError, StorageError};
+use roomshare_application::ids::{ChannelId, MessageId, RequestKey};
+use roomshare_application::ledger::LedgerEvent;
+use roomshare_application::post::{Claim, PostState};
+use roomshare_application::record::delivery::PostOutcome;
+use roomshare_application::record::Delivery;
+use roomshare_dialogue::billing::flow::{
     BillingFlowStore, BillingRoster, ConfirmSkipOutcome, ConfirmSkipRequest, CreateBillingRequest,
     CreateRuleOutcome, DiscardBillingRequest, DiscardOutcome, DraftSlot, EndBillingRequest,
     EndRuleOutcome, PrepareSkipRequest, SaveBillingDraftRequest, SaveDraftOutcome,
     SkipConfirmation, SkipSource,
 };
-use roomshare_application::billing::{
-    BillingDraft, BillingEndingPost, BillingKind, BillingSkip, BillingStore,
-};
-use roomshare_application::draft::{DraftGuard, RequestKey};
-use roomshare_application::error::{AppError, DraftError, StorageError};
-use roomshare_application::ids::{ChannelId, MessageId};
-use roomshare_application::ledger::LedgerEvent;
-use roomshare_application::post::{Claim, PostState};
-use roomshare_application::record::flow::RecordStore;
-use roomshare_application::record::{delivery::PostOutcome, Delivery, FormSession};
+use roomshare_dialogue::billing::BillingDraft;
+use roomshare_dialogue::draft::DraftGuard;
+use roomshare_dialogue::record::flow::RecordStore;
+use roomshare_dialogue::record::FormSession;
 use roomshare_domain::expense::ShareSplit;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
@@ -691,15 +692,10 @@ impl BillingStore for D1Accounting {
             let id = event.confirmation();
             let mut batch = vec![self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (NOT EXISTS(SELECT 1 FROM billing_occurrences WHERE guild=?1 AND rule=?2 AND month=?3) AND NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3))", &[self.g(),number(no.get())?,month.to_string().into()])?,
                 self.sql("INSERT INTO billing_occurrences(guild,rule,month,created_at) VALUES(?1,?2,?3,?4)", &[self.g(),number(no.get())?,month.to_string().into(),number(millis(now)?)?])?,
-                self.sql("INSERT INTO ledger_records(guild,record,family,no) VALUES(?1,?2,'expense',?3)", &[self.g(),receipt.record().as_str().into(),number(read(receipt.no())?.get())?])?,
             ];
             batch.push(self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT ((SELECT COALESCE(MAX(roster_version),0) FROM accounting_member_changes WHERE guild=?1)=?2)", &[self.g(),number(version)?])?);
             batch.extend(self.expense_statements(id, &receipt.preview)?);
-            batch.push(self.sql("INSERT INTO ledger_events(guild,seq,kind,actor,at,confirmation,record) VALUES(?1,?2,'expense_registered','recurring',?3,?4,?5)", &[self.g(),number(event.seq().get())?,number(millis(now)?)?,id.into(),receipt.record().as_str().into()])?);
-            batch.push(self.sql(
-                "INSERT INTO ledger_posts(guild,seq,status) VALUES(?1,?2,'pending')",
-                &[self.g(), number(event.seq().get())?],
-            )?);
+            batch.extend(self.event_statements(&event)?);
             batch.push(self.sql("INSERT INTO billing_occurrence_records(guild,rule,month,record) VALUES(?1,?2,?3,?4)", &[self.g(),number(no.get())?,month.to_string().into(),receipt.record().as_str().into()])?);
             match self.db.batch(batch).await {
                 Ok(_) => return Ok(()),

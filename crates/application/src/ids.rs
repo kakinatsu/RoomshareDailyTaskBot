@@ -2,6 +2,8 @@
 //!
 //! Discord のサーバー・チャンネル・操作の ID（snowflake）と、Bot が自分で振るフォームの ID。
 
+use roomshare_domain::revision::Revision;
+use roomshare_domain::time::Timestamp;
 use std::fmt;
 use std::num::NonZeroU64;
 
@@ -110,6 +112,60 @@ fn digit(value: u32) -> char {
 impl fmt::Display for SessionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+/// 要求の鍵。フォームの送信やボタンの押下を一つずつ見分ける（中身は決めない）。
+/// 下書きの名前にも使う（下書きは、それを作った要求の鍵で呼ぶ）。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RequestKey(String);
+
+impl RequestKey {
+    /// 空でなく、表示できる ASCII 文字だけなら鍵にする。
+    pub fn parse(value: &str) -> Option<Self> {
+        let fits = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_graphic());
+        fits.then(|| Self(value.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&SessionId> for RequestKey {
+    fn from(id: &SessionId) -> Self {
+        Self(id.as_str().into())
+    }
+}
+
+/// 確認の名前。下書きと版と、出した時刻から作る。
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ConfirmationId(String);
+
+impl ConfirmationId {
+    /// `{下書き}-{版}-{出した時刻のミリ秒}`。同じ版で出し直しても、名前が変わる
+    /// （期限切れの古いボタンが、新しい確認を確定しないようにするため）。
+    pub fn issue(draft: &RequestKey, revision: Revision, now: Timestamp) -> Self {
+        Self(format!(
+            "{}-{}-{}",
+            draft.as_str(),
+            revision.get(),
+            now.as_signed_unix_millis()
+        ))
+    }
+
+    /// 取消の確認の名前。取消のフォームを送った要求の鍵をそのまま使う。
+    pub fn for_request(request: &RequestKey) -> Self {
+        Self(request.as_str().into())
+    }
+
+    /// 保存されていた名前を読み戻す。形は [`RequestKey`] と同じ。
+    pub fn restore(value: &str) -> Option<Self> {
+        RequestKey::parse(value).map(|key| Self(key.0))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 

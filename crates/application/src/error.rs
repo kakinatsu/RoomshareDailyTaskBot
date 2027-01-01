@@ -3,7 +3,6 @@
 //! 文言に変えるのは表示層（`roomshare-presentation` の `error`）だけである。
 //! ドメイン層の操作ごとのエラーは、そのまま包むか、意味の同じ変種へ移す。
 
-use crate::draft::{ConfirmError, DiscardError, ReplaceError, SaveError};
 use roomshare_domain::adjustment::AdjustmentInputError;
 use roomshare_domain::billing::VariableSplitError;
 use roomshare_domain::expense::{ExpenseInputError, TermsError};
@@ -248,45 +247,6 @@ impl From<SettlementConfirmError> for AppError {
             SettlementConfirmError::Stale => SettlementError::Stale,
             SettlementConfirmError::Empty => SettlementError::Empty,
         })
-    }
-}
-
-impl From<SaveError> for AppError {
-    fn from(e: SaveError) -> Self {
-        Self::Draft(match e {
-            SaveError::AlreadyAdopted => DraftError::AlreadyAdopted,
-            SaveError::Unavailable => DraftError::Unavailable,
-            SaveError::AlreadyExists => DraftError::AlreadyExists,
-        })
-    }
-}
-
-impl From<DiscardError> for AppError {
-    fn from(e: DiscardError) -> Self {
-        match e {
-            DiscardError::Mismatch => ConfirmationError::Mismatch.into(),
-            DiscardError::Unavailable => DraftError::Unavailable.into(),
-        }
-    }
-}
-
-impl From<ReplaceError> for AppError {
-    fn from(e: ReplaceError) -> Self {
-        match e {
-            ReplaceError::Mismatch => ConfirmationError::Mismatch.into(),
-            ReplaceError::Unavailable => DraftError::Unavailable.into(),
-        }
-    }
-}
-
-impl From<ConfirmError> for AppError {
-    fn from(e: ConfirmError) -> Self {
-        match e {
-            ConfirmError::Mismatch => ConfirmationError::Mismatch.into(),
-            ConfirmError::NotFound => ConfirmationError::NotFound.into(),
-            ConfirmError::Expired => ConfirmationError::Expired.into(),
-            ConfirmError::Unavailable => DraftError::Unavailable.into(),
-        }
     }
 }
 

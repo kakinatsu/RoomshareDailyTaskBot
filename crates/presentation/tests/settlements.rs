@@ -62,7 +62,6 @@ fn expense(
             no: Some(common::no(seq)),
         },
         confirmation: common::cid(&format!("op-{seq}")),
-        guard: Some(common::guard("d", 1)),
         preview: calculate(&input, people).unwrap(),
         at: common::at(1000 + seq),
         delivery: Delivery::Pending,

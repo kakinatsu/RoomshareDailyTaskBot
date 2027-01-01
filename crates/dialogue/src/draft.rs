@@ -24,6 +24,8 @@
 //! [`Ready`] は外で作れないので、確かめずに確定することはできない。
 //! [`Workspace`] の項目は公開しない。保存層は `restore_*` で読み戻し、読むだけの関数で書き出す。
 
+use roomshare_application::error::{AppError, ConfirmationError, DraftError};
+use roomshare_application::ids::{ConfirmationId, RequestKey};
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::revision::Revision;
 use roomshare_domain::time::{Duration, Timestamp};
@@ -33,29 +35,6 @@ use std::collections::BTreeMap;
 pub const DRAFT_LIFETIME: Duration = Duration::from_millis(86_400_000);
 /// 確認が使える長さ。出してから 10 分。
 pub const CONFIRMATION_LIFETIME: Duration = Duration::from_millis(600_000);
-
-/// 要求の鍵。フォームの送信やボタンの押下を一つずつ見分ける（中身は決めない）。
-/// 下書きの名前にも使う（下書きは、それを作った要求の鍵で呼ぶ）。
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RequestKey(String);
-
-impl RequestKey {
-    /// 空でなく、表示できる ASCII 文字だけなら鍵にする。
-    pub fn parse(value: &str) -> Option<Self> {
-        let fits = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_graphic());
-        fits.then(|| Self(value.into()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<&crate::ids::SessionId> for RequestKey {
-    fn from(id: &crate::ids::SessionId) -> Self {
-        Self(id.as_str().into())
-    }
-}
 
 /// どの下書きの、どの版か。古い版のボタンで操作されたことを見つけるために使う。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,37 +147,6 @@ impl<I, T> Draft<I, T> {
 /// `start` から `length` たった瞬間より前か。終わりが表せないほど先なら `true`。
 fn before_end(now: Timestamp, start: Timestamp, length: Duration) -> bool {
     start.checked_add(length).is_none_or(|end| now < end)
-}
-
-/// 確認の名前。下書きと版と、出した時刻から作る。
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ConfirmationId(String);
-
-impl ConfirmationId {
-    /// `{下書き}-{版}-{出した時刻のミリ秒}`。同じ版で出し直しても、名前が変わる
-    /// （期限切れの古いボタンが、新しい確認を確定しないようにするため）。
-    fn issue(guard: &DraftGuard, now: Timestamp) -> Self {
-        Self(format!(
-            "{}-{}-{}",
-            guard.draft.as_str(),
-            guard.revision.get(),
-            now.as_signed_unix_millis()
-        ))
-    }
-
-    /// 取消の確認の名前。取消のフォームを送った要求の鍵をそのまま使う。
-    fn for_request(request: &RequestKey) -> Self {
-        Self(request.as_str().into())
-    }
-
-    /// 保存されていた名前を読み戻す。形は [`RequestKey`] と同じ。
-    pub fn restore(value: &str) -> Option<Self> {
-        RequestKey::parse(value).map(|key| Self(key.0))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -433,6 +381,45 @@ pub enum ConfirmError {
     Unavailable,
 }
 
+impl From<SaveError> for AppError {
+    fn from(e: SaveError) -> Self {
+        Self::Draft(match e {
+            SaveError::AlreadyAdopted => DraftError::AlreadyAdopted,
+            SaveError::Unavailable => DraftError::Unavailable,
+            SaveError::AlreadyExists => DraftError::AlreadyExists,
+        })
+    }
+}
+
+impl From<DiscardError> for AppError {
+    fn from(e: DiscardError) -> Self {
+        match e {
+            DiscardError::Mismatch => ConfirmationError::Mismatch.into(),
+            DiscardError::Unavailable => DraftError::Unavailable.into(),
+        }
+    }
+}
+
+impl From<ReplaceError> for AppError {
+    fn from(e: ReplaceError) -> Self {
+        match e {
+            ReplaceError::Mismatch => ConfirmationError::Mismatch.into(),
+            ReplaceError::Unavailable => DraftError::Unavailable.into(),
+        }
+    }
+}
+
+impl From<ConfirmError> for AppError {
+    fn from(e: ConfirmError) -> Self {
+        match e {
+            ConfirmError::Mismatch => ConfirmationError::Mismatch.into(),
+            ConfirmError::NotFound => ConfirmationError::NotFound.into(),
+            ConfirmError::Expired => ConfirmationError::Expired.into(),
+            ConfirmError::Unavailable => DraftError::Unavailable.into(),
+        }
+    }
+}
+
 /// 確定の一段目の結果。
 pub enum Confirming<'a, I, T, P, R> {
     /// すでに確定していた。そのときの受領。
@@ -643,7 +630,7 @@ where
             .checked_add(CONFIRMATION_LIFETIME)
             .ok_or(PrepareError::Unavailable)?;
         let confirmation = Confirmation {
-            id: ConfirmationId::issue(&draft.guard, now),
+            id: ConfirmationId::issue(draft.guard.draft(), draft.guard.revision(), now),
             preview: preview(&draft).map_err(PrepareError::Content)?,
             expires,
             guard: draft.guard,

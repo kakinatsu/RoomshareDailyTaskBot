@@ -1,6 +1,6 @@
 //! Native Worker 試験の入力。D1 には保存しない。
 use super::*;
-use roomshare_application::draft::ConfirmationId;
+use roomshare_application::ids::ConfirmationId;
 use roomshare_application::record::{Receipt, ReceiptKind};
 /// 一人分の、正確な残高の変わり方（訂正・取消の受領の `delta`）。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -48,7 +48,6 @@ pub struct ReceiptBody {
     /// 記録の表示の番号。
     pub id: String,
     pub confirmation: String,
-    pub guard: Option<DraftGuardBody>,
     pub preview: PreviewBody,
     pub at: u64,
     pub delivery: String,
@@ -79,7 +78,6 @@ impl ReceiptBody {
                 None => format!("E-{}", r.confirmation.as_str()),
             },
             confirmation: r.confirmation.as_str().into(),
-            guard: r.guard.as_ref().map(DraftGuardBody::from),
             preview: PreviewBody::try_from(&r.preview)?,
             at: millis(r.at)?,
             delivery: delivery_code(r.delivery).into(),
@@ -118,7 +116,6 @@ impl ReceiptBody {
             recurring: self.recurring.as_ref().map(|r| r.decode()).transpose()?,
             kind,
             confirmation: read(ConfirmationId::restore(&self.confirmation))?,
-            guard: self.guard.as_ref().map(|g| g.decode()).transpose()?,
             preview,
             at: time(self.at)?,
             delivery: delivery(&self.delivery)?,

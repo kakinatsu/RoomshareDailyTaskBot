@@ -1,5 +1,5 @@
 use super::*;
-use roomshare_application::draft::ConfirmationId;
+use roomshare_application::ids::ConfirmationId;
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::{
     calculate, change_delta, AdjustmentDraft, Change as Target, Delivery, Member, ReasonInput,
@@ -65,7 +65,6 @@ fn corrected(before: &RecordForm, after: &RecordForm) -> RecordDetail {
             recurring: None,
             kind,
             confirmation: ConfirmationId::restore(&format!("c-{at}")).unwrap(),
-            guard: None,
             preview,
             at: Timestamp::from_unix_millis(at).unwrap(),
             delivery: Delivery::Sent,

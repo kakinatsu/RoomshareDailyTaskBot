@@ -1,10 +1,8 @@
 pub mod delivery;
-pub mod flow;
 pub mod table;
 
-use crate::draft::{ConfirmationId, DraftGuard};
 use crate::error::invalid_data;
-use crate::ids::{ChannelId, GuildId, SessionId};
+use crate::ids::ConfirmationId;
 use crate::ledger::{Journal, LedgerEvent};
 use crate::record::{self, AppResult, Delivery, Member, Preview, Receipt, ReceiptKind, RecordForm};
 use roomshare_domain::billing::*;
@@ -255,7 +253,6 @@ impl BillingRule {
                     no: None,
                 },
                 confirmation: ConfirmationId::restore(&key).ok_or_else(invalid_data)?,
-                guard: None,
                 preview,
                 at: now,
                 delivery: Delivery::Pending,
@@ -275,45 +272,6 @@ impl BillingRule {
         }
         self.terms.schedule().occurrence(month).map(Some)
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BillingDraft {
-    pub guard: DraftGuard,
-    pub edited_at: Timestamp,
-    pub input: BillingInput,
-}
-impl BillingDraft {
-    pub fn usable(&self, now: Timestamp) -> bool {
-        self.edited_at
-            .checked_add(crate::draft::DRAFT_LIFETIME)
-            .is_some_and(|until| now < until)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BillingStage {
-    Schedule,
-    People,
-    Ratio,
-    Amounts,
-    Confirm,
-    End(BillingRuleNo),
-    EndConfirm(BillingRuleNo, BillingMonth),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BillingSession {
-    pub id: SessionId,
-    pub guild: GuildId,
-    pub actor: DiscordUserId,
-    pub channel: ChannelId,
-    pub expires: Timestamp,
-    pub guard: Option<DraftGuard>,
-    pub input: BillingInput,
-    pub members: Vec<Member>,
-    pub stage: BillingStage,
-    pub roster_version: u64,
 }
 
 pub fn occurrence_state(

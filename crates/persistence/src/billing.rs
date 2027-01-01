@@ -1,10 +1,10 @@
 use crate::record::{invalid, read, ExpenseInputBody};
 use roomshare_application::billing::{
-    BillingInput, BillingKind, BillingRule, BillingSession, BillingStage, BillingTerms, FixedTerms,
-    VariableTerms,
+    BillingInput, BillingKind, BillingRule, BillingTerms, FixedTerms, VariableTerms,
 };
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
 use roomshare_application::record::{AppResult, RecordForm};
+use roomshare_dialogue::billing::{BillingSession, BillingStage};
 use roomshare_domain::billing::*;
 use roomshare_domain::member::DiscordUserId;
 use serde::{Deserialize, Serialize};

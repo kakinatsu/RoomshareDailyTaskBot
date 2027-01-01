@@ -1,14 +1,15 @@
 //! フォームの準備の JSON と、会計の行への変換。
 
-use roomshare_application::draft::{DraftGuard, RequestKey};
 use roomshare_application::error::{AppError, FormError, StorageError};
-use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+use roomshare_application::ids::{ChannelId, GuildId, RequestKey, SessionId};
 #[cfg(any(target_arch = "wasm32", test))]
 use roomshare_application::post::{Attempts, PostState};
 use roomshare_application::record::{
-    AdjustmentDraft, AppResult, Change, Definition, Delivery, FormSession, Member, Person, Preview,
-    ReasonInput, RecordForm, Reference, ReferenceTarget, Stage,
+    AdjustmentDraft, AppResult, Change, Delivery, Member, Person, Preview, ReasonInput, RecordForm,
+    Reference, ReferenceTarget,
 };
+use roomshare_dialogue::draft::DraftGuard;
+use roomshare_dialogue::record::{Definition, FormSession, Stage};
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};

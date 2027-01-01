@@ -61,7 +61,6 @@ fn 新しい保存表から本番の読み戻しを通して_受領と端数の�
             no: Some(no(1)),
         },
         confirmation: cid("op-1"),
-        guard: Some(guard("draft", 1)),
         preview: calculate(
             &expense(|f| {
                 f.amount = "1".into();
@@ -107,7 +106,6 @@ fn event(seq: u64, payer: &str, amount: &str) -> Event {
             no: Some(no(seq)),
         },
         confirmation: cid(&format!("op-{seq}")),
-        guard: Some(guard("draft", 1)),
         preview: calculate(&input, &members()).unwrap(),
         at: at(1000),
         delivery: Delivery::Pending,

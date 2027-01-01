@@ -7,11 +7,14 @@
 )]
 mod common;
 use common::*;
-use roomshare_application::draft::{ConfirmationStatus, DraftGuard};
 use roomshare_application::error::{AppError, ConfirmationError};
 use roomshare_application::ids::{ChannelId, GuildId, SessionId};
-use roomshare_application::record::flow::Entry;
 use roomshare_application::record::*;
+use roomshare_dialogue::draft::{ConfirmationStatus, DraftGuard};
+use roomshare_dialogue::record::flow::Entry;
+use roomshare_dialogue::record::{
+    cancellation, Confirmation, Definition, Drafts, FormSession, Stage,
+};
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ShareSplit, SplitMethod};
 use roomshare_domain::member::DiscordUserId;
@@ -80,7 +83,6 @@ fn receipt(preview: Preview, at_ms: u64, delivery: Delivery) -> Receipt {
             no: Some(no(1)),
         },
         confirmation: cid("c"),
-        guard: Some(guard("d", 1)),
         preview,
         at: at(at_ms),
         delivery,
@@ -761,7 +763,7 @@ fn 訂正確認の全ページは詳細と理由を修正行に保ち最終ペ�
         let mut reason = s.clone();
         reason.id = SessionId::from_bytes([4; 16]);
         reason.stage = Stage::Reason;
-        let v = ui::draft_screen(&roomshare_application::record::flow::DraftScreen {
+        let v = ui::draft_screen(&roomshare_dialogue::record::flow::DraftScreen {
             draft: draft.clone(),
             confirmation: Ok(c.clone()),
             basic: s.clone(),
@@ -770,7 +772,7 @@ fn 訂正確認の全ページは詳細と理由を修正行に保ち最終ペ�
             details: Some(details),
             reason: Some(reason),
             page,
-            entry: roomshare_application::record::flow::Entry::Resume,
+            entry: roomshare_dialogue::record::flow::Entry::Resume,
         });
         let edits = v["components"]
             .as_array()
@@ -834,7 +836,6 @@ fn 訂正確認の全ページは詳細と理由を修正行に保ち最終ペ�
             delta: delta.clone(),
         },
         confirmation: cid("confirmation"),
-        guard: Some(g),
         preview: after,
         at: at(1),
         delivery: Delivery::Pending,

@@ -5,8 +5,8 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::record::route::prepare_id;
-use roomshare_application::billing::flow::{BillingScreen, SkipSource};
-use roomshare_application::record::flow::Entry;
+use roomshare_dialogue::billing::flow::{BillingScreen, SkipSource};
+use roomshare_dialogue::record::flow::Entry;
 use serde_json::Value;
 
 use route::BillingRoute;

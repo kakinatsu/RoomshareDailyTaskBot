@@ -2,7 +2,7 @@
 // 期限・版・下書きを確かめる。確定の手順は、この確認を飛ばして受領を記録できない。
 // （保存層が読み戻すときは Workspace の項目へ直接入れる。それは保存の形を写すだけである。）
 use roomshare_domain::change::ChangeIntent;
-use roomshare_application::draft::{Confirmation, Ready, Target, Workspace};
+use roomshare_dialogue::draft::{Confirmation, Ready, Target, Workspace};
 
 #[derive(Clone, PartialEq)]
 struct Of;

@@ -4,14 +4,13 @@
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
 mod common;
-use roomshare_application::draft::{
-    ConfirmationId, ConfirmationStatus, DraftGuard, RequestKey, CONFIRMATION_LIFETIME,
-};
-use roomshare_application::ids::{ChannelId, GuildId, SessionId};
+use roomshare_application::ids::{ChannelId, ConfirmationId, GuildId, RequestKey, SessionId};
 use roomshare_application::ledger::LedgerEvent;
-use roomshare_application::record::flow::Entry;
 use roomshare_application::record::query::HistoryPage;
 use roomshare_application::record::*;
+use roomshare_dialogue::draft::{ConfirmationStatus, DraftGuard, CONFIRMATION_LIFETIME};
+use roomshare_dialogue::record::flow::Entry;
+use roomshare_dialogue::record::{Confirmation, Definition, Drafts, FormSession, Stage};
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::billing::{BillingMonth, BillingOccurrence, BillingRuleNo, IntervalMonths};
 use roomshare_domain::change::ChangeIntent;
@@ -91,7 +90,6 @@ fn receipt(preview: Preview, delivery: Delivery) -> Receipt {
             no: Some(RecordNo::new(1).unwrap()),
         },
         confirmation: ConfirmationId::restore("confirmation").unwrap(),
-        guard: None,
         preview,
         at: Timestamp::from_unix_millis(1000).unwrap(),
         delivery,

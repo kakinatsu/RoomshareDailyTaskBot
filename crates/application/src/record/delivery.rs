@@ -1,6 +1,5 @@
 use super::AppResult;
-use crate::draft::ConfirmationId;
-use crate::ids::MessageId;
+use crate::ids::{ConfirmationId, MessageId};
 use crate::post::{Claim, PostState, UnsentPost};
 use roomshare_domain::{ledger::RecordKey, revision::EventSeq, time::Timestamp};
 
@@ -33,4 +32,17 @@ pub trait RecordPostStore {
         claim: &Claim,
     ) -> AppResult<bool>;
     async fn event_delivered(&self, id: &ConfirmationId, outcome: PostOutcome) -> AppResult<()>;
+}
+
+#[expect(
+    async_fn_in_trait,
+    reason = "Workers は単一スレッドで実行され Send を要求しない"
+)]
+pub trait RecordPublisher {
+    type Error;
+
+    /// 記録を公開する場所が使えるか（確定の前に確かめる）。
+    async fn check_posting(&self) -> Result<(), Self::Error>;
+    /// 確定した記録 `record` の、まだ公開していない受領を公開する。
+    async fn publish(&self, record: &RecordKey) -> Result<(), Self::Error>;
 }

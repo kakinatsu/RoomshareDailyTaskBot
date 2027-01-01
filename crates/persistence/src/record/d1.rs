@@ -6,27 +6,27 @@ use crate::ledger::{
 use crate::record::tables::*;
 use crate::record::{self as stored, invalid, json, millis, parse, read};
 use roomshare_application::billing::{BillingRule, BillingSkip, BillingStore};
-use roomshare_application::draft::{ConfirmationId, ConfirmationStatus, DraftGuard, RequestKey};
 use roomshare_application::error::{
     AppError, ChangeError, FormError, MembersError, SettlementError, StorageError,
 };
-use roomshare_application::ids::{GuildId, SessionId};
+use roomshare_application::ids::{ConfirmationId, GuildId, RequestKey, SessionId};
 use roomshare_application::ledger::{self, Journal, LedgerEvent};
 use roomshare_application::post::{Claim, UnsentPost};
 use roomshare_application::record::delivery::{PostOutcome, PublicPost, RecordPostStore};
-use roomshare_application::record::flow::{History, Lookup, Operation, RecordStore};
 use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::{
-    AppResult, Change, Confirmation, Draft, Drafts, FormSession, Member, Preview, ReasonInput,
-    Receipt, Reference, ReferenceTarget, Workspace,
+    AppResult, Change, Member, Preview, ReasonInput, Receipt, Reference, ReferenceTarget,
 };
+use roomshare_dialogue::draft::{ConfirmationStatus, DraftGuard};
+use roomshare_dialogue::record::flow::{History, Lookup, Operation, RecordStore};
+use roomshare_dialogue::record::{Confirmation, Draft, Drafts, FormSession, Workspace};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
-use roomshare_domain::BookId;
+use roomshare_domain::{Actor, BookId};
 use serde::{de::DeserializeOwned, Deserialize};
 use worker::wasm_bindgen::JsValue;
 use worker::{D1Database, D1PreparedStatement};
@@ -211,10 +211,7 @@ impl D1Accounting {
             .events()
             .await?
             .into_iter()
-            .find(|e| {
-                e.actor() == roomshare_domain::Actor::Member(self.actor_id)
-                    && e.confirmation() == id
-            })
+            .find(|e| e.actor() == Actor::Member(self.actor_id) && e.confirmation() == id)
             .and_then(|e| e.receipt().cloned()))
     }
     async fn active_row(&self) -> AppResult<DraftRow> {
@@ -233,7 +230,7 @@ impl D1Accounting {
             if row
                 .edited_at
                 .and_then(roomshare_domain::time::Timestamp::from_unix_millis)
-                .and_then(|t| t.checked_add(roomshare_application::draft::DRAFT_LIFETIME))
+                .and_then(|t| t.checked_add(roomshare_dialogue::draft::DRAFT_LIFETIME))
                 .is_some_and(|until| clock().is_ok_and(|now| now < until))
             {
                 return Err(AppError::Draft(
@@ -298,15 +295,12 @@ impl D1Accounting {
             Lookup::Confirm(id) => {
                 if let Some(r) = events
                     .iter()
-                    .find(|e| {
-                        e.actor() == roomshare_domain::Actor::Member(self.actor_id)
-                            && e.confirmation() == id
-                    })
+                    .find(|e| e.actor() == Actor::Member(self.actor_id) && e.confirmation() == id)
                     .and_then(LedgerEvent::receipt)
                 {
                     w.restore_receipt(
                         read(ConfirmationId::restore(id))?,
-                        read(r.guard.clone())?,
+                        read(tables.confirmations.iter().find(|c| c.id == id))?.guard()?,
                         r.clone(),
                     );
                 }
@@ -345,6 +339,38 @@ impl D1Accounting {
             let ch = ChangeRow::encode(id, c);
             batch.push(self.sql("INSERT INTO record_changes(guild,confirmation,record,previous_seq,reason_preset,reason_text,settled) VALUES(?1,?2,?3,?4,?5,?6,?7)",&[self.g(),id.into(),ch.record.into(),number(ch.previous_seq)?,null(ch.reason_preset),ch.reason_text.into(),number(u64::from(ch.settled))?])?);
         }
+        Ok(batch)
+    }
+    /// 台帳の末尾に1件を書き、その公開投稿を予約する。訂正・取消では、対象の版と精算の状態が
+    /// 読んだときのままであることも条件にする。
+    pub(crate) fn event_statements(
+        &self,
+        event: &LedgerEvent,
+    ) -> AppResult<Vec<D1PreparedStatement>> {
+        let receipt = read(event.receipt())?;
+        let record = receipt.record().as_str();
+        let seq = number(event.seq().get())?;
+        let mut batch = vec![match receipt.change() {
+            Some(change) => self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT ((SELECT MAX(seq) FROM ledger_events WHERE guild=?1 AND record=?2)=?3 AND EXISTS(SELECT 1 FROM settlement_assignments WHERE guild=?1 AND seq=?4)=?5)",&[self.g(),record.into(),number(change.previous.get())?,number(change.original.get())?,number(u64::from(change.settled))?])?,
+            None => self.sql(
+                "INSERT INTO ledger_records(guild,record,family,no) VALUES(?1,?2,?3,?4)",
+                &[
+                    self.g(),
+                    record.into(),
+                    family_code(receipt.family()).into(),
+                    number(read(receipt.no())?.get())?,
+                ],
+            )?,
+        }];
+        let actor = match event.actor() {
+            Actor::Member(id) => id.to_string(),
+            Actor::Recurring => "recurring".into(),
+        };
+        batch.push(self.sql("INSERT INTO ledger_events(guild,seq,kind,actor,at,confirmation,record) VALUES(?1,?2,?3,?4,?5,?6,?7)",&[self.g(),seq.clone(),kind_name(event.kind()).into(),actor.into(),number(millis(receipt.at)?)?,event.confirmation().into(),record.into()])?);
+        batch.push(self.sql(
+            "INSERT INTO ledger_posts(guild,seq,status) VALUES(?1,?2,'pending')",
+            &[self.g(), seq],
+        )?);
         Ok(batch)
     }
     fn request_statement(
@@ -451,29 +477,11 @@ impl D1Accounting {
                     batch.push(self.sql("INSERT INTO billing_record_names(guild,confirmation,member,name) SELECT guild,?2,member_no,name FROM accounting_members WHERE guild=?1", &[self.g(),id.as_str().into()])?);
                 }
                 let event = Journal::new(&current).record(self.actor_id, r.clone())?;
-                if let Some(ch) = r.change() {
-                    batch.push(self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT ((SELECT MAX(seq) FROM ledger_events WHERE guild=?1 AND record=?2)=?3 AND EXISTS(SELECT 1 FROM settlement_assignments WHERE guild=?1 AND seq=?4)=?5)",&[self.g(),ch.record.as_str().into(),number(ch.previous.get())?,number(ch.original.get())?,number(u64::from(ch.settled))?])?);
-                }
                 batch.push(self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM accounting_confirmations WHERE guild=?1 AND id=?2 AND actor=?3 AND status='pending' AND expires>?4))",&[self.g(),id.as_str().into(),self.a(),number(millis(r.at)?)?])?);
-                if r.change().is_none() {
-                    batch.push(self.sql(
-                        "INSERT INTO ledger_records(guild,record,family,no) VALUES(?1,?2,?3,?4)",
-                        &[
-                            self.g(),
-                            r.record().as_str().into(),
-                            family_code(r.family()).into(),
-                            number(read(event.receipt().and_then(Receipt::no))?.get())?,
-                        ],
-                    )?);
-                }
+                batch.extend(self.event_statements(&event)?);
                 if let Some(o) = r.recurring.filter(|_| r.change().is_none()) {
                     batch.push(self.sql("INSERT INTO billing_occurrence_records(guild,rule,month,record) VALUES(?1,?2,?3,?4)", &[self.g(),number(o.rule.get())?,o.month.to_string().into(),r.record().as_str().into()])?);
                 }
-                batch.push(self.sql("INSERT INTO ledger_events(guild,seq,kind,actor,at,confirmation,record) VALUES(?1,?2,?3,?4,?5,?6,?7)",&[self.g(),number(event.seq().get())?,kind_name(event.kind()).into(),self.a(),number(millis(r.at)?)?,id.as_str().into(),r.record().as_str().into()])?);
-                batch.push(self.sql(
-                    "INSERT INTO ledger_posts(guild,seq,status) VALUES(?1,?2,'pending')",
-                    &[self.g(), number(event.seq().get())?],
-                )?);
                 batch.push(self.sql("UPDATE accounting_confirmations SET status='committed' WHERE guild=?1 AND id=?2 AND actor=?3",&[self.g(),id.as_str().into(),self.a()])?);
                 current.push(event);
             }

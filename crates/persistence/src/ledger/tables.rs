@@ -5,8 +5,9 @@ use crate::record::tables::{
 use crate::record::{delivery, invalid, read, time};
 use crate::settlement::tables::{BalanceRow, PlanRow, SettlementRow, TargetRow, TransferRow};
 use roomshare_application::ledger::LedgerEvent;
-use roomshare_application::record::{self, AppResult, Confirmation, Receipt, ReceiptKind};
+use roomshare_application::record::{self, AppResult, Receipt, ReceiptKind};
 use roomshare_application::settlement::Settlement;
+use roomshare_dialogue::record::Confirmation;
 use roomshare_domain::expense::ExpenseDate;
 use roomshare_domain::ledger::{EntryKind, RecordKey, RecordNo};
 use roomshare_domain::member::DiscordUserId;
@@ -165,9 +166,8 @@ impl Tables {
                                     no: Some(read(RecordNo::new(header.no))?),
                                 },
                                 confirmation: read(
-                                    roomshare_application::draft::ConfirmationId::restore(&key),
+                                    roomshare_application::ids::ConfirmationId::restore(&key),
                                 )?,
-                                guard: None,
                                 preview,
                                 at: time(row.at)?,
                                 delivery: delivery(
@@ -207,7 +207,6 @@ impl Tables {
                         recurring,
                         kind,
                         confirmation: c.id().clone(),
-                        guard: Some(c.guard().clone()),
                         preview: c
                             .preview()
                             .clone()

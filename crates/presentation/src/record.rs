@@ -13,12 +13,13 @@ use crate::discord::{
 };
 use crate::error::{Problem, UiResult};
 use crate::settlement::route::SettlementRoute;
-use roomshare_application::draft::ConfirmationId;
 use roomshare_application::error::*;
+use roomshare_application::ids::ConfirmationId;
 pub use roomshare_application::ids::SessionId;
-use roomshare_application::record::flow::{Entry, RecordScreen};
 use roomshare_application::record::query::BalanceRow;
 use roomshare_application::record::*;
+use roomshare_dialogue::record::flow::{Entry, RecordScreen};
+use roomshare_dialogue::record::FormSession;
 use roomshare_domain::expense::ExpenseForm;
 use roomshare_domain::ledger::{RecordFamily, RecordNo};
 use route::{confirm_id, open_id, prepare_id, BrowseRoute, RecordDetailView};

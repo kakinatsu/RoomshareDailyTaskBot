@@ -8,7 +8,9 @@ use crate::discord::{button, message_rows, primary_button, validation};
 use crate::error::{Problem, UiResult};
 use crate::record;
 use roomshare_application::billing::*;
-use roomshare_application::record::{Definition, FormSession, RecordForm, Stage};
+use roomshare_application::record::RecordForm;
+use roomshare_dialogue::billing::{BillingSession, BillingStage};
+use roomshare_dialogue::record::{Definition, FormSession, Stage};
 use serde_json::{json, Value};
 
 pub fn choose_kind() -> Value {

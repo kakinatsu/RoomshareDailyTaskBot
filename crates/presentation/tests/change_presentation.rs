@@ -53,7 +53,6 @@ fn receipt(before: RecordForm, after: RecordForm, cancel: bool, reason: &str) ->
             target: Box::new(target),
         },
         confirmation: cid("confirmation"),
-        guard: Some(guard("draft", 1)),
         preview,
         at: at(1795161600123),
         delivery: Delivery::Pending,
