@@ -16,9 +16,9 @@ use worker::*;
 
 pub(crate) use roomshare_presentation::member::COMMANDS;
 
-struct Directory<'a> {
-    env: &'a Env,
-    guild: GuildId,
+pub(crate) struct Directory<'a> {
+    pub(crate) env: &'a Env,
+    pub(crate) guild: GuildId,
 }
 
 impl MemberDirectory for Directory<'_> {

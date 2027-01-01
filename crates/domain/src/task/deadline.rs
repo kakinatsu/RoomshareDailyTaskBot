@@ -12,6 +12,8 @@ pub struct Due(Timestamp);
 
 /// 年を省いたときに探す年の幅。2月29日が次に来る年まで届くように、8年先まで見る。
 const YEARS_AHEAD: i32 = 8;
+/// 時刻を省いたときの時と分。
+const END_OF_DAY: (u32, u32) = (23, 59);
 /// 打てる年。
 const YEAR_RANGE: std::ops::RangeInclusive<u32> = 1..=9999;
 
@@ -50,6 +52,13 @@ impl Due {
         self.0
     }
 
+    /// 時刻を省いて打ったときと同じ、その日の終わりか（JST）。
+    pub fn is_end_of_day(self) -> bool {
+        self.0
+            .jst_datetime()
+            .is_some_and(|at| (at.hour, at.minute) == END_OF_DAY)
+    }
+
     /// 打たれた期限を読む。空（空白だけを含む）なら期限なし（`Ok(None)`）。
     pub fn parse(text: &str, now: Timestamp) -> Result<Option<Self>, InputError> {
         let normalized: String = text.chars().map(normalize).collect();
@@ -76,7 +85,7 @@ impl Due {
             _ => return None,
         };
         let (hour, minute) = match time {
-            None => (23, 59),
+            None => END_OF_DAY,
             Some(time) => match time.split(':').collect::<Vec<_>>().as_slice() {
                 [hour, minute] => (number(hour)?, number(minute)?),
                 _ => return None,

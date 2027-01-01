@@ -1,4 +1,5 @@
 //! Workers の要求と応答を、Web の窓口の型につなぐ。
+use crate::discord::member_http::Directory;
 use crate::{clock, configuration::var, random, wiring};
 use roomshare_application::error::{invalid_data, AppError};
 use roomshare_application::ids::GuildId;
@@ -6,7 +7,7 @@ use roomshare_application::login::LoginKey;
 use roomshare_application::record::AppResult;
 use roomshare_domain::time::Timestamp;
 use roomshare_presentation::error::Text;
-use roomshare_web::{Incoming, Reply};
+use roomshare_web::{Incoming, Reply, Sources};
 use worker::{console_log, Env, Method, Request, Response, Result};
 
 /// 受け取る本文の上限（バイト）。
@@ -92,6 +93,12 @@ async fn answer(request: &Request, body: &str, env: &Env) -> AppResult<Reply> {
         body,
     };
     let new_login = LoginKey::new(random::session("web_login")?);
-    let accounting = |actor| wiring::accounting(env, guild, actor).map_err(platform);
-    Ok(roomshare_web::respond(incoming, &logins, new_login, now, accounting).await)
+    let sources = |actor| {
+        Ok(Sources {
+            accounting: wiring::accounting(env, guild, actor).map_err(platform)?,
+            tasks: wiring::tasks(env, guild, actor).map_err(platform)?,
+            directory: Directory { env, guild },
+        })
+    };
+    Ok(roomshare_web::respond(incoming, &logins, new_login, now, sources).await)
 }

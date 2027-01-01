@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {fixture as billingFixture, envelope as billingEnvelope, owned as billingOwned} from './billing-worker-fixture.mjs';
+import {browser} from './web-browser.mjs';
 import {button, envelope, fixture, owned} from './worker-fixture.mjs';
 
 const today = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -9,20 +10,7 @@ const part = (whole, numerator, denominator, sign = 'plus') => ({sign, whole: St
 const zero = yen(0, 'zero');
 const me = {kind: 'named', name: '利用者1'};
 
-/** ログインしたブラウザーとして読む。 */
-async function reader(f) {
-  const link = await f.click('v1:w:link', {message: undefined});
-  const key = new URL(link.data.components[0].components[0].url).hash.slice(1);
-  const login = await fetch(new URL('/api/login', f.url), {method: 'POST', headers: {Origin: new URL(f.url).origin}, body: key});
-  const Cookie = login.headers.get('Set-Cookie').split(';')[0];
-  return async path => {
-    const response = await fetch(new URL(path, f.url), {headers: {Cookie}});
-    assert.equal(response.status, 200, path);
-    assert.equal(response.headers.get('Content-Type'), 'application/json; charset=utf-8');
-    assert.equal(response.headers.get('Cache-Control'), 'no-store');
-    return response.json();
-  };
-}
+const reader = async f => browser(await f.click('v1:w:link', {message: undefined}), f.url);
 
 /** Discord で立替・訂正・取消・残高調整・精算をして、ログインしたブラウザーから見る。 */
 async function site(t) {
@@ -155,9 +143,14 @@ test('Discord で作った定期支払いを、表・1回分・設定で見ら�
   const detail = {title: '電気代', months: bill, day: `${last}-01`, status: {kind: 'waiting'}, skip: null, cancelled: null, occurrences: [],
     terms: {automatic: false, payer: '利用者1', amount: null, split: 'equal', shares: shares(null), memo: ''}};
   assert.deepEqual(await read(path), detail);
-  await act(button(await act(`v1:b:skip:2:${last}`), '請求なしにする'));
+  // 会計メンバーでない人が操作しても、Discord の名前で出す。
+  const guest = '100000000000000088';
+  f.profiles.set(guest, {nick: 'みなと', user: {id: guest, username: 'minato'}});
+  const byGuest = {member: {user: {id: guest}}, message: {...billingOwned, interaction_metadata: {user: {id: guest}}}};
+  const clicked = async id => (await f.settled(billingEnvelope(3, {component_type: 2, custom_id: id}, byGuest))).screen;
+  await clicked(button(await clicked(`v1:b:skip:2:${last}`), '請求なしにする'));
   const {skip, ...skipped} = await read(path);
   assert.deepEqual({...skipped, skip: null}, {...detail, status: {kind: 'noCharge'}});
-  assert.deepEqual([skip.actor, skip.at.day], [me, today()]);
+  assert.deepEqual([skip.actor, skip.at.day], [{kind: 'named', name: 'みなと'}, today()]);
   assert.deepEqual((await read('/api/ledger')).waiting, []);
 });

@@ -1,11 +1,14 @@
+import type { Menu } from './api-types.ts';
 import { LedgerPage } from './LedgerPage.tsx';
 import { RecurringPage } from './RecurringPage.tsx';
+import { useRemote } from './remote.ts';
 import { Link, Router } from './route.tsx';
+import { TasksPage } from './TasksPage.tsx';
 
 const PAGES = [
   { path: '/', name: '台帳', under: ['/record', '/settlement'] },
   { path: '/recurring', name: '定期支払い', under: [] },
-  { path: '/tasks', name: 'タスク', under: [] },
+  { path: '/tasks', name: 'タスク', under: ['/tasks/finished'] },
 ] as const;
 
 export function Pages() {
@@ -16,14 +19,8 @@ export function Pages() {
           PAGES.find(({ path, under }) => [path, ...under].some((known) => known === url.pathname)) ?? PAGES[0];
         return (
           <div className="frame">
-            <nav aria-label="メニュー">
-              {PAGES.map((page) => (
-                <Link key={page.path} to={page.path} current={page === current}>
-                  {page.name}
-                </Link>
-              ))}
-            </nav>
-            <Page path={current.path} name={current.name} url={url} />
+            <Navigation current={current.path} />
+            <Page path={current.path} url={url} />
           </div>
         );
       }}
@@ -31,18 +28,30 @@ export function Pages() {
   );
 }
 
-function Page({ path, name, url }: { path: (typeof PAGES)[number]['path']; name: string; url: URL }) {
+type Path = (typeof PAGES)[number]['path'];
+
+function Navigation({ current }: { current: Path }) {
+  const { remote } = useRemote<Menu>('/api/menu', current);
+  const open = remote.state === 'ready' ? remote.content.openTasks : 0;
+  return (
+    <nav aria-label="メニュー">
+      {PAGES.map(({ path, name }) => (
+        <Link key={path} to={path} current={path === current}>
+          {name}
+          {path === '/tasks' && open > 0 && ` ${open}件`}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function Page({ path, url }: { path: Path; url: URL }) {
   switch (path) {
     case '/':
       return <LedgerPage url={url} />;
     case '/recurring':
       return <RecurringPage url={url} />;
     case '/tasks':
-      return (
-        <main className="empty">
-          <h1>{name}</h1>
-          <p className="note">この画面は、これから作ります。</p>
-        </main>
-      );
+      return <TasksPage url={url} />;
   }
 }

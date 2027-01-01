@@ -2,8 +2,8 @@ use super::*;
 use roomshare_application::draft::ConfirmationId;
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::record::{
-    calculate, change_delta, AdjustmentDraft, Change as Target, Delivery, ReasonInput, ReceiptKind,
-    RecordForm,
+    calculate, change_delta, AdjustmentDraft, Change as Target, Delivery, Member, ReasonInput,
+    ReceiptKind, RecordForm,
 };
 use roomshare_domain::adjustment::AdjustmentForm;
 use roomshare_domain::change::ChangeIntent;
@@ -74,7 +74,8 @@ fn corrected(before: &RecordForm, after: &RecordForm) -> RecordDetail {
     })
     .into();
     let overview = Overview::new(events, vec![]).unwrap();
-    record(&overview, overview.record(&key).unwrap(), &members).unwrap()
+    let people = People::known(members);
+    record(&overview, overview.record(&key).unwrap(), &people).unwrap()
 }
 
 fn yen(whole: &str) -> Amount {

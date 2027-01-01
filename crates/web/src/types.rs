@@ -9,6 +9,10 @@ use crate::recurring::{
     Cell, Column, LastTime, OccurrenceDetail, OccurrenceStatus, Planned, RecurringRow,
     RecurringTable, RuleDetail, SkipStep, TermShare, Terms, WaitingBill,
 };
+use crate::tasks::{
+    Deadline, DeadlineNearness, Done, FinishedMonth, FinishedTask, Menu, OpenTask, TaskBoard,
+    TaskChange, TaskDetail, TaskStanding, TaskStep, TaskStepAction,
+};
 use crate::value::{Amount, Fraction, Moment, Months, Sign, Who};
 use ts_rs::{Config, TS};
 
@@ -30,7 +34,9 @@ fn 画面の型は_この窓口の型と同じ() {
             Line, LineItem, Transfer, RecordDetail, Content, Share, Split, SettlementState, Step,
             Action, Reason, ReasonChoice, Change, Occurrence, SettlementDetail, Included,
             WaitingBill, RecurringTable, Column, RecurringRow, Cell, OccurrenceStatus, LastTime,
-            OccurrenceDetail, SkipStep, RuleDetail, Planned, Terms, TermShare,
+            OccurrenceDetail, SkipStep, RuleDetail, Planned, Terms, TermShare, Menu, TaskBoard,
+            OpenTask, FinishedTask, Done, FinishedMonth, Deadline, DeadlineNearness, TaskDetail,
+            TaskStanding, TaskStep, TaskStepAction, TaskChange,
         )
     );
     if std::env::var_os("UPDATE_TYPES").is_some() {

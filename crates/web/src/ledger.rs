@@ -1,13 +1,13 @@
 //! 台帳の一覧と、1件の中身。
 
 use crate::recurring::WaitingBill;
-use crate::value::{percent, Amount, Moment, Months, Names, Who};
+use crate::value::{percent, Amount, Moment, Months, Names, People, Who};
 use roomshare_application::error::invalid_data;
 use roomshare_application::record::overview::{
     total, Item, Kind, Overview, Record, Row, Search, Standing, Version,
 };
 use roomshare_application::record::query::BalanceRow;
-use roomshare_application::record::{AppResult, Member, Preview, Receipt};
+use roomshare_application::record::{AppResult, Preview, Receipt};
 use roomshare_application::settlement::Settlement;
 use roomshare_domain::billing::BillingRuleNo;
 use roomshare_domain::change::ReasonPreset;
@@ -322,7 +322,7 @@ pub(crate) fn list(
     overview: &Overview,
     balance_rows: &[BalanceRow],
     waiting: Vec<WaitingBill>,
-    members: &[Member],
+    people: &People,
     search: &Search,
 ) -> AppResult<Ledger> {
     let shown = overview.rows().iter().flat_map(|row| match &row.item {
@@ -334,7 +334,7 @@ pub(crate) fn list(
         Item::Skip(skip) => Some(Actor::Member(skip.actor)),
         Item::Record(_) | Item::Settlement(_) => None,
     });
-    let names = Names::new(members, shown_members(balance_rows).chain(shown), actors);
+    let names = Names::new(people, shown_members(balance_rows).chain(shown), actors);
     let searching = *search != Search::default();
     let rows: Vec<&Row> = overview
         .rows()
@@ -456,13 +456,13 @@ fn transfers(settlement: &Settlement, names: &Names<'_>) -> AppResult<Vec<Transf
 pub(crate) fn record(
     overview: &Overview,
     record: &Record,
-    members: &[Member],
+    people: &People,
 ) -> AppResult<RecordDetail> {
     let shown = record
         .versions()
         .flat_map(|v| v.receipt.preview.people())
         .map(|p| (p.id(), p.name()));
-    let names = Names::new(members, shown, record.versions().map(|v| v.actor));
+    let names = Names::new(people, shown, record.versions().map(|v| v.actor));
     Ok(RecordDetail {
         day: record.day().to_string(),
         content: content(record.latest(), overview, &names)?,
@@ -707,7 +707,7 @@ pub(crate) fn settlement(
     overview: &Overview,
     settlement: &Settlement,
     balance_rows: &[BalanceRow],
-    members: &[Member],
+    people: &People,
 ) -> AppResult<SettlementDetail> {
     let versions = overview.settled_in(&settlement.id);
     let shown = shown_members(balance_rows)
@@ -718,7 +718,7 @@ pub(crate) fn settlement(
                 .flat_map(|(_, version)| shown_in_line(&version.receipt.preview)),
         );
     let actor = Actor::Member(settlement.actor);
-    let names = Names::new(members, shown, [actor]);
+    let names = Names::new(people, shown, [actor]);
     Ok(SettlementDetail {
         at: Moment::of(settlement.at).ok_or_else(invalid_data)?,
         actor: names.who(actor),

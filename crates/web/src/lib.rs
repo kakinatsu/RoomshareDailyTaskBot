@@ -11,22 +11,31 @@
 mod cookie;
 pub mod ledger;
 pub mod recurring;
+pub mod tasks;
 #[cfg(test)]
 mod types;
 pub mod value;
 
 use roomshare_application::billing::table::{Billings, Plan};
-use roomshare_application::error::{invalid_data, AppError};
+use roomshare_application::error::{invalid_data, AppError, MembersError};
+use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins, LOGIN_LIFETIME};
+use roomshare_application::member::MemberDirectory;
 use roomshare_application::record::overview::Overview;
 use roomshare_application::record::query::{AccountingReadStore, BalanceRow};
-use roomshare_application::record::{AppResult, Member};
+use roomshare_application::record::AppResult;
+use roomshare_application::task::board::{Extent, TaskReadStore};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
+use roomshare_domain::task::TaskId;
 use roomshare_domain::time::Timestamp;
-use roomshare_domain::SettlementId;
+use roomshare_domain::{Actor, SettlementId};
 use serde::Serialize;
+use value::People;
+
+/// タスクの画面に、はじめから出す終わったものの数。
+const RECENTLY_FINISHED: Extent = Extent::Latest(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -82,26 +91,38 @@ impl Reply {
     }
 }
 
+/// 確かめた操作者のために開いた、保存先と Discord の名簿。
+pub struct Sources<A, T, D> {
+    pub accounting: A,
+    pub tasks: T,
+    pub directory: D,
+}
+
 /// `new_login` は、ログインが成立したときにブラウザーへ渡す鍵。
-/// `accounting` は、確かめた操作者の会計の保存先を開く。
-pub async fn respond<S: LoginStore, A: AccountingReadStore>(
+/// `sources` は、確かめた操作者のために保存先を開く。
+pub async fn respond<
+    S: LoginStore,
+    A: AccountingReadStore,
+    T: TaskReadStore,
+    D: MemberDirectory,
+>(
     request: Incoming<'_>,
     logins: &Logins<S>,
     new_login: LoginKey,
     now: Timestamp,
-    accounting: impl FnOnce(DiscordUserId) -> AppResult<A>,
+    sources: impl FnOnce(DiscordUserId) -> AppResult<Sources<A, T, D>>,
 ) -> Reply {
-    answer(request, logins, new_login, now, accounting)
+    answer(request, logins, new_login, now, sources)
         .await
         .unwrap_or_else(Reply::Failed)
 }
 
-async fn answer<S: LoginStore, A: AccountingReadStore>(
+async fn answer<S: LoginStore, A: AccountingReadStore, T: TaskReadStore, D: MemberDirectory>(
     request: Incoming<'_>,
     logins: &Logins<S>,
     new_login: LoginKey,
     now: Timestamp,
-    accounting: impl FnOnce(DiscordUserId) -> AppResult<A>,
+    sources: impl FnOnce(DiscordUserId) -> AppResult<Sources<A, T, D>>,
 ) -> Result<Reply, AppError> {
     if request.method != Method::Get && request.origin != Some(request.own_origin) {
         return Ok(Reply::ForeignOrigin);
@@ -122,16 +143,16 @@ async fn answer<S: LoginStore, A: AccountingReadStore>(
         return Ok(Reply::LoginRequired);
     };
     match logins.actor(&login, now).await? {
-        Some(actor) => operate(request, now, || accounting(actor)).await,
+        Some(actor) => operate(request, now, || sources(actor)).await,
         None => Ok(Reply::LoginRequired),
     }
 }
 
 /// ログイン中の人の要求。
-async fn operate<A: AccountingReadStore>(
+async fn operate<A: AccountingReadStore, T: TaskReadStore, D: MemberDirectory>(
     request: Incoming<'_>,
     now: Timestamp,
-    accounting: impl FnOnce() -> AppResult<A>,
+    sources: impl FnOnce() -> AppResult<Sources<A, T, D>>,
 ) -> Result<Reply, AppError> {
     match (request.method, request.path) {
         (Method::Get, "/api/session") => Ok(Reply::Done),
@@ -139,12 +160,12 @@ async fn operate<A: AccountingReadStore>(
             let Some(search) = ledger::search(request.query) else {
                 return Ok(Reply::BadRequest);
             };
-            let book = Book::read(&accounting()?, now).await?;
+            let book = Book::read(&sources()?, now).await?;
             found(&ledger::list(
                 &book.overview,
                 &book.balances,
                 recurring::waiting(&book.billings())?,
-                &book.members,
+                &book.people,
                 &search,
             )?)
         }
@@ -152,9 +173,9 @@ async fn operate<A: AccountingReadStore>(
             let Some(key) = id(request.query).as_deref().and_then(RecordKey::parse) else {
                 return Ok(Reply::NotFound);
             };
-            let book = Book::read(&accounting()?, now).await?;
+            let book = Book::read(&sources()?, now).await?;
             match book.overview.record(&key) {
-                Some(record) => found(&ledger::record(&book.overview, record, &book.members)?),
+                Some(record) => found(&ledger::record(&book.overview, record, &book.people)?),
                 None => Ok(Reply::NotFound),
             }
         }
@@ -162,13 +183,13 @@ async fn operate<A: AccountingReadStore>(
             let Some(id) = id(request.query).and_then(|id| SettlementId::parse(&id).ok()) else {
                 return Ok(Reply::NotFound);
             };
-            let book = Book::read(&accounting()?, now).await?;
+            let book = Book::read(&sources()?, now).await?;
             match book.overview.settlement(&id) {
                 Some(settlement) => found(&ledger::settlement(
                     &book.overview,
                     settlement,
                     &book.balances,
-                    &book.members,
+                    &book.people,
                 )?),
                 None => Ok(Reply::NotFound),
             }
@@ -177,26 +198,66 @@ async fn operate<A: AccountingReadStore>(
             let Some(month) = recurring::month(request.query, now) else {
                 return Ok(Reply::BadRequest);
             };
-            let book = Book::read(&accounting()?, now).await?;
-            found(&recurring::table(&book.billings(), &book.members, month)?)
+            let book = Book::read(&sources()?, now).await?;
+            found(&recurring::table(&book.billings(), &book.people, month)?)
         }
         (Method::Get, "/api/recurring/occurrence") => {
             let (Some(rule), Some(month)) = (rule(request.query), month(request.query)) else {
                 return Ok(Reply::NotFound);
             };
-            let book = Book::read(&accounting()?, now).await?;
-            let detail = recurring::occurrence(&book.billings(), &book.members, rule, month)?;
+            let book = Book::read(&sources()?, now).await?;
+            let detail = recurring::occurrence(&book.billings(), &book.people, rule, month)?;
             found_or_missing(detail.as_ref())
         }
         (Method::Get, "/api/recurring/rule") => {
             let Some(rule) = rule(request.query) else {
                 return Ok(Reply::NotFound);
             };
-            let book = Book::read(&accounting()?, now).await?;
-            let detail = recurring::rule(&book.billings(), &book.members, rule)?;
+            let book = Book::read(&sources()?, now).await?;
+            let detail = recurring::rule(&book.billings(), &book.people, rule)?;
             found_or_missing(detail.as_ref())
         }
+        (Method::Get, "/api/menu") => found(&tasks::Menu {
+            open_tasks: sources()?.tasks.open_count().await?,
+        }),
+        (Method::Get, "/api/tasks") => {
+            let sources = sources()?;
+            let open = sources.tasks.all_open().await?;
+            let finished = sources.tasks.finished(RECENTLY_FINISHED).await?;
+            let people = sources
+                .people(tasks::people_in_board(&open, &finished))
+                .await?;
+            found(&tasks::board(&open, &finished, &people, now)?)
+        }
+        (Method::Get, "/api/tasks/finished") => {
+            let sources = sources()?;
+            let finished = sources.tasks.finished(Extent::All).await?;
+            let people = sources
+                .people(tasks::people_in_board(&[], &finished))
+                .await?;
+            found(&tasks::finished(&finished, &people)?)
+        }
+        (Method::Get, "/api/task") => {
+            let Some(id) = id(request.query).as_deref().and_then(TaskId::parse) else {
+                return Ok(Reply::NotFound);
+            };
+            let sources = sources()?;
+            let history = sources.tasks.whole_history(&id).await?;
+            let people = sources.people(tasks::people_in_history(&history)).await?;
+            found_or_missing(tasks::detail(&history, &people, now)?.as_ref())
+        }
         _unknown => Ok(Reply::NotFound),
+    }
+}
+
+impl<A: AccountingReadStore, T, D: MemberDirectory> Sources<A, T, D> {
+    async fn people(&self, shown: Vec<Actor>) -> AppResult<People> {
+        // タスクは会計とは独立なので、会計メンバーがまだいなくても見られる。
+        let members = match self.accounting.members().await {
+            Err(AppError::Members(MembersError::None)) => vec![],
+            read => read?,
+        };
+        Ok(People::read(members, shown, &self.directory).await)
     }
 }
 
@@ -204,13 +265,17 @@ async fn operate<A: AccountingReadStore>(
 struct Book {
     overview: Overview,
     balances: Vec<BalanceRow>,
-    members: Vec<Member>,
+    people: People,
     plans: Vec<Plan>,
     now: Timestamp,
 }
 
 impl Book {
-    async fn read<A: AccountingReadStore>(store: &A, now: Timestamp) -> AppResult<Self> {
+    async fn read<A: AccountingReadStore, T, D: MemberDirectory>(
+        sources: &Sources<A, T, D>,
+        now: Timestamp,
+    ) -> AppResult<Self> {
+        let store = &sources.accounting;
         let members = store.members().await?;
         let events = store.events().await?;
         let skips = store.billing_skips().await?;
@@ -224,9 +289,13 @@ impl Book {
                 rule,
             });
         }
+        let actors = events
+            .iter()
+            .map(LedgerEvent::actor)
+            .chain(skips.iter().map(|skip| Actor::Member(skip.actor)));
         Ok(Self {
-            balances: BalanceRow::of(&store.book()?, members.clone(), &events)?,
-            members,
+            people: People::read(members.clone(), actors, &sources.directory).await,
+            balances: BalanceRow::of(&store.book()?, members, &events)?,
             overview: Overview::new(events, skips)?,
             plans,
             now,

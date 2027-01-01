@@ -10,8 +10,8 @@ export type Remote<T> =
   | { state: 'unreadable' }
   | { state: 'failed' };
 
-/** `path` の内容を読む。画面に戻ってきたときにも読み直す。 */
-export function useRemote<T>(path: string): { remote: Remote<T>; reload: () => void } {
+/** `path` の内容を読む。画面に戻ってきたときと、`moment` が変わったときにも読み直す。 */
+export function useRemote<T>(path: string, moment?: string): { remote: Remote<T>; reload: () => void } {
   const loggedOut = useContext(LoggedOut);
   const [remote, setRemote] = useState<Remote<T>>({ state: 'loading' });
   const [round, setRound] = useState({});
@@ -31,7 +31,7 @@ export function useRemote<T>(path: string): { remote: Remote<T>; reload: () => v
       },
     );
     return () => abort.abort();
-  }, [path, round, loggedOut]);
+  }, [path, moment, round, loggedOut]);
 
   useEffect(() => {
     const returned = () => {

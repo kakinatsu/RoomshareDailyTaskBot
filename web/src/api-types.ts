@@ -194,3 +194,53 @@ automatic: boolean, payer: string,
 amount: Amount | null, split: Split, shares: Array<TermShare>, memo: string, };
 
 export type TermShare = { name: string, amount: Amount | null, ratio: string | null, };
+
+export type Menu = { openTasks: number, };
+
+export type TaskBoard = { open: Array<OpenTask>, 
+/**
+ * 最近終わったもの。
+ */
+finished: Array<FinishedTask>, };
+
+export type OpenTask = { task: string, title: string, deadline: Deadline | null, assignees: Array<Who>, added: Done, };
+
+export type FinishedTask = { task: string, title: string, 
+/**
+ * 完了ではなく、取りやめたか。
+ */
+cancelled: boolean, ended: Done, };
+
+export type Done = { actor: Who, at: Moment, };
+
+export type FinishedMonth = { month: string, rows: Array<FinishedTask>, };
+
+export type Deadline = { day: string, 
+/**
+ * 時刻を決めていれば、その時刻。
+ */
+time: string | null, 
+/**
+ * 今の期限として示すときだけある。
+ */
+nearness: DeadlineNearness | null, };
+
+export type DeadlineNearness = "overdue" | "today" | "tomorrow" | "later";
+
+export type TaskDetail = { title: string, state: TaskStanding, deadline: Deadline | null, assignees: Array<Who>, memo: string, 
+/**
+ * 古い順。
+ */
+steps: Array<TaskStep>, };
+
+export type TaskStanding = "open" | "done" | "cancelled";
+
+export type TaskStep = { at: Moment, actor: Who, action: TaskStepAction, 
+/**
+ * 取りやめた理由。
+ */
+reason: string | null, changes: Array<TaskChange>, };
+
+export type TaskStepAction = "added" | "changed" | "completed" | "reopened" | "cancelled" | "addUndone" | "changeUndone" | "completionUndone" | "reopeningUndone";
+
+export type TaskChange = { "field": "title", before: string, after: string, } | { "field": "deadline", before: Deadline | null, after: Deadline | null, } | { "field": "assignees", before: Array<Who>, after: Array<Who>, } | { "field": "memo", before: string, after: string, };

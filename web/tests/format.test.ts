@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import type { Amount } from '../src/api-types.ts';
-import { longDay, monthName, monthsName, shortDay, yen } from '../src/format.ts';
+import { deadlineText, longDay, monthName, monthsName, shortDay, yen } from '../src/format.ts';
 
 const amount = (sign: Amount['sign'], whole: string, fraction?: [string, string]): Amount => ({
   sign,
@@ -29,6 +29,17 @@ test('日付と月の書き方', () => {
   assert.equal(monthName('2026-09'), '2026年9月');
   assert.equal(monthsName({ first: '2026-12', last: '2026-12' }), '12月分');
   assert.equal(monthsName({ first: '2026-12', last: '2027-01' }), '12〜1月分');
+});
+
+test('期限は、近い日を言葉で、過ぎた日をそうと分かるように出す', () => {
+  for (const [day, time, nearness, text] of [
+    ['2027-01-03', null, 'later', '1/3 まで'],
+    ['2027-01-01', null, 'tomorrow', 'あしたまで'],
+    ['2026-12-31', '18:00', 'today', '今日 18:00 まで'],
+    ['2026-12-30', null, 'overdue', '12/30 まで（過ぎています）'],
+  ] as const) {
+    assert.equal(deadlineText({ day, time, nearness }), text);
+  }
 });
 
 // 計算を Rust の1か所だけに置く決まり（docs/decisions/0007）を守る。
