@@ -26,9 +26,10 @@ export function ExpensePage() {
   useEffect(() => {
     if (remote.state === 'ready') setStart(remote.content);
   }, [remote]);
+  const empty = entry === null && recorded === null;
   useEffect(() => {
-    if (start && !entry && !recorded) begin(start.input);
-  }, [start, entry, recorded, begin]);
+    if (start) begin(start.input);
+  }, [start, empty, begin]);
   if (recorded) return <Result recorded={recorded} again={close} />;
   return (
     <article className="detail">
@@ -355,18 +356,21 @@ function RestLine(props: {
 
 function Day({ day, today, change }: { day: string; today: string; change: (day: string) => void }) {
   const [changing, setChanging] = useState(false);
+  const future = day > today && <span className="note">（未来の日付です）</span>;
   if (changing) {
     return (
       <label>
         立替日
         <input type="date" value={day} onChange={(event) => change(event.target.value)} />
+        {future}
       </label>
     );
   }
   return (
     <span className="day">
       立替日 {shortDay(day)}
-      {day === today ? '（今日）' : day > today && '（未来の日付です）'}
+      {day === today && '（今日）'}
+      {future}
       <button type="button" className="plain" aria-label="立替日を変える" onClick={() => setChanging(true)}>
         変える
       </button>

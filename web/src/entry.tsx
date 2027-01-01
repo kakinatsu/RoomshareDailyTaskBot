@@ -16,6 +16,8 @@ export type Stage =
 
 /** 登録する前の入力。 */
 export interface Entry {
+  /** 利用者が変えたか。変えるまでは、初期値を最新のものに入れ替える。 */
+  touched: boolean;
   terms: Omit<TermsInput, 'shares'>;
   sharing: string[];
   values: Values;
@@ -28,6 +30,7 @@ export interface Entry {
 export function begin({ terms, day, memo }: ExpenseInput): Entry {
   const blank: Values = { ratio: {}, amounts: {} };
   return {
+    touched: false,
     ...withTerms({ values: blank }, terms),
     day,
     memo,
@@ -80,10 +83,10 @@ export function EntryKeeper({ path, children }: { path: string; children: ReactN
   const [sent, setSent] = useState(0);
 
   const actions = useMemo(() => {
-    const edit: Entering['edit'] = (change) => setEntry((now) => now && { ...now, ...change(now) });
+    const edit: Entering['edit'] = (change) => setEntry((now) => now && { ...now, touched: true, ...change(now) });
     return {
       edit,
-      start: (input: ExpenseInput) => setEntry((now) => now ?? begin(input)),
+      start: (input: ExpenseInput) => setEntry((now) => (now?.touched ? now : begin(input))),
       close: () => setRecorded(null),
       send: async (request: RegisterExpense, before: Stage) => {
         edit(() => ({ stage: { state: 'sending' } }));
