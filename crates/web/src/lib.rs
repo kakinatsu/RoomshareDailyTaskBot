@@ -221,7 +221,8 @@ async fn operate<
             };
             let store = sources()?.accounting;
             let members = store.members_version().await?;
-            found(&input.preview(&members, &balances(&store).await?, now)?)
+            let rules = store.billing_rules().await?;
+            found(&input.preview(&members, &balances(&store).await?, &rules, now)?)
         }
         (Method::Post, "/api/recurring/new") => {
             let request: Option<CreateRule> = serde_json::from_str(request.body).ok();

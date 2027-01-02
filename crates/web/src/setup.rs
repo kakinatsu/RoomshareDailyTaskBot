@@ -6,7 +6,7 @@ use crate::recurring::Planned;
 use crate::value::{Amount, Months, People};
 use roomshare_application::billing::setup::{self, Creating, Ending};
 use roomshare_application::billing::table::{Billings, Plan, Status};
-use roomshare_application::billing::{BillingInput, BillingKind};
+use roomshare_application::billing::{BillingInput, BillingKind, BillingRule};
 use roomshare_application::error::{invalid_data, BillingFlowError};
 use roomshare_application::ids::SessionId;
 use roomshare_application::record::entry::MembersVersion;
@@ -31,7 +31,6 @@ pub struct RuleInput {
     /// 予定日に自動で登録するか。しなければ、毎回金額を入れる。
     pub automatic: bool,
     pub terms: TermsInput,
-    pub memo: String,
     /// 何か月ごとか。
     pub interval: String,
     /// 最初の回の対象の月（`YYYY-MM`）。
@@ -59,6 +58,8 @@ pub struct RulePreview {
     pub planned: Vec<Planned>,
     /// 最初の予定日が先月以前のとき、作るとまとめて処理する回の数。
     pub late: Option<u32>,
+    /// 同じ件名の定期支払いと重なる、最初の月。
+    pub overlap: Option<String>,
     /// 作れない理由。最初に見つかった1つ。
     pub problem: Option<InputProblem>,
 }
@@ -88,6 +89,8 @@ pub struct RuleToEnd {
     pub registered: Vec<Left>,
     /// 選んだ回より後で、金額を待っている回。終了すると登録できなくなる。
     pub waiting: Vec<Months>,
+    /// 選んだ回の次の回。
+    pub following: Months,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -127,14 +130,13 @@ pub(crate) fn start(
         return Err(invalid_data());
     };
     let people = People::members_only(members);
-    let ExpenseInput { terms, memo, .. } = ExpenseInput::of(&form).ok_or_else(invalid_data)?;
+    let ExpenseInput { terms, .. } = ExpenseInput::of(&form).ok_or_else(invalid_data)?;
     Ok(NewRule {
         members_version: version,
         members: candidates(&people, &names_of(&people)),
         input: RuleInput {
             automatic: false,
             terms,
-            memo,
             interval: "1".into(),
             first_month: this_month(now)?.to_string(),
             first_day: String::new(),
@@ -153,7 +155,7 @@ impl RuleInput {
         let mut expense = ExpenseInput {
             terms: self.terms.clone(),
             day: String::new(),
-            memo: self.memo.clone(),
+            memo: String::new(),
         }
         .form();
         if !self.automatic {
@@ -187,6 +189,7 @@ impl RuleInput {
         &self,
         members: &MembersVersion,
         balances: &[BalanceRow],
+        rules: &[BillingRule],
         now: Timestamp,
     ) -> AppResult<RulePreview> {
         let input = self.billing();
@@ -203,6 +206,10 @@ impl RuleInput {
             self.planned(schedule, now)
                 .map_err(|_| InputProblem::FirstDay)
         });
+        let overlap = match BillingMonth::parse(&self.first_month) {
+            Ok(first) => setup::overlap(rules, &self.terms.title, first)?,
+            Err(_) => None,
+        };
         let (planned, late, wrong) = match scheduled {
             Ok((planned, late)) => (planned, late, None),
             Err(problem) => (vec![], None, Some(problem)),
@@ -212,6 +219,7 @@ impl RuleInput {
             expense,
             planned,
             late,
+            overlap: overlap.map(|month| month.to_string()),
         })
     }
 
@@ -318,6 +326,7 @@ pub(crate) fn to_end(
         last: months(last)?,
         registered,
         waiting,
+        following: months(schedule.next(last).map_err(|_| invalid_data())?)?,
     }))
 }
 

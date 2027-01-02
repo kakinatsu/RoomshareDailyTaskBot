@@ -2,14 +2,18 @@
 
 use super::delivery::{BillingPostStore, BillingRulePublisher};
 use super::{BillingInput, BillingRule, BillingTerms};
-use crate::error::{AppError, BillingFlowError, ChangeError, FormError, StorageError};
+use crate::error::{
+    invalid_data, AppError, BillingFlowError, ChangeError, FormError, StorageError,
+};
 use crate::ids::SessionId;
 use crate::record::delivery::RecordPublisher;
 use crate::record::entry::{EntryStore, MembersVersion};
 use crate::record::query::AccountingReadStore;
 use crate::record::AppResult;
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
+use roomshare_domain::expense::ExpenseForm;
 use roomshare_domain::time::Timestamp;
+use roomshare_domain::ExactAmount;
 
 /// 予定を確かめるために並べる回の数。
 const PLANNED: usize = 3;
@@ -70,6 +74,31 @@ pub fn check(input: &BillingInput, members: &MembersVersion) -> AppResult<Billin
     Ok(terms)
 }
 
+/// `first` の月から `title` の定期支払いを作ると、同じ件名の設定と重なる、最初の月。
+pub fn overlap(
+    rules: &[BillingRule],
+    title: &str,
+    first: BillingMonth,
+) -> AppResult<Option<BillingMonth>> {
+    let mut found = None;
+    for rule in rules {
+        if rule.terms.form().title.trim() != title.trim() {
+            continue;
+        }
+        let schedule = rule.terms.schedule();
+        let covered = rule
+            .ending
+            .map(|last| last.advance(schedule.interval.get().saturating_sub(1)))
+            .transpose()
+            .map_err(|_| invalid_data())?;
+        if covered.is_none_or(|covered| covered >= first) {
+            let from = schedule.first_month.max(first);
+            found = Some(found.map_or(from, |earlier: BillingMonth| earlier.min(from)));
+        }
+    }
+    Ok(found)
+}
+
 /// 定期支払いを1回だけ作って公開する。公開に失敗しても、設定は残る。
 pub async fn create<S: SetupStore, P>(
     store: &S,
@@ -93,17 +122,28 @@ where
     };
     let made = find(store, no).await?;
     let members = store.members_version().await?;
-    let same = check(&creating.input, &members).is_ok_and(|terms| {
-        terms.kind() == made.terms.kind()
-            && terms.schedule() == made.terms.schedule()
-            && terms.form() == made.terms.form()
+    // 作った後に会計メンバーが変わると、同じ入力でも計算し直せない。比べられるときだけ確かめる。
+    let differs = check(&creating.input, &members).is_ok_and(|terms| {
+        terms.kind() != made.terms.kind()
+            || terms.schedule() != made.terms.schedule()
+            || written(&terms) != written(&made.terms)
     });
-    if !same {
+    if differs {
         return Err(FormError::AlreadySubmitted.into());
     }
     // 送れなかった投稿は、あとで自動で送り直す。
     let _unsent = publisher.publish_rules().await;
     Ok(no)
+}
+
+/// 比べるための内容。比率は保存すると書き方が変わるので、数として比べる。
+fn written(terms: &BillingTerms) -> (ExpenseForm, Vec<(String, Option<ExactAmount>)>) {
+    let mut form = terms.form();
+    let ratios = std::mem::take(&mut form.ratios)
+        .into_iter()
+        .map(|(member, text)| (member, ExactAmount::parse_ratio_input(&text).ok()))
+        .collect();
+    (form, ratios)
 }
 
 async fn add<S: SetupStore, P: RecordPublisher<Error = AppError>>(

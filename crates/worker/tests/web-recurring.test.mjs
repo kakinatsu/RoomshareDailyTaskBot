@@ -189,7 +189,7 @@ test('定期支払いを足すと、Discord に知らせ、送り直しても1�
   const {f, ask, cron, open, last, now, request} = await adding(t);
   const preview = await ask(`${NEW}/preview`, 200, request.input);
   assert.deepEqual(preview.planned.slice(0, 2), [last, now].map(month => ({months: {first: month, last: month}, day: `${month}-05`})));
-  assert.deepEqual([preview.problem, preview.late >= 1], [null, true]);
+  assert.deepEqual([preview.problem, preview.late >= 1, preview.overlap], [null, true, null]);
   assert.equal(await ask(NEW, 409, {...request, warned: false}), 'recordChanged', '過ぎた回の注意を出していなければ、足さない');
   const posts = f.posts.length;
   const [one, two] = await Promise.all([ask(NEW, 200, request), ask(NEW, 200, request)]);
@@ -200,6 +200,11 @@ test('定期支払いを足すと、Discord に知らせ、送り直しても1�
   assert.equal(await count(f, 'billing_rules'), 3);
   const rule = await ask('/api/recurring/rule?rule=3');
   assert.deepEqual([rule.title, rule.terms.automatic, rule.first.day, rule.ending], ['水道代', false, `${last}-05`, null]);
+  // 同じ件名で足そうとすると、重なる月が分かる。終了した後の月からなら、重ならない。
+  const overlap = async firstMonth => (await ask(`${NEW}/preview`, 200, {...request.input, firstMonth})).overlap;
+  assert.deepEqual([await overlap('2000-01'), await overlap(now)], [last, now]);
+  await ask(END, 200, {operation: newOperation(), rule: '3', last});
+  assert.deepEqual([await overlap(last), await overlap(now)], [last, null]);
   await cron();
   assert.equal((await open(3, last)).status.kind, 'waiting');
 });
@@ -225,6 +230,15 @@ test('足す内容に誤りがあれば、どこが誤りかを示して足さ�
   assert.deepEqual([expense.rows.map(r => r.share), late], [[yen(3000), yen(1000), yen(0, 'zero')], null]);
   const {rule} = await ask(NEW, 200, {...request, input, warned: false});
   const detail = await ask(`/api/recurring/rule?rule=${rule}`);
+  // 比率は、書き方が違っても同じものとして送り直せる。
+  const ratio = [{member: 'M-1', value: '1.50'}, {member: 'M-2', value: '01'}];
+  const variable = {...request, operation: newOperation(), input: {...request.input, terms: {...terms, title: ' ガス代 ', shares: ratio}}};
+  const posts = f.posts.length;
+  const made = await ask(NEW, 200, variable);
+  assert.equal(made.posted, true);
+  assert.deepEqual(await ask(NEW, 200, variable), made);
+  assert.equal(f.posts.length, posts + 1);
+  assert.equal(await count(f, 'billing_rules'), 4);
   assert.deepEqual([detail.interval, detail.terms.payer, detail.terms.amount, detail.terms.split], [2, '利用者2', yen(4000), 'ratio']);
 });
 
@@ -234,7 +248,7 @@ test('終了すると、選んだ回より後を作らず、既にある回は�
   const months = month => ({first: month, last: month});
   const shown = await ask(`${END}?rule=1`);
   assert.deepEqual([shown.title, shown.last, shown.choices.slice(0, 3)], ['家賃', months(now), [last, now, next].map(months)]);
-  assert.deepEqual(shown.registered, []);
+  assert.deepEqual([shown.registered, shown.following], [[], months(next)]);
   const earlier = await ask(`${END}?rule=1&last=${last}`);
   assert.deepEqual(earlier.registered, [{months: months(now), record: `billing_1_${now}`, amount: yen(1200)}]);
   assert.deepEqual((await ask(`${END}?rule=2&last=${last}`)).waiting, [months(now)]);

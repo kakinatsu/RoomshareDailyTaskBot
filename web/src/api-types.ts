@@ -409,7 +409,7 @@ export type RuleInput = {
 /**
  * 予定日に自動で登録するか。しなければ、毎回金額を入れる。
  */
-automatic: boolean, terms: TermsInput, memo: string, 
+automatic: boolean, terms: TermsInput, 
 /**
  * 何か月ごとか。
  */
@@ -438,6 +438,10 @@ planned: Array<Planned>,
  * 最初の予定日が先月以前のとき、作るとまとめて処理する回の数。
  */
 late: number | null, 
+/**
+ * 同じ件名の定期支払いと重なる、最初の月。
+ */
+overlap: string | null, 
 /**
  * 作れない理由。最初に見つかった1つ。
  */
@@ -471,7 +475,11 @@ registered: Array<Left>,
 /**
  * 選んだ回より後で、金額を待っている回。終了すると登録できなくなる。
  */
-waiting: Array<Months>, };
+waiting: Array<Months>, 
+/**
+ * 選んだ回の次の回。
+ */
+following: Months, };
 
 export type EndRule = { 
 /**

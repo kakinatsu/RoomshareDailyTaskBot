@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import type { Months, NewRule, RuleInput, RulePreview, RuleSaved, RuleToEnd } from './api-types.ts';
 import { endingOf, type ExpenseFields, fieldsOf, NEW_RULE, termsOf, useEntry } from './entry.tsx';
-import { Memo, Payer, PROBLEMS, Sharing } from './ExpensePage.tsx';
-import { longDay, monthsName, yen } from './format.ts';
+import { Payer, PROBLEMS, Sharing } from './ExpensePage.tsx';
+import { longDay, monthName, monthsName, yen } from './format.ts';
 import { Loaded, useSettled } from './LedgerPage.tsx';
 import { RuleView } from './RecurringView.tsx';
 import { useLatest, useRemote } from './remote.ts';
@@ -16,8 +16,8 @@ interface RuleFields extends ExpenseFields {
   firstDay: string;
 }
 
-function ruleFieldsOf({ terms, memo, ...rule }: RuleInput): RuleFields {
-  return { ...fieldsOf({ terms, memo, day: '' }), ...rule };
+function ruleFieldsOf({ terms, ...rule }: RuleInput): RuleFields {
+  return { ...fieldsOf({ terms, memo: '', day: '' }), ...rule };
 }
 
 /** 定期支払いを足す画面。 */
@@ -36,7 +36,6 @@ export function NewRulePage() {
       ? {
           automatic: fields.automatic,
           terms: termsOf(fields, latest.members),
-          memo: fields.memo,
           interval: fields.interval,
           firstMonth: fields.firstMonth,
           firstDay: fields.firstDay,
@@ -97,7 +96,7 @@ function RuleForm(props: {
 }) {
   const { latest, fields, stage, input, sent, edit, confirm, retry } = props;
   const { members } = latest;
-  const { automatic, terms, memo, interval, firstMonth, firstDay } = fields;
+  const { automatic, terms, interval, firstMonth, firstDay } = fields;
   const body = JSON.stringify(input);
   const calculation = useRemote<RulePreview>(`${NEW_RULE_API}/preview`, {
     moment: String(sent),
@@ -217,7 +216,12 @@ function RuleForm(props: {
             <p>足すと、次の定時の処理で、まとめて{automatic ? '自動で登録します。' : '金額の入力をお願いします。'}</p>
           </div>
         )}
-        <Memo memo={memo} change={(next) => edit(() => ({ memo: next }))} />
+        {preview?.overlap && (
+          <div className="notice">
+            <b>「{terms.title.trim()}」という定期支払いが、もうあります</b>
+            <p>{monthName(preview.overlap)}から重なります。足すと、両方で扱います。</p>
+          </div>
+        )}
       </fieldset>
       {calculation.remote.state === 'failed' && (
         <div className="failed" role="alert">
@@ -227,6 +231,7 @@ function RuleForm(props: {
       )}
       <p className="note">
         足した後で、ここで決めた内容は変えられません。変えたいときは、終了してから新しく足します。
+        同じ費用をほかの定期支払いでも扱っているなら、月が重ならないようにしてください。
       </p>
       <Submit
         stage={stage}
@@ -325,7 +330,10 @@ export function EndRulePage({ rule }: { rule: string }) {
               </>
             )}
           </div>
-          <p className="note">終了は取り消せません。続けたくなったら、新しく足します。</p>
+          <p className="note">
+            終了は取り消せません。続けたくなったら、
+            {latest.registered.length === 0 && `${fullName(latest.following)}から`}新しく足します。
+          </p>
         </fieldset>
         <Submit
           stage={stage}
