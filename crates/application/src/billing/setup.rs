@@ -122,13 +122,12 @@ where
     };
     let made = find(store, no).await?;
     let members = store.members_version().await?;
-    // 作った後に会計メンバーが変わると、同じ入力でも計算し直せない。比べられるときだけ確かめる。
-    let differs = check(&creating.input, &members).is_ok_and(|terms| {
-        terms.kind() != made.terms.kind()
-            || terms.schedule() != made.terms.schedule()
-            || written(&terms) != written(&made.terms)
+    let same = check(&creating.input, &members).is_ok_and(|terms| {
+        terms.kind() == made.terms.kind()
+            && terms.schedule() == made.terms.schedule()
+            && written(&terms) == written(&made.terms)
     });
-    if differs {
+    if !same {
         return Err(FormError::AlreadySubmitted.into());
     }
     // 送れなかった投稿は、あとで自動で送り直す。

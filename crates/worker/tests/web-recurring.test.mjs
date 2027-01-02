@@ -196,7 +196,8 @@ test('定期支払いを足すと、Discord に知らせ、送り直しても1�
   assert.deepEqual([one.rule, two.rule], ['3', '3']);
   assert.deepEqual(await ask(NEW, 200, request), {rule: '3', posted: true});
   assert.equal(f.posts.length, posts + 1);
-  assert.equal(await ask(NEW, 409, {...request, input: {...request.input, interval: '2'}}), 'alreadyUsed');
+  for(const interval of ['2', '0'])
+    assert.equal(await ask(NEW, 409, {...request, input: {...request.input, interval}}), 'alreadyUsed');
   assert.equal(await count(f, 'billing_rules'), 3);
   const rule = await ask('/api/recurring/rule?rule=3');
   assert.deepEqual([rule.title, rule.terms.automatic, rule.first.day, rule.ending], ['水道代', false, `${last}-05`, null]);
