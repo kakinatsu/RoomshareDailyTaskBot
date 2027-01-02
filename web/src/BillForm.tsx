@@ -85,6 +85,7 @@ export function BillForm(props: {
                 <button
                   type="button"
                   className="plain"
+                  disabled={changed}
                   onClick={() =>
                     edit(({ terms: { amount } }) => {
                       const settings = billFieldsOf(latest);

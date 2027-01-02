@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import test from 'node:test';
 import {actor, button, envelope, fixture, guild, owned} from './billing-worker-fixture.mjs';
+import {messageText} from './worker-fixture.mjs';
 import {browser} from './web-browser.mjs';
 
 const yen = (whole, sign = 'plus') => ({sign, whole: String(whole), fraction: null});
@@ -69,7 +70,7 @@ test('金額を入れて変動型の回を登録すると、登録依頼の投�
 });
 
 test('定時の処理より先に登録・請求なしにした回を、定時の処理は重ねて扱わない', async t => {
-  const {f, ask, cron, open, last, now} = await site(t);
+  const {f, act, ask, cron, open, last, now} = await site(t);
   // まだ一度も定時の処理をしていないので、今月の回は、予定日の前と同じ扱いになる。
   const fixed = (await open(1, now)).entry;
   assert.deepEqual([fixed.canRegister, fixed.canSkip], [false, true], '固定型は、先に登録できない');
@@ -77,6 +78,13 @@ test('定時の処理より先に登録・請求なしにした回を、定時�
   assert.equal(await ask(REGISTER, 409, early), 'recordChanged');
   const skipped = await ask(SKIP, 200, skipping(fixed));
   assert.deepEqual([skipped.line.item.kind, skipped.posted], ['skip', true]);
+  // 請求なしにした固定型の回は、Discord の会計履歴からも開ける。
+  const menu = (await act('v1:e:history:0')).components.flatMap(row => row.components).find(part => part.type === 3);
+  const choice = menu.options.find(({value}) => value.startsWith(`v1:b:occurrence:1:${now}`)).value;
+  const pick = envelope(3, {component_type: 3, custom_id: menu.custom_id, values: [choice]}, {message: owned});
+  const {screen} = await f.settled(pick);
+  assert.match(messageText(screen), /家賃/);
+  assert.match(messageText(screen), /請求なし/);
   await ask(REGISTER, 200, registering((await open(2, now)).entry, '3000'));
 
   const before = await count(f, 'ledger_events');
@@ -94,6 +102,7 @@ test('請求なしにした回と取り消した回を登録し直せ、固定�
   const skip = skipping((await open(2, last)).entry);
   const result = await ask(SKIP, 200, skip);
   assert.deepEqual(await ask(SKIP, 200, skip), result, '送り直しても1回だけ');
+  assert.equal(await ask(SKIP, 409, {...skip, seen: (await open(2, now)).entry.seen}), 'alreadyUsed', '別の回には使えない');
   assert.equal(await count(f, 'billing_skips'), 1);
   const again = (await open(2, last)).entry;
   assert.equal(again.canSkip, false);
@@ -114,6 +123,10 @@ test('請求なしにした回と取り消した回を登録し直せ、固定�
   assert.equal(status.kind, 'registered');
   assert.equal(status.record, registered.line.item.record);
   assert.deepEqual(occurrences.map(o => o.months.first), [now, last]);
+  // 先に請求なしにした回は、次の予定として出さない。
+  const upcoming = (await ask('/api/recurring/rule?rule=1')).next.months.first;
+  await ask(SKIP, 200, skipping((await open(1, upcoming)).entry));
+  assert.notEqual((await ask('/api/recurring/rule?rule=1')).next.months.first, upcoming);
   // 登録し直した立替は、Discord からも訂正できる。
   const {screen} = await f.fill(await act(`v1:r:change:${status.record}:correct`), {amount: '1300'});
   await act(button(screen, 'この内容で訂正'));

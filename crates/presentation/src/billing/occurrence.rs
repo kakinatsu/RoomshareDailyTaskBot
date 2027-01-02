@@ -195,7 +195,8 @@ pub fn occurrence_detail(
             &BrowseRoute::detail(record, RecordDetailView::Top).custom_id(),
         ));
     }
-    let skip = if state.allows_skip() {
+    // 固定型の回を請求なしにする操作は、Discord にはない。
+    let skip = if rule.terms.kind() == BillingKind::Variable && state.allows_skip() {
         vec![danger_button(
             ja!("billing.skip"),
             &BillingRoute::Skip(o.rule, o.month, SkipSource::Detail).custom_id(),
