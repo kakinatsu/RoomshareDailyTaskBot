@@ -1,8 +1,9 @@
 import type {
   CancelExpense,
   CorrectExpense,
+  CreateRule,
+  EndRule,
   NotRecorded,
-  Recorded,
   RegisterBill,
   RegisterExpense,
   SkipBill,
@@ -14,21 +15,23 @@ export type Request =
   | { path: '/api/expense/correct'; body: CorrectExpense }
   | { path: '/api/expense/cancel'; body: CancelExpense }
   | { path: '/api/recurring/register'; body: RegisterBill }
-  | { path: '/api/recurring/skip'; body: SkipBill };
+  | { path: '/api/recurring/skip'; body: SkipBill }
+  | { path: '/api/recurring/new'; body: CreateRule }
+  | { path: '/api/recurring/end'; body: EndRule };
 
 export type Outcome =
-  | { state: 'recorded'; result: Recorded }
+  | { state: 'recorded'; result: unknown }
   /** 記録していない。 */
   | { state: 'refused'; reason: NotRecorded }
   | { state: 'loggedOut' }
   /** 通信が切れたか、サーバーが応えられず、記録できたか分からない。 */
   | { state: 'unknown' };
 
-/** 立替を登録・訂正・取消するか、定期支払いの回を請求なしにする。同じ `operation` で送り直しても、1回だけ記録する。 */
+/** 要求を送る。同じ `operation` で送り直しても、1回だけ記録する。 */
 export async function submit({ path, body }: Request, send: typeof fetch): Promise<Outcome> {
   try {
     const response = await send(path, { method: 'POST', body: JSON.stringify(body) });
-    if (response.status === 200) return { state: 'recorded', result: (await response.json()) as Recorded };
+    if (response.status === 200) return { state: 'recorded', result: await response.json() };
     if (response.status === 409) return { state: 'refused', reason: (await response.json()) as NotRecorded };
     return { state: response.status === 401 ? 'loggedOut' : 'unknown' };
   } catch {

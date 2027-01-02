@@ -1,5 +1,5 @@
 import type { Menu } from './api-types.ts';
-import { entryAddress, EntryKeeper, NEW_EXPENSE } from './entry.tsx';
+import { entryAddress, EntryKeeper, NEW_EXPENSE, NEW_RULE } from './entry.tsx';
 import { LedgerPage } from './LedgerPage.tsx';
 import { RecurringPage } from './RecurringPage.tsx';
 import { useRemote } from './remote.ts';
@@ -8,7 +8,7 @@ import { TasksPage } from './TasksPage.tsx';
 
 const PAGES = [
   { path: '/', name: '台帳', under: ['/record', '/settlement', NEW_EXPENSE, '/expense/correct', '/expense/cancel'] },
-  { path: '/recurring', name: '定期支払い', under: [] },
+  { path: '/recurring', name: '定期支払い', under: [NEW_RULE, '/recurring/end'] },
   { path: '/tasks', name: 'タスク', under: ['/tasks/finished'] },
 ] as const;
 

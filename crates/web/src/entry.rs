@@ -132,6 +132,12 @@ pub enum InputProblem {
     Memo,
     /// 訂正で、変えたところがない。
     Unchanged,
+    /// 何か月ごとか。
+    Interval,
+    /// 定期支払いの、最初の回の対象の月。
+    FirstMonth,
+    /// 定期支払いの、最初の予定日。
+    FirstDay,
 }
 
 /// 前に登録した立替。
@@ -238,7 +244,7 @@ pub enum NotRecorded {
     Input,
     /// 見ていた間に、会計メンバーが変わった。
     MembersChanged,
-    /// 見ていた間に、対象の立替か定期支払いの回が変わったか、立替が精算に入った。
+    /// 見ていた間に、対象の立替か定期支払いが変わったか、立替が精算に入った。
     RecordChanged,
     /// 同じ操作で、別の内容がもう記録されている。
     AlreadyUsed,
@@ -270,13 +276,13 @@ impl NotRecorded {
                 | BotError::PermissionsUnavailable,
             ) => Some(Self::PostingUnknown),
             AppError::Storage(StorageError::Conflict) => Some(Self::Busy),
+            AppError::Billing(error) => Some(Self::of_billing(error)),
             AppError::IdUnavailable
             | AppError::Storage(_)
             | AppError::Draft(_)
             | AppError::Confirmation(_)
             | AppError::Form(_)
             | AppError::Settlement(_)
-            | AppError::Billing(_)
             | AppError::Members(_)
             | AppError::InteractionUnavailable => None,
         }
@@ -469,7 +475,7 @@ pub(crate) fn calculation(
     form: &ExpenseForm,
     now: &[BalanceRow],
     replaced: impl Fn(&MemberId) -> ExactAmount,
-    checked: AppResult<Preview>,
+    checked: AppResult<impl Sized>,
 ) -> AppResult<ExpensePreview> {
     let known = |id: &MemberId| now.iter().any(|row| row.member.id() == id);
     // 件名などがまだでも、額と人が決まっていれば計算を見せる。

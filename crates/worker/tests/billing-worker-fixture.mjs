@@ -64,7 +64,7 @@ async function fixture(t,bindings={}) {
       if(url.pathname===`/api/v10/channels/${accounting}`) return new MockResponse(JSON.stringify({type:0,guild_id:guild,permission_overwrites:[]}));
       if(url.pathname===`/api/v10/guilds/${guild}/members/${app}`) return new MockResponse(JSON.stringify({user:{id:app},roles:[]}));
       if(url.pathname.startsWith(`/api/v10/guilds/${guild}/members/`) && profiles.has(url.pathname.split('/').at(-1))) return new MockResponse(JSON.stringify(profiles.get(url.pathname.split('/').at(-1))));
-      if(url.pathname===`/api/v10/guilds/${guild}/roles`) return new MockResponse(JSON.stringify([{id:guild,permissions:bindings.DENY_POST?'0':'68608'}]));
+      if(url.pathname===`/api/v10/guilds/${guild}/roles`) return new MockResponse(JSON.stringify([{id:guild,permissions:fault.rolePermissions??(bindings.DENY_POST?'0':'68608')}]));
       return new MockResponse('{}',{status:404});
     }
   }));

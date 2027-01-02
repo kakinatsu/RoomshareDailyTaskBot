@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
-import type { ExpenseInput, ExpenseToChange, NotRecorded, Recorded, Split, TermsInput } from './api-types.ts';
+import type { Candidate, ExpenseInput, ExpenseToChange, NotRecorded, Recorded, Split, TermsInput } from './api-types.ts';
 import { newOperation, nextOperation, type Request, submit } from './submit.ts';
 import { Login } from './remote.ts';
 
@@ -16,6 +16,9 @@ export function entryAddress({ pathname, search, searchParams }: URL): string {
 }
 
 export const cancellationOf = (record: string) => `/expense/cancel?${new URLSearchParams({ id: record })}`;
+
+export const NEW_RULE = '/recurring/new';
+export const endingOf = (rule: string) => `/recurring/end?${new URLSearchParams({ rule })}`;
 
 /** 金額と比率で分けるときに、一人ずつ打った値。分け方を変えて戻しても残す。 */
 type Values = Record<Exclude<Split, 'equal'>, Record<string, string>>;
@@ -52,6 +55,17 @@ export function withTerms({ values }: Pick<ExpenseFields, 'values'>, input: Term
   };
 }
 
+/** 打った内容のうち、件名・金額・支払った人・負担を、送る形にする。 */
+export function termsOf({ terms, sharing, values }: ExpenseFields, members: Candidate[]): TermsInput {
+  const { split } = terms;
+  return {
+    ...terms,
+    shares: members
+      .filter(({ member }) => sharing.includes(member))
+      .map(({ member }) => ({ member, value: split === 'equal' ? '' : (values[split][member] ?? '') })),
+  };
+}
+
 export type Stage =
   | { state: 'editing'; refused: NotRecorded | null }
   | { state: 'sending' }
@@ -69,7 +83,7 @@ export interface Entry<F> {
 
 interface Kept {
   entries: Record<string, Entry<unknown>>;
-  recorded: Record<string, Recorded>;
+  recorded: Record<string, unknown>;
   /** 送った回数。結果が返るたびに増える。 */
   sent: number;
 }
@@ -94,8 +108,8 @@ function useKeeper(): Keeper {
 
 export const useSent = () => useKeeper().kept.sent;
 
-/** 画面 `address` の入力。1つの画面の入力は、いつも同じ型 `F` で使う。 */
-export function useEntry<F>(address: string) {
+/** 画面 `address` の入力と結果。1つの画面では、いつも同じ型 `F` と `R` で使う。 */
+export function useEntry<F, R = Recorded>(address: string) {
   const { kept, change, send, close, discard } = useKeeper();
   const actions = useMemo(() => {
     const begin = (fields: F): Entry<F> => ({
@@ -123,7 +137,7 @@ export function useEntry<F>(address: string) {
   return {
     entry: (kept.entries[address] as Entry<F> | undefined) ?? null,
     /** 最後に記録できたもの。 */
-    recorded: kept.recorded[address] ?? null,
+    recorded: (kept.recorded[address] as R | undefined) ?? null,
     sent: kept.sent,
     ...actions,
   };

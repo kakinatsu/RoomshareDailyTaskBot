@@ -1,10 +1,10 @@
 //! Workers の要求と応答を、Web の窓口の型につなぐ。
-use crate::discord::billing_delivery::deliver_requests;
+use crate::discord::billing_delivery::{deliver_endings, deliver_requests, deliver_rules};
 use crate::discord::member_http::Directory;
 use crate::discord::{client, record_delivery::deliver_record};
 use crate::wiring::AccountingStore;
 use crate::{clock, configuration::var, random, wiring};
-use roomshare_application::billing::delivery::BillingRequestPublisher;
+use roomshare_application::billing::delivery::{BillingRequestPublisher, BillingRulePublisher};
 use roomshare_application::error::{invalid_data, AppError};
 use roomshare_application::ids::GuildId;
 use roomshare_application::login::LoginKey;
@@ -13,7 +13,7 @@ use roomshare_application::record::delivery::RecordPublisher;
 use roomshare_application::record::AppResult;
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::time::Timestamp;
-use roomshare_presentation::error::Text;
+use roomshare_presentation::error::{Problem, Text};
 use roomshare_web::{Incoming, Reply, Sources};
 use worker::{console_log, Env, Method, Request, Response, Result};
 
@@ -133,20 +133,31 @@ impl<S: AccountingStore> RecordPublisher for Publisher<'_, S> {
     async fn publish(&self, record: &RecordKey) -> AppResult<()> {
         deliver_record(&self.store, self.guild, record, self.env, Occasion::Asked)
             .await
-            .map_err(|problem| {
-                console_log!("web post failed: {}", problem.text());
-                invalid_data()
-            })
+            .map_err(unsent)
     }
+}
+
+/// 送れなかったことを残し、操作は止めない。
+fn unsent(problem: Problem) -> AppError {
+    console_log!("web post failed: {}", problem.text());
+    invalid_data()
 }
 
 impl<S: AccountingStore> BillingRequestPublisher for Publisher<'_, S> {
     async fn update_requests(&self) -> AppResult<()> {
-        deliver_requests(&self.store, self.env)
-            .await
-            .map_err(|problem| {
-                console_log!("web post failed: {}", problem.text());
-                invalid_data()
-            })
+        let sent = deliver_requests(&self.store, self.env).await;
+        sent.map_err(unsent)
+    }
+}
+
+impl<S: AccountingStore> BillingRulePublisher for Publisher<'_, S> {
+    async fn publish_rules(&self) -> AppResult<()> {
+        let sent = deliver_rules(&self.store, self.env).await;
+        sent.map_err(unsent)
+    }
+
+    async fn publish_endings(&self) -> AppResult<()> {
+        let sent = deliver_endings(&self.store, self.guild, self.env).await;
+        sent.map_err(unsent)
     }
 }
