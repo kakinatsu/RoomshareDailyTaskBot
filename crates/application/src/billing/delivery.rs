@@ -86,3 +86,10 @@ pub trait BillingRequestStore {
 pub trait BillingRequestPublisher {
     async fn update_requests(&self) -> AppResult<()>;
 }
+
+/// 定期支払いを作ったことと終了したことを公開する。
+#[expect(async_fn_in_trait, reason = "保存先の非同期処理に Send を要求しない")]
+pub trait BillingRulePublisher {
+    async fn publish_rules(&self) -> AppResult<()>;
+    async fn publish_endings(&self) -> AppResult<()>;
+}

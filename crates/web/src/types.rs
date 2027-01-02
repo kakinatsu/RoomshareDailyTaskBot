@@ -15,6 +15,9 @@ use crate::recurring::{
     Cell, Column, LastTime, OccurrenceDetail, OccurrenceStatus, Planned, RecurringRow,
     RecurringTable, RuleDetail, SkipStep, TermShare, Terms, WaitingBill,
 };
+use crate::setup::{
+    CreateRule, EndRule, Left, NewRule, RuleInput, RulePreview, RuleSaved, RuleToEnd,
+};
 use crate::tasks::{
     Deadline, DeadlineNearness, Done, FinishedMonth, FinishedTask, Menu, OpenTask, TaskBoard,
     TaskChange, TaskDetail, TaskStanding, TaskStep, TaskStepAction,
@@ -45,7 +48,7 @@ fn 画面の型は_この窓口の型と同じ() {
             TaskStanding, TaskStep, TaskStepAction, TaskChange, ExpenseInput, TermsInput,
             ShareInput, NewExpense, Candidate, ExpensePreview, PreviewRow, Rest, InputProblem,
             PastExpense, RegisterExpense, ExpenseToChange, SeenExpense, BalanceChange,
-            CorrectionToPreview, CorrectExpense, CancelExpense, BillEntry, SeenBill, BillToPreview, RegisterBill, SkipBill, Recorded, NotRecorded,
+            CorrectionToPreview, CorrectExpense, CancelExpense, BillEntry, SeenBill, BillToPreview, RegisterBill, SkipBill, RuleInput, NewRule, RulePreview, CreateRule, Left, RuleToEnd, EndRule, RuleSaved, Recorded, NotRecorded,
         )
     );
     if std::env::var_os("UPDATE_TYPES").is_some() {

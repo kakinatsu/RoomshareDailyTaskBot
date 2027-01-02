@@ -162,6 +162,11 @@ button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink) !
 .extras { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; }
 .extras label { flex: 1 1 100%; }
 .extras .plain { align-self: center; }
+.schedule { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.choose { display: flex; flex-direction: column; gap: 6px; }
+.choose select { font-size: 16px; font-weight: 400; }
+.effects { display: flex; flex-direction: column; gap: 8px; }
+.effects[aria-busy="true"] { color: var(--quiet); }
 .day { display: flex; align-items: center; gap: 8px; }
 .submit {
   position: sticky;

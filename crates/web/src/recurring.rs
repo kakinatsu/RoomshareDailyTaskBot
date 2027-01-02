@@ -167,6 +167,18 @@ pub struct TermShare {
     pub ratio: Option<String>,
 }
 
+impl Planned {
+    pub(crate) fn of(occurrence: ScheduledOccurrence) -> Option<Self> {
+        Some(Self {
+            months: Months {
+                first: occurrence.month.to_string(),
+                last: occurrence.last_month.to_string(),
+            },
+            day: day(occurrence.at).ok()?,
+        })
+    }
+}
+
 fn number(plan: &Plan) -> String {
     plan.rule.no.get().to_string()
 }
@@ -425,12 +437,7 @@ pub(crate) fn rule(
     };
     let names = Names::new(people, parties(plan, &people.members)?, []);
     let schedule = plan.rule.terms.schedule();
-    let planned = |occurrence: ScheduledOccurrence| -> AppResult<_> {
-        Ok(Planned {
-            months: months_of(plan, occurrence.month)?,
-            day: day(occurrence.at)?,
-        })
-    };
+    let planned = |one: ScheduledOccurrence| Planned::of(one).ok_or_else(invalid_data);
     let first = schedule
         .occurrence(schedule.first_month)
         .map_err(|_| invalid_data())?;

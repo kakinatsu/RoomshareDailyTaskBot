@@ -52,8 +52,8 @@ export function Submit(props: {
   stage: Stage;
   verb: string;
   ready: boolean;
-  /** まだ確定できない理由。 */
-  problem: string | null | undefined;
+  /** まだ確定できない理由か、確定する前に知っておくこと。 */
+  problem: string | false | null | undefined;
   confirm: () => void;
   retry: (request: Request) => void;
 }) {
@@ -93,8 +93,8 @@ export function Unconfirmed(props: {
   );
 }
 
-export function Result(props: { title: string; recorded: Recorded; children?: ReactNode }) {
-  const { title, recorded, children } = props;
+/** 確定できたことと、Discord に投稿できたか。 */
+export function Done({ title, posted, children }: { title: string; posted: boolean; children: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -103,15 +103,24 @@ export function Result(props: { title: string; recorded: Recorded; children?: Re
   return (
     <article className="detail">
       <h1 ref={heading} tabIndex={-1}>{title}</h1>
-      {!recorded.posted && (
+      {!posted && (
         <div className="notice">
           <b>Discord への投稿は、まだです</b>
           <p>あとで自動で送り直します。もう一度操作する必要はありません。</p>
         </div>
       )}
+      {children}
+    </article>
+  );
+}
+
+export function Result(props: { title: string; recorded: Recorded; children?: ReactNode }) {
+  const { title, recorded, children } = props;
+  return (
+    <Done title={title} posted={recorded.posted}>
       <LedgerRow line={recorded.line} />
       <Balances balances={recorded.balances} />
       {children}
-    </article>
+    </Done>
   );
 }

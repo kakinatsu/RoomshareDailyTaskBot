@@ -4,14 +4,19 @@
     clippy::arithmetic_side_effects,
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
-use roomshare_application::billing::delivery::BillingRequestPublisher;
+use roomshare_application::billing::delivery::{
+    BillingPostOutcome, BillingPostStore, BillingRequestPublisher, BillingRulePublisher,
+};
 use roomshare_application::billing::entry::{SkipStore, Skipping, Target};
-use roomshare_application::billing::{BillingRule, BillingSkip};
+use roomshare_application::billing::setup::{Ending, NewRule, SetupStore};
+use roomshare_application::billing::{BillingEndingPost, BillingRule, BillingSkip};
 use roomshare_application::error::{AppError, StorageError};
 use roomshare_application::ids::{ConfirmationId, SessionId};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins};
 use roomshare_application::member::{MemberDirectory, ProfileUnavailable};
+use roomshare_application::post::{Claim, PostState};
+use roomshare_application::record::delivery::PostOutcome;
 use roomshare_application::record::delivery::RecordPublisher;
 use roomshare_application::record::entry::{EntryStore, MembersVersion, Premise};
 use roomshare_application::record::query::AccountingReadStore;
@@ -143,7 +148,63 @@ impl SkipStore for EmptyBook {
     }
 }
 
+impl SetupStore for EmptyBook {
+    async fn rule_made_by(&self, _: &SessionId) -> AppResult<Option<BillingRuleNo>> {
+        Ok(None)
+    }
+    async fn add_rule(&self, _: NewRule<'_>) -> AppResult<Option<BillingRuleNo>> {
+        Ok(None)
+    }
+    async fn rule_ended_by(
+        &self,
+        _: &SessionId,
+    ) -> AppResult<Option<(BillingRuleNo, BillingMonth)>> {
+        Ok(None)
+    }
+    async fn close_rule(&self, _: &Ending, _: Timestamp) -> AppResult<bool> {
+        Ok(false)
+    }
+}
+
+impl BillingPostStore for EmptyBook {
+    async fn unsent_billing_posts(&self) -> AppResult<Vec<(BillingRuleNo, PostState)>> {
+        Ok(vec![])
+    }
+    async fn claim_billing_post(&self, _: BillingRuleNo, _: &Claim) -> AppResult<bool> {
+        Ok(false)
+    }
+    async fn billing_post_delivered(
+        &self,
+        _: BillingRuleNo,
+        _: BillingPostOutcome,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+    async fn unsent_billing_ending_posts(&self) -> AppResult<Vec<(BillingEndingPost, PostState)>> {
+        Ok(vec![])
+    }
+    async fn claim_billing_ending_post(&self, _: BillingRuleNo, _: &Claim) -> AppResult<bool> {
+        Ok(false)
+    }
+    async fn billing_ending_post_delivered(
+        &self,
+        _: BillingRuleNo,
+        _: PostOutcome,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+}
+
 struct NoPosts;
+
+impl BillingRulePublisher for NoPosts {
+    async fn publish_rules(&self) -> AppResult<()> {
+        Ok(())
+    }
+    async fn publish_endings(&self) -> AppResult<()> {
+        Ok(())
+    }
+}
 
 impl BillingRequestPublisher for NoPosts {
     async fn update_requests(&self) -> AppResult<()> {

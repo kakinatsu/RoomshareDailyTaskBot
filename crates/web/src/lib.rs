@@ -13,6 +13,7 @@ mod cookie;
 pub mod entry;
 pub mod ledger;
 pub mod recurring;
+pub mod setup;
 pub mod tasks;
 #[cfg(test)]
 mod types;
@@ -20,8 +21,9 @@ pub mod value;
 
 use bill::{BillToPreview, RegisterBill, SkipBill};
 use entry::{CancelExpense, CorrectExpense, CorrectionToPreview, NotRecorded, RegisterExpense};
-use roomshare_application::billing::delivery::BillingRequestPublisher;
+use roomshare_application::billing::delivery::{BillingRequestPublisher, BillingRulePublisher};
 use roomshare_application::billing::entry::{skip, SkipStore, Target};
+use roomshare_application::billing::setup::{create, end, SetupStore};
 use roomshare_application::billing::table::{Billings, Plan};
 use roomshare_application::error::{
     invalid_data, AppError, ChangeError, MembersError, StorageError,
@@ -43,6 +45,7 @@ use roomshare_domain::task::TaskId;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::{Actor, SettlementId};
 use serde::Serialize;
+use setup::{CreateRule, EndRule, RuleInput};
 use value::People;
 
 /// タスクの画面に、はじめから出す終わったものの数。
@@ -118,10 +121,10 @@ pub struct Sources<A, T, D, P> {
 /// `sources` は、確かめた操作者のために保存先を開く。
 pub async fn respond<
     S: LoginStore,
-    A: AccountingReadStore + SkipStore,
+    A: SkipStore + SetupStore,
     T: TaskReadStore,
     D: MemberDirectory,
-    P: RecordPublisher<Error = AppError> + BillingRequestPublisher,
+    P: RecordPublisher<Error = AppError> + BillingRequestPublisher + BillingRulePublisher,
 >(
     request: Incoming<'_>,
     logins: &Logins<S>,
@@ -136,10 +139,10 @@ pub async fn respond<
 
 async fn answer<
     S: LoginStore,
-    A: AccountingReadStore + SkipStore,
+    A: SkipStore + SetupStore,
     T: TaskReadStore,
     D: MemberDirectory,
-    P: RecordPublisher<Error = AppError> + BillingRequestPublisher,
+    P: RecordPublisher<Error = AppError> + BillingRequestPublisher + BillingRulePublisher,
 >(
     request: Incoming<'_>,
     logins: &Logins<S>,
@@ -173,10 +176,10 @@ async fn answer<
 
 /// ログイン中の人の要求。
 async fn operate<
-    A: AccountingReadStore + SkipStore,
+    A: SkipStore + SetupStore,
     T: TaskReadStore,
     D: MemberDirectory,
-    P: RecordPublisher<Error = AppError> + BillingRequestPublisher,
+    P: RecordPublisher<Error = AppError> + BillingRequestPublisher + BillingRulePublisher,
 >(
     request: Incoming<'_>,
     now: Timestamp,
@@ -205,6 +208,80 @@ async fn operate<
             match book.overview.record(&key) {
                 Some(record) => found(&ledger::record(&book.overview, record, &book.people)?),
                 None => Ok(Reply::NotFound),
+            }
+        }
+        (Method::Get, "/api/recurring/new") => {
+            let sources = sources()?;
+            let current = sources.accounting.members_version().await?;
+            found(&setup::start(current, sources.actor, now)?)
+        }
+        (Method::Post, "/api/recurring/new/preview") => {
+            let Ok(input) = serde_json::from_str::<RuleInput>(request.body) else {
+                return Ok(Reply::BadRequest);
+            };
+            let store = sources()?.accounting;
+            let members = store.members_version().await?;
+            let rules = store.billing_rules().await?;
+            found(&input.preview(&members, &balances(&store).await?, &rules, now)?)
+        }
+        (Method::Post, "/api/recurring/new") => {
+            let request: Option<CreateRule> = serde_json::from_str(request.body).ok();
+            let Some(creating) = request.and_then(|request| request.creating()) else {
+                return Ok(Reply::BadRequest);
+            };
+            let Sources {
+                accounting,
+                publisher,
+                ..
+            } = sources()?;
+            match create(&accounting, &publisher, &creating, now).await {
+                Ok(no) => {
+                    let unsent = accounting.unsent_billing_posts().await?;
+                    let posted = unsent.iter().all(|(unsent, _)| *unsent != no);
+                    found(&setup::saved(no, posted))
+                }
+                Err(error) => refused(error),
+            }
+        }
+        (Method::Get, "/api/recurring/end") => {
+            let Some(rule) = rule(request.query) else {
+                return Ok(Reply::NotFound);
+            };
+            let last = match value(request.query, "last") {
+                None => None,
+                Some(_) => match month_of(request.query, "last") {
+                    Some(last) => Some(last),
+                    None => return Ok(Reply::NotFound),
+                },
+            };
+            let sources = sources()?;
+            let mut book = Book::read(&sources, now).await?;
+            if let Some(plan) = book.plans.iter_mut().find(|plan| plan.rule.no == rule) {
+                plan.existing = sources.accounting.billing_months(rule).await?;
+            }
+            let billings = book.billings();
+            let Some(plan) = billings.plan(rule) else {
+                return Ok(Reply::NotFound);
+            };
+            found_or_missing(setup::to_end(&billings, plan, last)?.as_ref())
+        }
+        (Method::Post, "/api/recurring/end") => {
+            let request: Option<EndRule> = serde_json::from_str(request.body).ok();
+            let Some(ending) = request.and_then(|request| request.ending()) else {
+                return Ok(Reply::BadRequest);
+            };
+            let Sources {
+                accounting,
+                publisher,
+                ..
+            } = sources()?;
+            match end(&accounting, &publisher, &ending, now).await {
+                Ok(()) => {
+                    let unsent = accounting.unsent_billing_ending_posts().await?;
+                    let posted = unsent.iter().all(|(post, _)| post.rule != ending.rule);
+                    found(&setup::saved(ending.rule, posted))
+                }
+                Err(error) => refused(error),
             }
         }
         (Method::Get, "/api/expense/new") => {
@@ -393,10 +470,10 @@ async fn operate<
 
 /// 立替への操作を1回だけ記録し、結果を返す。`None` は、要求が読めなかった。
 async fn submitted<
-    A: AccountingReadStore + SkipStore,
+    A: SkipStore + SetupStore,
     T,
     D: MemberDirectory,
-    P: RecordPublisher<Error = AppError> + BillingRequestPublisher,
+    P: RecordPublisher<Error = AppError> + BillingRequestPublisher + BillingRulePublisher,
 >(
     submission: Option<Submission>,
     sources: impl FnOnce() -> AppResult<Sources<A, T, D, P>>,
@@ -529,5 +606,9 @@ fn rule(query: &str) -> Option<BillingRuleNo> {
 }
 
 fn month(query: &str) -> Option<BillingMonth> {
-    BillingMonth::parse(&value(query, "month")?).ok()
+    month_of(query, "month")
+}
+
+fn month_of(query: &str, name: &str) -> Option<BillingMonth> {
+    BillingMonth::parse(&value(query, name)?).ok()
 }

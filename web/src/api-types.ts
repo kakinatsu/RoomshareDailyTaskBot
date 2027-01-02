@@ -325,7 +325,7 @@ amount: Amount,
  */
 last: string | null, };
 
-export type InputProblem = "title" | "amount" | "payer" | "participants" | "ratios" | "amounts" | "mismatch" | "day" | "memo" | "unchanged";
+export type InputProblem = "title" | "amount" | "payer" | "participants" | "ratios" | "amounts" | "mismatch" | "day" | "memo" | "unchanged" | "interval" | "firstMonth" | "firstDay";
 
 export type PastExpense = { line: Line, terms: TermsInput, };
 
@@ -404,6 +404,98 @@ export type SkipBill = {
  * [`crate::entry::RegisterExpense`] と同じ、操作の ID。
  */
 operation: string, seen: SeenBill, };
+
+export type RuleInput = { 
+/**
+ * 予定日に自動で登録するか。しなければ、毎回金額を入れる。
+ */
+automatic: boolean, terms: TermsInput, 
+/**
+ * 何か月ごとか。
+ */
+interval: string, 
+/**
+ * 最初の回の対象の月（`YYYY-MM`）。
+ */
+firstMonth: string, 
+/**
+ * 最初の回の予定日（`YYYY-MM-DD`）。
+ */
+firstDay: string, };
+
+export type NewRule = { 
+/**
+ * 会計メンバーの版。作るときに、そのまま送り返す。
+ */
+membersVersion: number, members: Array<Candidate>, input: RuleInput, };
+
+export type RulePreview = { expense: ExpensePreview, 
+/**
+ * はじめの3回。まだ決まらなければ空。
+ */
+planned: Array<Planned>, 
+/**
+ * 最初の予定日が先月以前のとき、作るとまとめて処理する回の数。
+ */
+late: number | null, 
+/**
+ * 同じ件名の定期支払いと重なる、最初の月。
+ */
+overlap: string | null, 
+/**
+ * 作れない理由。最初に見つかった1つ。
+ */
+problem: InputProblem | null, };
+
+export type CreateRule = { 
+/**
+ * [`crate::entry::RegisterExpense`] と同じ、操作の ID。
+ */
+operation: string, membersVersion: number, input: RuleInput, 
+/**
+ * [`RulePreview::late`] を示したか。
+ */
+warned: boolean, };
+
+export type Left = { months: Months, record: string, amount: Amount, };
+
+export type RuleToEnd = { title: string, 
+/**
+ * 最後にできる回。古い順。
+ */
+choices: Array<Months>, 
+/**
+ * 選んでいる回。
+ */
+last: Months, 
+/**
+ * 選んだ回より後に、もう登録してある立替。新しい順。
+ */
+registered: Array<Left>, 
+/**
+ * 選んだ回より後で、金額を待っている回。終了すると登録できなくなる。
+ */
+waiting: Array<Months>, 
+/**
+ * 選んだ回の次の回。
+ */
+following: Months, };
+
+export type EndRule = { 
+/**
+ * [`crate::entry::RegisterExpense`] と同じ、操作の ID。
+ */
+operation: string, rule: string, 
+/**
+ * 最後に扱う回の、最初の月。
+ */
+last: string, };
+
+export type RuleSaved = { rule: string, 
+/**
+ * Discord に投稿できたか。できていなければ、あとで自動で送り直す。
+ */
+posted: boolean, };
 
 export type Recorded = { line: Line, 
 /**

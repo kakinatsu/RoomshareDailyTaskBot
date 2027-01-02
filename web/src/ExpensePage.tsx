@@ -12,7 +12,7 @@ import type {
   Split,
   TermsInput,
 } from './api-types.ts';
-import { correctionOf, type Entry, type ExpenseFields, fieldsOf, NEW_EXPENSE, useEntry, withTerms } from './entry.tsx';
+import { correctionOf, type Entry, type ExpenseFields, fieldsOf, NEW_EXPENSE, termsOf, useEntry, withTerms } from './entry.tsx';
 import { digits, grouped, longDay, shortDay, SPLITS, yen } from './format.ts';
 import { Loaded, useSettled } from './LedgerPage.tsx';
 import { Differences, words } from './RecordView.tsx';
@@ -91,6 +91,7 @@ export function CorrectionPage({ id }: { id: string }) {
   return (
     <article className="detail">
       <h1>立替を訂正</h1>
+      {!entry.fields.whole && <p>{entry.fields.terms.title}</p>}
       {latest.seen.settled && <SettledNote />}
       {changed && origin && (
         <Notice title="この立替は、入力している間に変わりました">
@@ -112,6 +113,7 @@ export function CorrectionPage({ id }: { id: string }) {
         members={latest.members}
         today={latest.today}
         kind="correction"
+        parts={entry.fields.whole ? 'all' : 'amount'}
         verb="訂正"
         blocked={changed}
         fixedDay={latest.recurring}
@@ -120,7 +122,13 @@ export function CorrectionPage({ id }: { id: string }) {
           path: '/api/expense/correct',
           body: { operation: entry.operation, seen: latest.seen, input, reason: entry.fields.reason },
         })}
-      />
+      >
+        {!entry.fields.whole && (
+          <button type="button" className="plain" onClick={() => edit(() => ({ whole: true }))}>
+            金額のほかも変える
+          </button>
+        )}
+      </Form>
     </article>
   );
 }
@@ -176,18 +184,12 @@ export function Form(props: {
   const { address, entry, members, today, kind, parts = 'all', verb, stageVerb = verb } = props;
   const { blocked = false, fixedDay = false, previewed, request, sending, children } = props;
   const { sent, edit, send } = useEntry<ExpenseFields>(address);
-  const { terms, sharing, values, day, memo, reason } = entry.fields;
+  const { terms, sharing, day, memo, reason } = entry.fields;
   const { stage } = entry;
   const correcting = kind === 'correction';
   const whole = parts === 'all';
-  const { split } = terms;
   const input: ExpenseInput = {
-    terms: {
-      ...terms,
-      shares: members
-        .filter(({ member }) => sharing.includes(member))
-        .map(({ member }) => ({ member, value: split === 'equal' ? '' : (values[split][member] ?? '') })),
-    },
+    terms: termsOf(entry.fields, members),
     day,
     memo,
   };
@@ -200,9 +202,6 @@ export function Form(props: {
   const settled = calculated !== null && !calculated.stale && calculated.body === body;
 
   const change = (part: Partial<typeof terms>) => edit((now) => ({ terms: { ...now.terms, ...part } }));
-  const fill = (method: Exclude<Split, 'equal'>, member: string, value: string) =>
-    edit((now) => ({ values: { ...now.values, [method]: { ...now.values[method], [member]: value } } }));
-  const nameOf = (member: string) => members.find((one) => one.member === member)?.name ?? '';
 
   // 欄で Enter を押しただけでは確定しないよう、送信ボタン（type="submit"）は置かない。
   return (
@@ -229,56 +228,19 @@ export function Form(props: {
           </label>
         )}
         {preview?.difference && parts !== 'none' && <p role="status">{comparison(preview.difference)}</p>}
-        {whole && <div role="group" aria-labelledby="payer">
-          <span id="payer" className="label">支払った人</span>
-          <div className="choices">
-            {members.map(({ member, name }) => (
-              <button key={member} type="button" aria-pressed={terms.payer === member} onClick={() => change({ payer: member })}>
-                {name}
-              </button>
-            ))}
-          </div>
-        </div>}
-        <div role="group" aria-labelledby="shares">
-          <div className="between">
-            <span id="shares" className="label">負担</span>
-            {whole && <span role="group" aria-label="分け方" className="splits">
-              {(['equal', 'amounts', 'ratio'] as const).map((method) => (
-                <button key={method} type="button" aria-pressed={split === method} onClick={() => change({ split: method })}>
-                  {SPLITS[method]}
-                </button>
-              ))}
-            </span>}
-          </div>
-          <Shares
-            members={whole ? members : members.filter(({ member }) => sharing.includes(member) || terms.payer === member)}
-            locked={!whole}
-            split={split}
-            correcting={correcting}
-            sharing={sharing}
-            values={split === 'equal' ? {} : values[split]}
-            preview={preview}
-            settled={settled}
-            toggle={(member) =>
-              edit(({ sharing: now }) => ({
-                sharing: now.includes(member) ? now.filter((one) => one !== member) : [...now, member],
-              }))
-            }
-            fill={(member, value) => {
-              if (split !== 'equal') fill(split, member, value);
-            }}
-          />
-          {whole && split === 'amounts' && preview?.rest && (
-            <RestLine
-              rest={preview.rest}
-              nameOf={nameOf}
-              fill={(member, value) => fill('amounts', member, value)}
-            />
-          )}
-          <p className="note">
-            {correcting ? '貸し借りは、上が今の額、下が訂正した後の額です。' : '貸し借りは、登録した後の額です。'}
-            ＋は受け取る額、−は払う額です。</p>
-        </div>
+        {whole && <Payer members={members} payer={terms.payer} choose={(payer) => change({ payer })} />}
+        <Sharing
+          members={whole ? members : members.filter(({ member }) => sharing.includes(member) || terms.payer === member)}
+          fields={entry.fields}
+          splits={whole ? ALL_SPLITS : []}
+          columns={correcting ? 'changes' : 'balances'}
+          preview={preview}
+          settled={settled}
+          edit={edit}
+        >
+          {correcting ? '貸し借りは、上が今の額、下が訂正した後の額です。' : '貸し借りは、登録した後の額です。'}
+          ＋は受け取る額、−は払う額です。
+        </Sharing>
         {whole && (
           <div className="extras">
             {today !== null && (
@@ -327,7 +289,7 @@ function comparison(difference: Amount): string {
   return difference.sign === 'plus' ? `前回より${size}多い額です。` : `前回より${size}少ない額です。`;
 }
 
-const PROBLEMS: Record<InputProblem, string> = {
+export const PROBLEMS: Record<InputProblem, string> = {
   title: '件名を入れてください。',
   amount: '金額を、1円以上の整数で入れてください。',
   payer: '支払った人を選んでください。',
@@ -338,6 +300,9 @@ const PROBLEMS: Record<InputProblem, string> = {
   day: '立替日を入れてください。',
   memo: 'メモを短くしてください。',
   unchanged: '変えたところがありません。',
+  interval: '何か月ごとかを、1から12の整数で入れてください。',
+  firstMonth: '最初の回が何月分かを選んでください。',
+  firstDay: '最初の予定日を選んでください。',
 };
 
 function TitleAndAmount(props: {
@@ -417,13 +382,104 @@ function Past({ title, pick }: { title: string; pick: (terms: TermsInput) => voi
   );
 }
 
+const ALL_SPLITS: Split[] = ['equal', 'amounts', 'ratio'];
+
+export function Payer(props: {
+  label?: string;
+  members: Candidate[];
+  payer: string;
+  choose: (member: string) => void;
+}) {
+  const { label = '支払った人', members, payer, choose } = props;
+  return (
+    <div role="group" aria-labelledby="payer">
+      <span id="payer" className="label">{label}</span>
+      <div className="choices">
+        {members.map(({ member, name }) => (
+          <button key={member} type="button" aria-pressed={payer === member} onClick={() => choose(member)}>
+            {name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 負担の表に出す額。変える前と後の貸し借り、後の貸し借り、負担だけ、額なし。 */
+type Columns = 'changes' | 'balances' | 'shares' | 'none';
+
+/** 負担する人と分け方。`splits` が空なら、見るだけで変えられない。 */
+export function Sharing(props: {
+  members: Candidate[];
+  fields: ExpenseFields;
+  splits: Split[];
+  columns: Columns;
+  preview: ExpensePreview | undefined;
+  settled: boolean;
+  edit: (part: (now: ExpenseFields) => Partial<ExpenseFields>) => void;
+  /** 表の読み方。 */
+  children?: ReactNode;
+}) {
+  const { members, fields, splits, columns, preview, settled, edit, children } = props;
+  const { terms: { split }, sharing, values } = fields;
+  const locked = splits.length === 0;
+  const fill = (method: Exclude<Split, 'equal'>, member: string, value: string) =>
+    edit((now) => ({ values: { ...now.values, [method]: { ...now.values[method], [member]: value } } }));
+  return (
+    <div role="group" aria-labelledby="shares">
+      <div className="between">
+        <span id="shares" className="label">負担</span>
+        {!locked && (
+          <span role="group" aria-label="分け方" className="splits">
+            {splits.map((method) => (
+              <button
+                key={method}
+                type="button"
+                aria-pressed={split === method}
+                onClick={() => edit((now) => ({ terms: { ...now.terms, split: method } }))}
+              >
+                {SPLITS[method]}
+              </button>
+            ))}
+          </span>
+        )}
+      </div>
+      <Shares
+        members={members}
+        split={split}
+        locked={locked}
+        columns={columns}
+        sharing={sharing}
+        values={split === 'equal' ? {} : values[split]}
+        preview={preview}
+        settled={settled}
+        toggle={(member) =>
+          edit(({ sharing: now }) => ({
+            sharing: now.includes(member) ? now.filter((one) => one !== member) : [...now, member],
+          }))
+        }
+        fill={(member, value) => {
+          if (split !== 'equal') fill(split, member, value);
+        }}
+      />
+      {!locked && split === 'amounts' && preview?.rest && (
+        <RestLine
+          rest={preview.rest}
+          nameOf={(member) => members.find((one) => one.member === member)?.name ?? ''}
+          fill={(member, value) => fill('amounts', member, value)}
+        />
+      )}
+      {children && <p className="note">{children}</p>}
+    </div>
+  );
+}
+
 function Shares(props: {
   members: Candidate[];
   split: Split;
   /** 負担する人と分け方を変えられない。 */
   locked: boolean;
-  /** 訂正なら、今の貸し借りも並べる。 */
-  correcting: boolean;
+  columns: Columns;
   sharing: string[];
   values: Record<string, string>;
   preview: ExpensePreview | undefined;
@@ -431,16 +487,17 @@ function Shares(props: {
   toggle: (member: string) => void;
   fill: (member: string, value: string) => void;
 }) {
-  const { members, split, locked, correcting, sharing, values, preview, settled, toggle, fill } = props;
+  const { members, split, locked, columns, sharing, values, preview, settled, toggle, fill } = props;
   const ratio = split === 'ratio' && !locked;
+  const balances = columns === 'changes' || columns === 'balances';
   return (
     <table className={ratio ? 'shares wide' : 'shares'} aria-busy={!settled}>
       <thead>
         <tr>
           <th scope="col">負担する人</th>
           {ratio && <th scope="col">比率</th>}
-          <th scope="col">負担<wbr />（円）</th>
-          <th scope="col">貸し借り<wbr />（円）</th>
+          {columns !== 'none' && <th scope="col">負担<wbr />（円）</th>}
+          {balances && <th scope="col">貸し借り<wbr />（円）</th>}
         </tr>
       </thead>
       <tbody>
@@ -472,11 +529,15 @@ function Shares(props: {
                 )}
               </th>
               {ratio && <td>{field('比率')}</td>}
-              <td>{split === 'amounts' && !locked ? field('負担', rest) : chosen && (row ? digits(row.share) : '—')}</td>
-              <td className="amount">
-                {correcting && row && <span className="before">{digits(row.before, true)}</span>}
-                {row ? digits(row.after, true) : '—'}
-              </td>
+              {columns !== 'none' && (
+                <td>{split === 'amounts' && !locked ? field('負担', rest) : chosen && (row ? digits(row.share) : '—')}</td>
+              )}
+              {balances && (
+                <td className="amount">
+                  {columns === 'changes' && row && <span className="before">{digits(row.before, true)}</span>}
+                  {row ? digits(row.after, true) : '—'}
+                </td>
+              )}
             </tr>
           );
         })}
@@ -532,7 +593,7 @@ function Day(props: { day: string; today: string; change: ((day: string) => void
   );
 }
 
-function Memo({ memo, change }: { memo: string; change: (memo: string) => void }) {
+export function Memo({ memo, change }: { memo: string; change: (memo: string) => void }) {
   const [writing, setWriting] = useState(memo !== '');
   // 一度出した欄は、中身を消しても、打っている途中で引っ込めない。
   if (!writing && memo !== '') setWriting(true);

@@ -1,6 +1,6 @@
 import type { OccurrenceDetail, OccurrenceStatus, Planned, RuleDetail, Terms } from './api-types.ts';
 import { type BillFields, BillForm, billVerb } from './BillForm.tsx';
-import { billOf, useEntry } from './entry.tsx';
+import { billOf, endingOf, useEntry } from './entry.tsx';
 import { everyMonths, longDay, monthsName, SPLITS, whoName, yen } from './format.ts';
 import { Loaded } from './LedgerPage.tsx';
 import { Fact, PastBars, RecordView } from './RecordView.tsx';
@@ -120,6 +120,7 @@ export function RuleView({ rule }: { rule: string }) {
             {next && <Fact name="次の予定">{planned(next)}</Fact>}
             {ending && <Fact name="終了">{monthsName(ending)}で終わり（{ending.first.slice(0, 4)}年）</Fact>}
           </dl>
+          {!ending && <Link to={endingOf(rule)} className="button">終了する</Link>}
           {occurrences.length > 0 && <PastBars occurrences={occurrences} />}
         </article>
       )}

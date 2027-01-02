@@ -1,8 +1,9 @@
 import type { Cell, LastTime, OccurrenceStatus, RecurringRow, RecurringTable } from './api-types.ts';
-import { billOf, useSent } from './entry.tsx';
+import { billOf, NEW_RULE, useSent } from './entry.tsx';
 import { digits, everyMonths, monthName, monthsName, shortDay, yen } from './format.ts';
 import { Loaded } from './LedgerPage.tsx';
 import { OccurrenceView, RuleView } from './RecurringView.tsx';
+import { EndRulePage, NewRulePage } from './RulePages.tsx';
 import { useRemote } from './remote.ts';
 import { Link } from './route.tsx';
 import { TwoPane } from './TwoPane.tsx';
@@ -19,20 +20,27 @@ export function RecurringPage({ url }: { url: URL }) {
     { moment: String(useSent()) },
   );
   const base: Record<string, string> = month ? { month } : {};
+  const back = { to: month ? address(base) : '/recurring', name: '定期支払いへ戻る' };
   return (
     <TwoPane
-      opened={rule && url.pathname + url.search}
-      back={{ to: month ? address(base) : '/recurring', name: '定期支払いへ戻る' }}
+      opened={rule || url.pathname !== '/recurring' ? url.pathname + url.search : null}
+      back={url.pathname === '/recurring/end' && rule ? { to: address({ rule }), name: '設定へ戻る' } : back}
       detail={
-        rule &&
-        (of ? (
+        url.pathname === NEW_RULE ? (
+          <NewRulePage />
+        ) : !rule ? null : url.pathname === '/recurring/end' ? (
+          <EndRulePage key={rule} rule={rule} />
+        ) : of ? (
           <OccurrenceView key={billOf(rule, of)} rule={rule} month={of} settings={address({ ...base, rule })} />
         ) : (
           <RuleView rule={rule} />
-        ))
+        )
       }
     >
-      <h1>定期支払い</h1>
+      <div className="heading">
+        <h1>定期支払い</h1>
+        <Link to={NEW_RULE} className="primary add" current={url.pathname === NEW_RULE}>定期支払いを足す</Link>
+      </div>
       <Loaded remote={remote} reload={reload}>
         {(table) => <Bills table={table} opened={{ rule, of }} />}
       </Loaded>

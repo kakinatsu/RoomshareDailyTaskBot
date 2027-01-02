@@ -1,7 +1,7 @@
 use crate::configuration::var;
 use roomshare_application::billing::delivery::{BillingPostStore, BillingRequestStore};
-use roomshare_application::billing::entry::SkipStore;
 use roomshare_application::billing::BillingStore;
+use roomshare_application::billing::{entry::SkipStore, setup::SetupStore};
 use roomshare_application::error::invalid_data;
 use roomshare_application::ids::GuildId;
 use roomshare_application::login::{LoginStore, Logins};
@@ -22,6 +22,7 @@ use worker::{Env, Result};
 pub(crate) trait AccountingStore:
     AccountingReadStore
     + SkipStore
+    + SetupStore
     + RecordStore
     + RecordPostStore
     + BillingStore
@@ -35,6 +36,7 @@ pub(crate) trait AccountingStore:
 impl<T> AccountingStore for T where
     T: AccountingReadStore
         + SkipStore
+        + SetupStore
         + RecordStore
         + RecordPostStore
         + BillingStore
