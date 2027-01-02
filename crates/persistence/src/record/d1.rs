@@ -495,7 +495,7 @@ impl D1Accounting {
                             .into_iter()
                             .find(|rule| rule.no == o.rule),
                     )?;
-                    let state = self.billing_state(o.rule, o.month).await?.0;
+                    let state = self.billing_state(o.rule, o.month).await?;
                     rule.registration(o.month, state).map_err(|_| {
                         AppError::Draft(roomshare_application::error::DraftError::Unavailable)
                     })?;

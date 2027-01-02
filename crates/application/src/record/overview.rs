@@ -60,8 +60,17 @@ impl Record {
         })
     }
 
+    fn head(&self) -> &Version {
+        self.later.last().unwrap_or(&self.first)
+    }
+
     pub fn latest(&self) -> &Receipt {
-        &self.later.last().unwrap_or(&self.first).receipt
+        &self.head().receipt
+    }
+
+    /// 今の版のイベント。
+    pub fn latest_seq(&self) -> EventSeq {
+        self.head().seq
     }
 
     /// 登録から今まで、古い順。
@@ -331,14 +340,19 @@ impl Overview {
             .max_by_key(|record| record.first.seq)
     }
 
-    /// 請求回を請求なしにした操作。
+    /// 請求回を請求なしにした、いちばん新しい操作。
     pub fn skip(&self, rule: BillingRuleNo, month: BillingMonth) -> Option<&BillingSkip> {
-        self.rows.iter().find_map(|row| match &row.item {
-            Item::Skip(skip) if skip.occurrence.rule == rule && skip.occurrence.month == month => {
-                Some(skip)
-            }
-            Item::Skip(_) | Item::Record(_) | Item::Settlement(_) => None,
-        })
+        self.rows
+            .iter()
+            .filter_map(|row| match &row.item {
+                Item::Skip(skip)
+                    if skip.occurrence.rule == rule && skip.occurrence.month == month =>
+                {
+                    Some(skip)
+                }
+                Item::Skip(_) | Item::Record(_) | Item::Settlement(_) => None,
+            })
+            .max_by_key(|skip| skip.order)
     }
 
     fn records(&self) -> impl Iterator<Item = &Record> {

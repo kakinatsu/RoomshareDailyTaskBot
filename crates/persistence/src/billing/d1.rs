@@ -25,7 +25,6 @@ use roomshare_dialogue::draft::DraftGuard;
 use roomshare_dialogue::record::flow::RecordStore;
 use roomshare_dialogue::record::FormSession;
 use roomshare_domain::expense::ShareSplit;
-use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::revision::Revision;
 use roomshare_domain::time::Timestamp;
 use serde::de::DeserializeOwned;
@@ -201,28 +200,11 @@ impl BillingFlowStore for D1Accounting {
     async fn occurrence_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>> {
         self.billing_months(rule).await
     }
-    async fn occurrence_records(
-        &self,
-        rule: BillingRuleNo,
-    ) -> AppResult<Vec<(BillingMonth, RecordKey)>> {
-        <Self as BillingStore>::occurrences(self, rule).await
-    }
     async fn events(&self) -> AppResult<Vec<LedgerEvent>> {
         D1Accounting::events(self).await
     }
     async fn skips(&self) -> AppResult<Vec<BillingSkip>> {
         self.billing_skips().await
-    }
-    async fn is_skipped(&self, rule: BillingRuleNo, month: BillingMonth) -> AppResult<bool> {
-        Ok(self
-            .sql(
-                "SELECT actor FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3",
-                &[self.g(), number(rule.get())?, month.to_string().into()],
-            )?
-            .first::<String>(Some("actor"))
-            .await
-            .map_err(|_| unknown())?
-            .is_some())
     }
     async fn session(&self, id: &SessionId) -> AppResult<BillingSession> {
         let body = self
@@ -652,14 +634,6 @@ impl BillingStore for D1Accounting {
         let shares = self.billing_rows::<RuleShare>("SELECT rule,from_month,member,position,name,weight_n,weight_d,amount FROM billing_rule_shares WHERE guild=?1 ORDER BY rule,position").await?;
         headers.iter().map(|r| r.decode(&shares)).collect()
     }
-    async fn occurrences(&self, no: BillingRuleNo) -> AppResult<Vec<(BillingMonth, RecordKey)>> {
-        #[derive(Deserialize)]
-        struct Row {
-            month: String,
-            record: String,
-        }
-        self.sql("SELECT month,record FROM billing_occurrence_records WHERE guild=?1 AND rule=?2 ORDER BY month", &[self.g(),number(no.get())?])?.all().await.map_err(|_| AppError::Storage(StorageError::ReadFailed))?.results::<Row>().map_err(|_| invalid())?.into_iter().map(|r| Ok((BillingMonth::parse(&r.month).map_err(|_| invalid())?,read(RecordKey::parse(&r.record))?))).collect()
-    }
     async fn record_due(
         &self,
         no: BillingRuleNo,
@@ -673,7 +647,7 @@ impl BillingStore for D1Accounting {
                     .into_iter()
                     .find(|r| r.no == no),
             )?;
-            if self.occurrences(no).await?.iter().any(|(m, _)| *m == month)
+            if self.billing_months(no).await?.contains(&month)
                 || rule.ending.is_some_and(|last| month > last)
             {
                 return Ok(());

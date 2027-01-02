@@ -249,20 +249,6 @@ export default {
             const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;
           }});
 
-          // 同じ請求回の複数履歴は現行DDLの主キーでは保存できないため、読込結果だけを模擬する。
-          if(env.TEST_DUPLICATE_BILLING_SKIP_HISTORY && sql.startsWith('SELECT s.rule,s.month,s.title,s.actor,s.at,s.through_seq,s.rowid AS ordinal')) {
-            const wrap=s=>new Proxy(s,{get(t,k){
-              if(k==='bind')return (...args)=>wrap(t.bind(...args));
-              if(k==='all')return async (...args)=>{
-                const result=await t.all(...args);
-                if(result.results.length!==1)throw Error('Test-only skip history requires exactly one stored row');
-                return {...result,results:[...result.results,{...result.results[0],ordinal:result.results[0].ordinal+1}]};
-              };
-              const v=Reflect.get(t,k,t);return typeof v==='function'?v.bind(t):v;
-            }});
-            return wrap(statement);
-          }
-
           if(sql.startsWith('UPDATE task_posts SET message=?1,uncertain=0') && env.TEST_TASK_POST_ID_LOST_REPLY && !taskPostIdFailed) {
             return new Proxy(statement,{get(t,k){
               if(k==='bind')return (...args)=>{
