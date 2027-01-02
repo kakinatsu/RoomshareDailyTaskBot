@@ -17,20 +17,23 @@ pub mod tasks;
 mod types;
 pub mod value;
 
-use entry::NotRecorded;
+use entry::{CancelExpense, CorrectExpense, CorrectionToPreview, NotRecorded, RegisterExpense};
 use roomshare_application::billing::table::{Billings, Plan};
-use roomshare_application::error::{invalid_data, AppError, MembersError};
+use roomshare_application::error::{
+    invalid_data, AppError, ChangeError, MembersError, StorageError,
+};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins, LOGIN_LIFETIME};
 use roomshare_application::member::MemberDirectory;
 use roomshare_application::record::delivery::RecordPublisher;
-use roomshare_application::record::entry::{register, EntryStore};
+use roomshare_application::record::entry::{submit, EntryStore, Submission};
 use roomshare_application::record::overview::Overview;
 use roomshare_application::record::query::{AccountingReadStore, BalanceRow};
-use roomshare_application::record::AppResult;
+use roomshare_application::record::{AppResult, Change};
 use roomshare_application::task::board::{Extent, TaskReadStore};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
-use roomshare_domain::ledger::RecordKey;
+use roomshare_domain::change::ChangeIntent;
+use roomshare_domain::ledger::{RecordFamily, RecordKey};
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::task::TaskId;
 use roomshare_domain::time::Timestamp;
@@ -215,30 +218,49 @@ async fn operate<
                 return Ok(Reply::BadRequest);
             };
             let store = sources()?.accounting;
-            let (members, events) = (store.members().await?, store.events().await?);
-            let now = BalanceRow::of(&store.book()?, members, &events)?;
-            found(&entry::preview(&input, &now)?)
+            found(&entry::preview(&input, &balances(&store).await?, None)?)
         }
         (Method::Post, "/api/expense") => {
-            let Some(registration) = serde_json::from_str(request.body)
-                .ok()
-                .and_then(|request| entry::registration(&request))
-            else {
+            let request: Option<RegisterExpense> = serde_json::from_str(request.body).ok();
+            let submission = request.and_then(|request| request.submission());
+            submitted(submission, sources, now).await
+        }
+        (Method::Get, "/api/expense/change") => {
+            let Some(key) = id(request.query).as_deref().and_then(RecordKey::parse) else {
+                return Ok(Reply::NotFound);
+            };
+            let store = sources()?.accounting;
+            let Some(change) = changeable(&store, &key).await? else {
+                return Ok(Reply::NotFound);
+            };
+            let version = store.members_version().await?.version;
+            let balances = balances(&store).await?;
+            found(&entry::to_change(&change, version, &balances, now)?)
+        }
+        (Method::Post, "/api/expense/correct/preview") => {
+            let Ok(request) = serde_json::from_str::<CorrectionToPreview>(request.body) else {
                 return Ok(Reply::BadRequest);
             };
-            let sources = sources()?;
-            let (store, publisher) = (&sources.accounting, &sources.publisher);
-            match register(store, publisher, &registration, now).await {
-                Ok(key) => {
-                    let book = Book::read(&sources, now).await?;
-                    let (overview, balances) = (&book.overview, &book.balances);
-                    found(&entry::recorded(overview, balances, &book.people, &key)?)
-                }
-                Err(error) => match NotRecorded::of(error) {
-                    Some(reason) => Ok(Reply::NotRecorded(json(&reason)?)),
-                    None => Err(error),
-                },
-            }
+            let store = sources()?.accounting;
+            let change = match RecordKey::parse(&request.record) {
+                Some(key) => changeable(&store, &key).await?,
+                None => None,
+            };
+            let Some(change) = change else {
+                return Ok(Reply::NotFound);
+            };
+            let now = balances(&store).await?;
+            found(&entry::preview(&request.input, &now, Some(&change))?)
+        }
+        (Method::Post, "/api/expense/correct") => {
+            let request: Option<CorrectExpense> = serde_json::from_str(request.body).ok();
+            let submission = request.and_then(|request| request.submission());
+            submitted(submission, sources, now).await
+        }
+        (Method::Post, "/api/expense/cancel") => {
+            let request: Option<CancelExpense> = serde_json::from_str(request.body).ok();
+            let submission = request.and_then(|request| request.submission());
+            submitted(submission, sources, now).await
         }
         (Method::Get, "/api/settlement") => {
             let Some(id) = id(request.query).and_then(|id| SettlementId::parse(&id).ok()) else {
@@ -309,6 +331,51 @@ async fn operate<
         }
         _unknown => Ok(Reply::NotFound),
     }
+}
+
+/// 立替への操作を1回だけ記録し、結果を返す。`None` は、要求が読めなかった。
+async fn submitted<
+    A: AccountingReadStore + EntryStore,
+    T,
+    D: MemberDirectory,
+    P: RecordPublisher<Error = AppError>,
+>(
+    submission: Option<Submission>,
+    sources: impl FnOnce() -> AppResult<Sources<A, T, D, P>>,
+    now: Timestamp,
+) -> Result<Reply, AppError> {
+    let Some(submission) = submission else {
+        return Ok(Reply::BadRequest);
+    };
+    let sources = sources()?;
+    match submit(&sources.accounting, &sources.publisher, &submission, now).await {
+        Ok(key) => {
+            let book = Book::read(&sources, now).await?;
+            let (overview, balances) = (&book.overview, &book.balances);
+            found(&entry::recorded(overview, balances, &book.people, &key)?)
+        }
+        Err(error) => match NotRecorded::of(error) {
+            Some(reason) => Ok(Reply::NotRecorded(json(&reason)?)),
+            None => Err(error),
+        },
+    }
+}
+
+/// 訂正・取消できる立替なら、その今の内容。
+async fn changeable<A: EntryStore>(store: &A, key: &RecordKey) -> AppResult<Option<Change>> {
+    match store.change_target(key, ChangeIntent::Correct).await {
+        Ok(change) => Ok(Some(change).filter(|c| c.family() == RecordFamily::Expense)),
+        Err(
+            AppError::Change(ChangeError::Cancelled)
+            | AppError::Storage(StorageError::ReceiptReadFailed),
+        ) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+async fn balances<A: AccountingReadStore>(store: &A) -> AppResult<Vec<BalanceRow>> {
+    let (members, events) = (store.members().await?, store.events().await?);
+    BalanceRow::of(&store.book()?, members, &events)
 }
 
 impl<A: AccountingReadStore, T, D: MemberDirectory, P> Sources<A, T, D, P> {

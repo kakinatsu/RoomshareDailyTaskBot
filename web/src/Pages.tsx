@@ -7,7 +7,7 @@ import { Link, Router } from './route.tsx';
 import { TasksPage } from './TasksPage.tsx';
 
 const PAGES = [
-  { path: '/', name: '台帳', under: ['/record', '/settlement', NEW_EXPENSE] },
+  { path: '/', name: '台帳', under: ['/record', '/settlement', NEW_EXPENSE, '/expense/correct', '/expense/cancel'] },
   { path: '/recurring', name: '定期支払い', under: [] },
   { path: '/tasks', name: 'タスク', under: ['/tasks/finished'] },
 ] as const;
@@ -19,7 +19,7 @@ export function Pages() {
         const current =
           PAGES.find(({ path, under }) => [path, ...under].some((known) => known === url.pathname)) ?? PAGES[0];
         return (
-          <EntryKeeper path={url.pathname}>
+          <EntryKeeper address={url.pathname + url.search}>
             <div className="frame">
               <Navigation current={current.path} />
               <Page path={current.path} url={url} />

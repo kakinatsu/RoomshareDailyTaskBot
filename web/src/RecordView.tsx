@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
 import type { Change, Content, Moment, Occurrence, RecordDetail, SettlementState, Who } from './api-types.ts';
+import { cancellationOf, correctionOf } from './entry.tsx';
 import { itemTitle, longDay, monthsName, reasonText, SPLITS, whoName, yen } from './format.ts';
 import { linkOf, Loaded } from './LedgerPage.tsx';
 import { useRemote } from './remote.ts';
@@ -56,6 +57,16 @@ function Detail({ id, record }: { id: string; record: RecordDetail }) {
           </Fact>
         )}
       </dl>
+      {content.kind === 'expense' && !cancelled && (
+        <p className="actions">
+          <Link to={correctionOf(id)} className="button">
+            訂正する
+          </Link>
+          <Link to={cancellationOf(id)} className="button">
+            取り消す
+          </Link>
+        </p>
+      )}
       {occurrences.length > 1 && <PastBars occurrences={occurrences} opened={id} />}
       <section>
         <h2>この記録の変更</h2>
@@ -131,6 +142,22 @@ const ACTIONS = { registered: '登録', corrected: '訂正', cancelled: '取消'
 
 export type Difference = { name: string; before: string; after: string };
 
+export function Differences({ differences }: { differences: Difference[] }) {
+  if (differences.length === 0) return null;
+  return (
+    <dl className="changes">
+      {differences.map(({ name, before, after }) => (
+        <Fragment key={name}>
+          <dt>{name}</dt>
+          <dd>
+            {before} → {after}
+          </dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
 /** 誰がいつ何をしたかの1回分。 */
 export function StepView(props: {
   at: Moment;
@@ -148,18 +175,7 @@ export function StepView(props: {
       <p>
         <b>{action}</b>
       </p>
-      {differences.length > 0 && (
-        <dl className="changes">
-          {differences.map(({ name, before, after }) => (
-            <Fragment key={name}>
-              <dt>{name}</dt>
-              <dd>
-                {before} → {after}
-              </dd>
-            </Fragment>
-          ))}
-        </dl>
-      )}
+      <Differences differences={differences} />
       {reason && <p>理由：{reason}</p>}
     </>
   );

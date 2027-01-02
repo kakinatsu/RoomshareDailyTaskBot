@@ -623,6 +623,9 @@ impl EntryStore for D1Accounting {
     async fn recorded(&self, id: &ConfirmationId) -> AppResult<Option<Receipt>> {
         self.own_receipt(&self.events().await?, id)
     }
+    async fn change_target(&self, record: &RecordKey, intent: ChangeIntent) -> AppResult<Change> {
+        RecordStore::change_target(self, record, intent).await
+    }
     async fn record(&self, receipt: &Receipt, members_version: u64) -> AppResult<Receipt> {
         let id = receipt.confirmation.as_str();
         for _ in 0..8 {
@@ -648,6 +651,11 @@ impl EntryStore for D1Accounting {
                 {
                     if self.members_version().await?.version != members_version {
                         return Err(AppError::Form(FormError::CandidatesChanged));
+                    }
+                    if let Some(change) = receipt.change() {
+                        if self.settled(change.original.get()).await? != change.settled {
+                            return Err(AppError::Settlement(SettlementError::ClosedChanged));
+                        }
                     }
                 }
                 Err(_) => return Err(AppError::Storage(StorageError::WriteUnknown)),

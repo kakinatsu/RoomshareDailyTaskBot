@@ -1,46 +1,35 @@
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react';
-import type { ExpenseInput, NotRecorded, Recorded, RegisterExpense, Split, TermsInput } from './api-types.ts';
-import { newOperation, nextOperation, register } from './register.ts';
+import type { ExpenseInput, ExpenseToChange, NotRecorded, Recorded, Split, TermsInput } from './api-types.ts';
+import { newOperation, nextOperation, type Request, submit } from './submit.ts';
 import { Login } from './remote.ts';
 
 export const NEW_EXPENSE = '/expense/new';
+export const correctionOf = (record: string) => `/expense/correct?${new URLSearchParams({ id: record })}`;
+export const cancellationOf = (record: string) => `/expense/cancel?${new URLSearchParams({ id: record })}`;
 
 /** 金額と比率で分けるときに、一人ずつ打った値。分け方を変えて戻しても残す。 */
 type Values = Record<Exclude<Split, 'equal'>, Record<string, string>>;
 
-export type Stage =
-  | { state: 'editing'; refused: NotRecorded | null }
-  | { state: 'sending' }
-  /** 送ったが、登録できたか分からない。確かめるときは、同じ要求を送り直す。 */
-  | { state: 'unknown'; request: RegisterExpense };
-
-/** 登録する前の入力。 */
-export interface Entry {
-  /** 利用者が変えたか。変えるまでは、初期値を最新のものに入れ替える。 */
-  touched: boolean;
+/** 登録・訂正の入力。 */
+export interface ExpenseFields {
   terms: Omit<TermsInput, 'shares'>;
   sharing: string[];
   values: Values;
   day: string;
   memo: string;
-  stage: Stage;
-  operation: string;
+  /** 訂正の理由。 */
+  reason: string;
+  /** 訂正では、入力を始めたときに見ていた立替。 */
+  origin: ExpenseToChange | null;
 }
 
-export function begin({ terms, day, memo }: ExpenseInput): Entry {
+export function fieldsOf({ terms, day, memo }: ExpenseInput, origin: ExpenseToChange | null = null): ExpenseFields {
   const blank: Values = { ratio: {}, amounts: {} };
-  return {
-    touched: false,
-    ...withTerms({ values: blank }, terms),
-    day,
-    memo,
-    stage: { state: 'editing', refused: null },
-    operation: newOperation(),
-  };
+  return { ...withTerms({ values: blank }, terms), day, memo, reason: '', origin };
 }
 
 /** 件名・金額・支払った人・分け方を、`input` のものに替える。 */
-export function withTerms({ values }: Pick<Entry, 'values'>, input: TermsInput) {
+export function withTerms({ values }: Pick<ExpenseFields, 'values'>, input: TermsInput) {
   const { shares, ...terms } = input;
   const { split } = terms;
   return {
@@ -53,70 +42,137 @@ export function withTerms({ values }: Pick<Entry, 'values'>, input: TermsInput) 
   };
 }
 
-interface Entering {
-  entry: Entry | null;
-  /** 最後に登録できたもの。 */
-  recorded: Recorded | null;
+export type Stage =
+  | { state: 'editing'; refused: NotRecorded | null }
+  | { state: 'sending' }
+  /** 送ったが、記録できたか分からない。確かめるときは、同じ要求を送り直す。 */
+  | { state: 'unknown'; request: Request };
+
+/** 確定する前の入力。 */
+export interface Entry<F> {
+  fields: F;
+  /** 利用者が変えたか。変えるまでは、初期値を最新のものに入れ替える。 */
+  touched: boolean;
+  stage: Stage;
+  operation: string;
+}
+
+interface Kept {
+  entries: Record<string, Entry<unknown>>;
+  recorded: Record<string, Recorded>;
   /** 送った回数。結果が返るたびに増える。 */
   sent: number;
-  start: (input: ExpenseInput) => void;
-  edit: (change: (now: Entry) => Partial<Entry>) => void;
+}
+
+interface Keeper {
+  kept: Kept;
+  change: (address: string, next: (now: Entry<unknown> | undefined) => Entry<unknown> | undefined) => void;
   /** `before` は、ログインが切れていたときに戻す段階。 */
-  send: (request: RegisterExpense, before: Stage) => Promise<void>;
-  /** 登録できたものを見終えた。 */
-  close: () => void;
+  send: (address: string, request: Request, before: Stage) => Promise<void>;
+  /** 記録できたものを見終えた。 */
+  close: (address: string) => void;
 }
 
-const Context = createContext<Entering | null>(null);
+const Context = createContext<Keeper | null>(null);
 
-export function useEntry(): Entering {
-  const entering = useContext(Context);
-  if (!entering) throw new Error('EntryKeeper の外では使えない');
-  return entering;
+function useKeeper(): Keeper {
+  const keeper = useContext(Context);
+  if (!keeper) throw new Error('EntryKeeper の外では使えない');
+  return keeper;
 }
+
+export const useSent = () => useKeeper().kept.sent;
+
+/** 画面 `address` の入力。1つの画面の入力は、いつも同じ型 `F` で使う。 */
+export function useEntry<F>(address: string) {
+  const { kept, change, send, close } = useKeeper();
+  const actions = useMemo(() => {
+    const begin = (fields: F): Entry<F> => ({
+      fields,
+      touched: false,
+      stage: { state: 'editing', refused: null },
+      operation: newOperation(),
+    });
+    return {
+      /** まだ何も変えていなければ、初期値を入れる。 */
+      start: (fields: F) => change(address, (now) => (now?.touched ? now : begin(fields))),
+      /** 打った内容を捨てて、`fields` から始め直す。 */
+      restart: (fields: F) => change(address, () => begin(fields)),
+      edit: (part: (now: F) => Partial<F>) =>
+        change(
+          address,
+          (now) => now && { ...now, touched: true, fields: { ...(now.fields as F), ...part(now.fields as F) } },
+        ),
+      send: (request: Request, before: Stage) => send(address, request, before),
+      close: () => close(address),
+    };
+  }, [address, change, send, close]);
+  return {
+    entry: (kept.entries[address] as Entry<F> | undefined) ?? null,
+    /** 最後に記録できたもの。 */
+    recorded: kept.recorded[address] ?? null,
+    sent: kept.sent,
+    ...actions,
+  };
+}
+
+const without = <T,>(all: Record<string, T>, address: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(all).filter(([one]) => one !== address));
 
 /** 立替の入力と、送った結果を持つ。ほかの画面を見て戻っても、続きから使えるようにする。 */
-export function EntryKeeper({ path, children }: { path: string; children: ReactNode }) {
+export function EntryKeeper({ address, children }: { address: string; children: ReactNode }) {
   const { expired } = useContext(Login);
-  const [entry, setEntry] = useState<Entry | null>(null);
-  const [recorded, setRecorded] = useState<Recorded | null>(null);
-  const [sent, setSent] = useState(0);
+  const [kept, setKept] = useState<Kept>({ entries: {}, recorded: {}, sent: 0 });
 
   const actions = useMemo(() => {
-    const edit: Entering['edit'] = (change) => setEntry((now) => now && { ...now, touched: true, ...change(now) });
-    return {
-      edit,
-      start: (input: ExpenseInput) => setEntry((now) => (now?.touched ? now : begin(input))),
-      close: () => setRecorded(null),
-      send: async (request: RegisterExpense, before: Stage) => {
-        edit(() => ({ stage: { state: 'sending' } }));
-        const outcome = await register(request, fetch);
-        switch (outcome.state) {
-          case 'recorded':
-            setRecorded(outcome.result);
-            setEntry(null);
-            break;
-          case 'refused':
-            edit(({ operation }) => ({
-              stage: { state: 'editing', refused: outcome.reason },
-              operation: nextOperation(operation, outcome.reason),
-            }));
-            break;
-          case 'loggedOut':
-            edit(() => ({ stage: before }));
-            expired();
-            return;
-          case 'unknown':
-            edit(() => ({ stage: { state: 'unknown', request } }));
-        }
-        setSent((now) => now + 1);
-      },
+    const change: Keeper['change'] = (at, next) =>
+      setKept((now) => {
+        const entry = next(now.entries[at]);
+        return entry ? { ...now, entries: { ...now.entries, [at]: entry } } : now;
+      });
+    const stage = (at: string, next: Stage) => change(at, (now) => now && { ...now, touched: true, stage: next });
+    const send: Keeper['send'] = async (at, request, before) => {
+      stage(at, { state: 'sending' });
+      const outcome = await submit(request, fetch);
+      switch (outcome.state) {
+        case 'recorded':
+          setKept((now) => ({
+            ...now,
+            entries: without(now.entries, at),
+            recorded: { ...now.recorded, [at]: outcome.result },
+          }));
+          break;
+        case 'refused':
+          change(
+            at,
+            (now) =>
+              now && {
+                ...now,
+                stage: { state: 'editing', refused: outcome.reason },
+                operation: nextOperation(now.operation, outcome.reason),
+              },
+          );
+          break;
+        case 'loggedOut':
+          stage(at, before);
+          expired();
+          return;
+        case 'unknown':
+          stage(at, { state: 'unknown', request });
+      }
+      setKept((now) => ({ ...now, sent: now.sent + 1 }));
     };
+    const close: Keeper['close'] = (at) => setKept((now) => ({ ...now, recorded: without(now.recorded, at) }));
+    return { change, send, close };
   }, [expired]);
 
+  // 結果の画面を離れたら、次に開いたときは入力から始める。
   useEffect(() => {
-    if (path !== NEW_EXPENSE) actions.close();
-  }, [path, actions]);
+    setKept((now) => {
+      const shown = now.recorded[address];
+      return { ...now, recorded: shown ? { [address]: shown } : {} };
+    });
+  }, [address]);
 
-  return <Context value={{ entry, recorded, sent, ...actions }}>{children}</Context>;
+  return <Context value={{ kept, ...actions }}>{children}</Context>;
 }

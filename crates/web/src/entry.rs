@@ -1,16 +1,27 @@
-//! 立替を登録する画面。打っている間の計算、前の立替の呼び出し、登録。
+//! 立替を登録・訂正・取消する画面。打っている間の計算、前の立替の呼び出し、確定。
 
-use crate::ledger::{balances, line, shown_in_line, shown_members, Balance, Line, Split};
+use crate::ledger::{
+    balances, line, shown_in_line, shown_members, Balance, Line, ReasonChoice, Split,
+};
 use crate::value::{Amount, Names, People};
-use roomshare_application::error::{invalid_data, AppError, BotError, FormError, StorageError};
+use roomshare_application::error::{
+    invalid_data, AdjustmentError, AppError, BotError, ChangeError, FormError, SettlementError,
+    StorageError,
+};
 use roomshare_application::ids::SessionId;
-use roomshare_application::record::entry::{self, MembersVersion, Registration};
+use roomshare_application::record::entry::{
+    self, Action, MembersVersion, Revision, Seen, Submission,
+};
 use roomshare_application::record::overview::{Item, Kind, Overview, Record, Search};
 use roomshare_application::record::query::BalanceRow;
-use roomshare_application::record::{AppResult, Delivery, Member, Preview, RecordForm};
-use roomshare_domain::expense::{AmountsRest, ExpenseForm, ExpenseInputError, TermsError};
+use roomshare_application::record::{AppResult, Change, Delivery, Member, Preview, RecordForm};
+use roomshare_domain::change::ReasonPreset;
+use roomshare_domain::expense::{
+    AmountsRest, ExpenseDate, ExpenseForm, ExpenseInputError, TermsError,
+};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
+use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::{ExactAmount, MemberId};
 use serde::{Deserialize, Serialize};
@@ -87,8 +98,10 @@ pub struct PreviewRow {
     pub member: String,
     /// 負担しない人は 0。
     pub share: Amount,
-    /// 登録した後の貸し借り。
-    pub balance: Amount,
+    /// 今の貸し借り。
+    pub before: Amount,
+    /// 確定した後の貸し借り。
+    pub after: Amount,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -114,6 +127,8 @@ pub enum InputProblem {
     Mismatch,
     Day,
     Memo,
+    /// 訂正で、変えたところがない。
+    Unchanged,
 }
 
 /// 前に登録した立替。
@@ -134,7 +149,74 @@ pub struct RegisterExpense {
     pub input: ExpenseInput,
 }
 
-/// 登録の結果。
+/// 訂正・取消する立替の、今の内容。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ExpenseToChange {
+    pub seen: SeenExpense,
+    /// 参加中の人、停止中の人の順。
+    pub members: Vec<Candidate>,
+    pub input: ExpenseInput,
+    /// 今日（`YYYY-MM-DD`）。
+    pub today: String,
+    /// 定期支払いの立替か。立替日は変えられない。
+    pub recurring: bool,
+    /// 取り消した後の貸し借り。会計メンバーごと。
+    pub cancelled: Vec<BalanceChange>,
+    /// 選べる取消の理由。
+    pub reasons: Vec<ReasonChoice>,
+}
+
+/// 利用者が見ている立替。確定するときに、そのまま送り返す。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SeenExpense {
+    pub record: String,
+    pub version: u64,
+    pub settled: bool,
+    pub members_version: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct BalanceChange {
+    pub name: String,
+    pub before: Amount,
+    pub after: Amount,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CorrectionToPreview {
+    pub record: String,
+    pub input: ExpenseInput,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CorrectExpense {
+    /// [`RegisterExpense`] と同じ、操作の ID。
+    pub operation: String,
+    pub seen: SeenExpense,
+    pub input: ExpenseInput,
+    /// 書かなくてもよい。
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CancelExpense {
+    /// [`RegisterExpense`] と同じ、操作の ID。
+    pub operation: String,
+    pub seen: SeenExpense,
+    pub reason: ReasonChoice,
+    /// 理由が「その他」のときの説明。
+    pub text: String,
+}
+
+/// 登録・訂正・取消の結果。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Recorded {
@@ -144,7 +226,7 @@ pub struct Recorded {
     pub balances: Vec<Balance>,
 }
 
-/// 登録しなかった理由。
+/// 記録しなかった理由。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -153,6 +235,8 @@ pub enum NotRecorded {
     Input,
     /// 見ていた間に、会計メンバーが変わった。
     MembersChanged,
+    /// 見ていた間に、対象の立替が訂正・取消されたか、精算に入った。
+    RecordChanged,
     /// 同じ操作で、別の内容がもう記録されている。
     AlreadyUsed,
     /// Bot に、投稿する権限が足りない。
@@ -167,7 +251,13 @@ impl NotRecorded {
     /// `error` が、確かに記録していない誤りなら、その理由。
     pub(crate) fn of(error: AppError) -> Option<Self> {
         match error {
-            AppError::Expense(_) => Some(Self::Input),
+            AppError::Expense(_)
+            | AppError::Adjustment(_)
+            | AppError::Change(ChangeError::Unchanged | ChangeError::InvalidReason) => {
+                Some(Self::Input)
+            }
+            AppError::Change(ChangeError::Stale | ChangeError::Cancelled)
+            | AppError::Settlement(SettlementError::ClosedChanged) => Some(Self::RecordChanged),
             AppError::Form(FormError::CandidatesChanged) => Some(Self::MembersChanged),
             AppError::Form(FormError::AlreadySubmitted) => Some(Self::AlreadyUsed),
             AppError::Bot(BotError::PermissionsRequired) => Some(Self::CannotPost),
@@ -181,8 +271,6 @@ impl NotRecorded {
             | AppError::Storage(_)
             | AppError::Draft(_)
             | AppError::Confirmation(_)
-            | AppError::Adjustment(_)
-            | AppError::Change(_)
             | AppError::Form(_)
             | AppError::Settlement(_)
             | AppError::Billing(_)
@@ -287,19 +375,10 @@ pub(crate) fn start(
         return Err(invalid_data());
     };
     let people = People::members_only(members);
-    let names = Names::new(
-        &people,
-        people.members.iter().map(|m| (m.id(), m.name())),
-        [],
-    );
+    let names = names_of(&people);
     Ok(NewExpense {
         members_version: version,
-        members: in_order(&people.members)
-            .map(|member| Candidate {
-                member: member.id().as_str().into(),
-                name: names.member(member),
-            })
-            .collect(),
+        members: candidates(&people, &names),
         input: ExpenseInput {
             terms: TermsInput::of(&form).ok_or_else(invalid_data)?,
             day: form.expense_date,
@@ -308,35 +387,123 @@ pub(crate) fn start(
     })
 }
 
-pub(crate) fn preview(input: &ExpenseInput, now: &[BalanceRow]) -> AppResult<ExpensePreview> {
+/// 訂正・取消する立替 `change` の、今の内容。
+pub(crate) fn to_change(
+    change: &Change,
+    members_version: u64,
+    balances: &[BalanceRow],
+    now: Timestamp,
+) -> AppResult<ExpenseToChange> {
+    let Preview::Expense { expense, .. } = &change.before else {
+        return Err(AdjustmentError::FixedTerms.into());
+    };
+    let members: Vec<Member> = balances.iter().map(|row| row.member.clone()).collect();
+    let people = People::members_only(members);
+    let names = names_of(&people);
+    let form = expense.to_form();
+    let recurring = change.recurring.is_some();
+    Ok(ExpenseToChange {
+        seen: SeenExpense {
+            record: change.record.as_str().into(),
+            version: change.previous.get(),
+            settled: change.settled,
+            members_version,
+        },
+        members: candidates(&people, &names),
+        input: ExpenseInput {
+            terms: TermsInput::of(&form).ok_or_else(invalid_data)?,
+            day: form.expense_date,
+            memo: form.description,
+        },
+        today: ExpenseDate::day_of(now)
+            .ok_or_else(invalid_data)?
+            .to_string(),
+        recurring,
+        cancelled: balances
+            .iter()
+            .map(|row| {
+                let undone = expense.terms().delta_of(row.member.id());
+                BalanceChange {
+                    name: names.member(&row.member),
+                    before: (&row.amount).into(),
+                    after: (&row.amount.minus(&undone)).into(),
+                }
+            })
+            .collect(),
+        reasons: [
+            Some(ReasonChoice::Mistake),
+            Some(ReasonChoice::FullRefund),
+            recurring.then_some(ReasonChoice::NoCharge),
+            Some(ReasonChoice::Other),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    })
+}
+
+/// 入力の途中の計算。`change` があれば、その立替の訂正として計算する。
+pub(crate) fn preview(
+    input: &ExpenseInput,
+    now: &[BalanceRow],
+    change: Option<&Change>,
+) -> AppResult<ExpensePreview> {
     let form = input.form();
     let members: Vec<Member> = now.iter().map(|row| row.member.clone()).collect();
     let known = |id: &MemberId| members.iter().any(|m| m.id() == id);
+    let replaced = |id: &MemberId| match change.map(|c| &c.before) {
+        Some(Preview::Expense { expense, .. }) => expense.terms().delta_of(id),
+        Some(Preview::Adjustment { .. }) | None => ExactAmount::zero(),
+    };
     // 件名などがまだでも、額と人が決まっていれば計算を見せる。
     let terms = form
         .terms()
         .ok()
         .filter(|terms| known(terms.payer()) && terms.shares().keys().all(known));
+    let checked = match change {
+        Some(change) => entry::correction(change, &form, &members),
+        None => entry::preview(&form, &members),
+    };
     Ok(ExpensePreview {
         rows: terms.map(|terms| {
             now.iter()
                 .map(|row| {
                     let member = row.member.id();
+                    let delta = terms.delta_of(member).minus(&replaced(member));
                     PreviewRow {
                         member: member.as_str().into(),
                         share: (&terms.share_of(member)).into(),
-                        balance: (&row.amount.plus(&terms.delta_of(member))).into(),
+                        before: (&row.amount).into(),
+                        after: (&row.amount.plus(&delta)).into(),
                     }
                 })
                 .collect()
         }),
         rest: form.amounts_rest().map(|rest| Rest::of(&rest)),
-        problem: match entry::preview(&form, &members) {
+        problem: match checked {
             Ok(_) => None,
             Err(AppError::Expense(problem)) => Some(problem.into()),
+            Err(AppError::Change(ChangeError::Unchanged)) => Some(InputProblem::Unchanged),
             Err(error) => return Err(error),
         },
     })
+}
+
+fn names_of(people: &People) -> Names<'_> {
+    Names::new(
+        people,
+        people.members.iter().map(|m| (m.id(), m.name())),
+        [],
+    )
+}
+
+fn candidates(people: &People, names: &Names<'_>) -> Vec<Candidate> {
+    in_order(&people.members)
+        .map(|member| Candidate {
+            member: member.id().as_str().into(),
+            name: names.member(member),
+        })
+        .collect()
 }
 
 impl Rest {
@@ -414,13 +581,58 @@ pub(crate) fn past(
         .collect()
 }
 
-/// 操作の ID が読めなければ `None`。
-pub(crate) fn registration(request: &RegisterExpense) -> Option<Registration> {
-    Some(Registration {
-        operation: SessionId::parse(&request.operation)?,
-        members_version: request.members_version,
-        form: request.input.form(),
-    })
+impl RegisterExpense {
+    /// 操作の ID が読めなければ `None`。
+    pub(crate) fn submission(&self) -> Option<Submission> {
+        Some(Submission {
+            operation: SessionId::parse(&self.operation)?,
+            members_version: self.members_version,
+            action: Action::Register(self.input.form()),
+        })
+    }
+}
+
+impl CorrectExpense {
+    pub(crate) fn submission(&self) -> Option<Submission> {
+        let revision = Revision::Correct {
+            form: self.input.form(),
+            reason: self.reason.trim().into(),
+        };
+        self.seen.submission(&self.operation, revision)
+    }
+}
+
+impl CancelExpense {
+    pub(crate) fn submission(&self) -> Option<Submission> {
+        let (reason, text) = match self.reason {
+            ReasonChoice::Mistake => (ReasonPreset::Mistake, "誤登録"),
+            ReasonChoice::FullRefund => (ReasonPreset::FullRefund, "全額返金"),
+            ReasonChoice::NoCharge => (ReasonPreset::NoCharge, "今回は請求がなかった"),
+            ReasonChoice::Other => (ReasonPreset::Other, self.text.trim()),
+        };
+        let revision = Revision::Cancel {
+            reason,
+            text: text.into(),
+        };
+        self.seen.submission(&self.operation, revision)
+    }
+}
+
+impl SeenExpense {
+    fn submission(&self, operation: &str, revision: Revision) -> Option<Submission> {
+        Some(Submission {
+            operation: SessionId::parse(operation)?,
+            members_version: self.members_version,
+            action: Action::Revise {
+                seen: Seen {
+                    record: RecordKey::parse(&self.record)?,
+                    version: EventSeq::new(self.version)?,
+                    settled: self.settled,
+                },
+                revision,
+            },
+        })
+    }
 }
 
 pub(crate) fn recorded(
@@ -443,8 +655,7 @@ pub(crate) fn recorded(
         line: line(row, &names)?,
         posted: record
             .versions()
-            .next()
-            .is_some_and(|first| first.receipt.delivery == Delivery::Sent),
+            .all(|version| version.receipt.delivery == Delivery::Sent),
         balances: balances(balance_rows, &names),
     })
 }

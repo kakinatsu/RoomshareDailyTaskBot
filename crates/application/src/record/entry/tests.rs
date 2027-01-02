@@ -31,6 +31,9 @@ impl EntryStore for Book {
         let receipt = self.written.borrow().clone();
         Ok(receipt.filter(|_| self.finished.get()))
     }
+    async fn change_target(&self, _: &RecordKey, _: ChangeIntent) -> AppResult<Change> {
+        Err(ChangeError::Cancelled.into())
+    }
     async fn record(&self, receipt: &Receipt, _: u64) -> AppResult<Receipt> {
         *self.written.borrow_mut() = Some(receipt.clone());
         Ok(receipt.clone())
@@ -73,16 +76,16 @@ fn run<P: RecordPublisher<Error = AppError>>(book: &Book, posts: &P) -> AppResul
     else {
         panic!("立替の入力になる")
     };
-    let registration = Registration {
+    let submission = Submission {
         operation: SessionId::parse("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
         members_version: 0,
-        form: ExpenseForm {
+        action: Action::Register(ExpenseForm {
             title: "食材".into(),
             amount: "900".into(),
             ..form
-        },
+        }),
     };
-    let mut f = std::pin::pin!(register(book, posts, &registration, now));
+    let mut f = std::pin::pin!(submit(book, posts, &submission, now));
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     match f.as_mut().poll(&mut cx) {
         std::task::Poll::Ready(result) => result,

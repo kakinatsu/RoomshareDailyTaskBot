@@ -1,8 +1,9 @@
 import { type ReactNode, useDeferredValue, useEffect, useState } from 'react';
 import type { Balance, Ledger, Line, LineItem, Months, WaitingBill } from './api-types.ts';
-import { NEW_EXPENSE, useEntry } from './entry.tsx';
+import { CancelPage } from './CancelPage.tsx';
+import { NEW_EXPENSE, useSent } from './entry.tsx';
 import { itemTitle, monthName, monthsName, shortDay, whoName, yen } from './format.ts';
-import { ExpensePage } from './ExpensePage.tsx';
+import { CorrectionPage, ExpensePage } from './ExpensePage.tsx';
 import { RecordView } from './RecordView.tsx';
 import { type Remote, useRemote } from './remote.ts';
 import { Link } from './route.tsx';
@@ -24,9 +25,10 @@ export function LedgerPage({ url }: { url: URL }) {
   const [filtering, setFiltering] = useState(false);
   // 打っている間は、前の結果を出したまま、落ち着いた内容で読む。
   const query = useSettled(new URLSearchParams(conditions).toString(), 200);
-  const { remote, reload } = useRemote<Ledger>(`/api/ledger?${query}`, { moment: String(useEntry().sent) });
+  const { remote, reload } = useRemote<Ledger>(`/api/ledger?${query}`, { moment: String(useSent()) });
   const id = url.searchParams.get('id');
   const entering = url.pathname === NEW_EXPENSE;
+  const changing = url.pathname.startsWith('/expense/') && !entering;
   const opened = entering || (url.pathname !== '/' && id !== null) ? url.pathname + url.search : null;
   const change = (part: Partial<Conditions>) => setConditions((now) => ({ ...now, ...part }));
   const narrowed = [conditions.kind, conditions.payer, conditions.from, conditions.to].some(Boolean);
@@ -38,14 +40,8 @@ export function LedgerPage({ url }: { url: URL }) {
   return (
     <TwoPane
       opened={opened}
-      back={{ to: '/', name: '台帳へ戻る' }}
-      detail={
-        entering ? (
-          <ExpensePage />
-        ) : (
-          id && (url.pathname === '/settlement' ? <SettlementView id={id} /> : <RecordView id={id} />)
-        )
-      }
+      back={changing ? { to: recordLink(id ?? ''), name: '立替へ戻る' } : { to: '/', name: '台帳へ戻る' }}
+      detail={entering ? <ExpensePage /> : id && <Detail path={url.pathname} id={id} />}
     >
       <header className="heading">
         <h1>台帳</h1>
@@ -78,6 +74,19 @@ export function LedgerPage({ url }: { url: URL }) {
       </Loaded>
     </TwoPane>
   );
+}
+
+function Detail({ path, id }: { path: string; id: string }) {
+  switch (path) {
+    case '/settlement':
+      return <SettlementView id={id} />;
+    case '/expense/correct':
+      return <CorrectionPage id={id} />;
+    case '/expense/cancel':
+      return <CancelPage id={id} />;
+    default:
+      return <RecordView id={id} />;
+  }
 }
 
 /** `delay` ミリ秒の間、変わらなかった値。 */
@@ -272,11 +281,13 @@ export function LedgerRow({ line, opened, mark }: { line: Line; opened?: string 
   );
 }
 
+const recordLink = (record: string) => `/record?${new URLSearchParams({ id: record })}`;
+
 export function linkOf(item: LineItem): string {
   switch (item.kind) {
     case 'expense':
     case 'adjustment':
-      return `/record?${new URLSearchParams({ id: item.record })}`;
+      return recordLink(item.record);
     case 'settlement':
       return `/settlement?${new URLSearchParams({ id: item.settlement })}`;
     case 'skip':

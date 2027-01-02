@@ -1,69 +1,183 @@
-import { type FocusEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FocusEvent, useEffect, useRef, useState } from 'react';
 import type {
   Candidate,
   ExpenseInput,
   ExpensePreview,
+  ExpenseToChange,
   InputProblem,
   NewExpense,
-  NotRecorded,
   PastExpense,
-  Recorded,
   Rest,
   Split,
   TermsInput,
 } from './api-types.ts';
-import { type Entry, useEntry, withTerms } from './entry.tsx';
-import { digits, shortDay, SPLITS, yen } from './format.ts';
-import { Balances, LedgerRow, Loaded, useSettled } from './LedgerPage.tsx';
-import { useRemote } from './remote.ts';
+import { correctionOf, type Entry, type ExpenseFields, fieldsOf, NEW_EXPENSE, useEntry, withTerms } from './entry.tsx';
+import { digits, grouped, longDay, shortDay, SPLITS, yen } from './format.ts';
+import { Loaded, useSettled } from './LedgerPage.tsx';
+import { Differences, words } from './RecordView.tsx';
+import { useLatest, useRemote } from './remote.ts';
+import { NOT_CHANGEABLE, Notice, Result, SettledNote, StageNotice, Submit, Unconfirmed } from './Stages.tsx';
+import type { Request } from './submit.ts';
 
 /** 立替を登録する画面。 */
 export function ExpensePage() {
-  const { entry, recorded, sent, start: begin, close } = useEntry();
+  const { entry, recorded, sent, start, close } = useEntry<ExpenseFields>(NEW_EXPENSE);
   const { remote, reload } = useRemote<NewExpense>('/api/expense/new', { moment: String(sent) });
-  // 読み直しに失敗しても、入力の途中の画面は閉じない。
-  const [start, setStart] = useState<NewExpense | null>(null);
-  useEffect(() => {
-    if (remote.state === 'ready') setStart(remote.content);
-  }, [remote]);
+  const latest = useLatest(remote);
   const empty = entry === null && recorded === null;
   useEffect(() => {
-    if (start) begin(start.input);
-  }, [start, empty, begin]);
-  if (recorded) return <Result recorded={recorded} again={close} />;
+    if (latest) start(fieldsOf(latest.input));
+  }, [latest, empty, start]);
+  if (recorded) {
+    return (
+      <Result title="登録しました" recorded={recorded}>
+        <button type="button" onClick={close}>続けて登録する</button>
+      </Result>
+    );
+  }
   return (
     <article className="detail">
       <h1>立替を登録</h1>
-      {!start ? (
+      {!latest ? (
         <Loaded remote={remote} reload={reload}>{() => null}</Loaded>
-      ) : start.members.length === 0 ? (
+      ) : latest.members.length === 0 ? (
         <p>会計メンバーがいません。Discord で会計メンバーに参加してから使ってください。</p>
       ) : (
-        entry && <Form start={start} entry={entry} />
+        entry && (
+          <Form
+            address={NEW_EXPENSE}
+            entry={entry}
+            members={latest.members}
+            today={latest.input.day}
+            verb="登録"
+            previewed={(input) => ({ path: '/api/expense/preview', body: input })}
+            request={(input) => ({
+              path: '/api/expense',
+              body: { operation: entry.operation, membersVersion: latest.membersVersion, input },
+            })}
+          />
+        )
       )}
     </article>
   );
 }
 
-function Form({ start, entry }: { start: NewExpense; entry: Entry }) {
-  const { sent, edit, send } = useEntry();
-  const { terms, sharing, values, day, memo, stage, operation } = entry;
+/** 立替 `id` を訂正する画面。 */
+export function CorrectionPage({ id }: { id: string }) {
+  const address = correctionOf(id);
+  const { entry, recorded, sent, start, restart, edit, send } = useEntry<ExpenseFields>(address);
+  const { remote, reload } = useRemote<ExpenseToChange>(`/api/expense/change?${new URLSearchParams({ id })}`, {
+    moment: String(sent),
+  });
+  const latest = useLatest(remote);
+  const empty = entry === null && recorded === null;
+  useEffect(() => {
+    if (latest) start(fieldsOf(latest.input, latest));
+  }, [latest, empty, start]);
+  if (recorded) return <Result title="訂正しました" recorded={recorded} />;
+  if (entry && !latest && entry.stage.state !== 'editing') {
+    return <Unconfirmed title="立替を訂正" verb="訂正" stage={entry.stage} retry={(request) => void send(request, entry.stage)} />;
+  }
+  if (!latest || !entry || (remote.state === 'missing' && entry.stage.state === 'editing')) {
+    return <Loaded remote={remote} reload={reload} missing={NOT_CHANGEABLE}>{() => null}</Loaded>;
+  }
+  const { origin } = entry.fields;
+  const before = origin?.seen;
+  const changed =
+    entry.stage.state === 'editing' &&
+    (before?.version !== latest.seen.version || before.settled !== latest.seen.settled);
+  return (
+    <article className="detail">
+      <h1>立替を訂正</h1>
+      {latest.seen.settled && <SettledNote />}
+      {changed && origin && (
+        <Notice title="この立替は、入力している間に変わりました">
+          <OthersChanges before={origin} after={latest} />
+          まだ訂正していません。そのまま続けると、打った内容に置き換わります。
+          <span className="actions">
+            <button type="button" onClick={() => restart(fieldsOf(latest.input, latest))}>
+              今の内容から入力し直す
+            </button>
+            <button type="button" onClick={() => edit(() => ({ origin: latest }))}>
+              打った内容のまま続ける
+            </button>
+          </span>
+        </Notice>
+      )}
+      <Form
+        address={address}
+        entry={entry}
+        members={latest.members}
+        today={latest.today}
+        verb="訂正"
+        blocked={changed}
+        fixedDay={latest.recurring}
+        previewed={(input) => ({ path: '/api/expense/correct/preview', body: { record: id, input } })}
+        request={(input) => ({
+          path: '/api/expense/correct',
+          body: { operation: entry.operation, seen: latest.seen, input, reason: entry.fields.reason },
+        })}
+      />
+    </article>
+  );
+}
+
+/** 入力を始めてから、ほかの人が変えたこと。 */
+function OthersChanges({ before, after }: { before: ExpenseToChange; after: ExpenseToChange }) {
+  const nameOf = (id: string) => after.members.find(({ member }) => member === id)?.name ?? '';
+  const facts = ({ input: { terms, day, memo } }: ExpenseToChange) => ({
+    件名: terms.title,
+    金額: `${grouped(terms.amount)}円`,
+    支払った人: nameOf(terms.payer),
+    負担: `${SPLITS[terms.split]}：${terms.shares.map(({ member, value }) => `${nameOf(member)} ${grouped(value)}`.trim()).join('、')}`,
+    立替日: longDay(day),
+    メモ: memo,
+  });
+  const now = Object.entries(facts(after));
+  const was = Object.values(facts(before));
+  const differences = now.flatMap(([name, value], index) =>
+    value === was[index] ? [] : [words(name, { before: was[index] ?? '', after: value })],
+  );
+  return (
+    <>
+      <Differences differences={differences} />
+      {before.seen.settled !== after.seen.settled && '精算に入りました。'}
+    </>
+  );
+}
+
+function Form(props: {
+  address: string;
+  entry: Entry<ExpenseFields>;
+  members: Candidate[];
+  today: string;
+  verb: '登録' | '訂正';
+  /** ほかに確かめることがあり、まだ確定できない。 */
+  blocked?: boolean;
+  /** 立替日を変えられない。 */
+  fixedDay?: boolean;
+  previewed: (input: ExpenseInput) => { path: string; body: unknown };
+  request: (input: ExpenseInput) => Request;
+}) {
+  const { address, entry, members, today, verb, blocked = false, fixedDay = false, previewed, request } = props;
+  const { sent, edit, send } = useEntry<ExpenseFields>(address);
+  const { terms, sharing, values, day, memo, reason } = entry.fields;
+  const { stage } = entry;
+  const correcting = verb === '訂正';
   const { split } = terms;
   const input: ExpenseInput = {
     terms: {
       ...terms,
-      shares: start.members
+      shares: members
         .filter(({ member }) => sharing.includes(member))
         .map(({ member }) => ({ member, value: split === 'equal' ? '' : (values[split][member] ?? '') })),
     },
     day,
     memo,
   };
-  const body = JSON.stringify(input);
-  const calculation = useRemote<ExpensePreview>('/api/expense/preview', {
-    moment: String(sent),
-    body: useSettled(body, 150),
-  });
+  const wanted = previewed(input);
+  const body = JSON.stringify(wanted.body);
+  const calculation = useRemote<ExpensePreview>(wanted.path, { moment: String(sent), body: useSettled(body, 150) });
   const calculated = calculation.remote.state === 'ready' ? calculation.remote : null;
   const preview = calculated?.content;
   /** 今の入力について計算した結果が、出ているか。 */
@@ -72,25 +186,18 @@ function Form({ start, entry }: { start: NewExpense; entry: Entry }) {
   const change = (part: Partial<typeof terms>) => edit((now) => ({ terms: { ...now.terms, ...part } }));
   const fill = (method: Exclude<Split, 'equal'>, member: string, value: string) =>
     edit((now) => ({ values: { ...now.values, [method]: { ...now.values[method], [member]: value } } }));
-  const nameOf = (member: string) => start.members.find((one) => one.member === member)?.name ?? '';
+  const nameOf = (member: string) => members.find((one) => one.member === member)?.name ?? '';
 
-  // 欄で Enter を押しただけでは登録しないよう、送信ボタン（type="submit"）は置かない。
+  // 欄で Enter を押しただけでは確定しないよう、送信ボタン（type="submit"）は置かない。
   return (
     <form className="entry" onSubmit={(event) => event.preventDefault()}>
-      {stage.state === 'editing' && stage.refused && (
-        <Notice title="まだ登録していません">{REFUSALS[stage.refused]}</Notice>
-      )}
-      {stage.state === 'unknown' && (
-        <Notice title="登録できたか分かりません">
-          通信が切れたか、サーバーが応えませんでした。何度確かめても、登録は1件だけです。
-        </Notice>
-      )}
+      {!blocked && <StageNotice stage={stage} verb={verb} />}
       <fieldset disabled={stage.state !== 'editing'}>
-        <TitleAndAmount title={terms.title} amount={terms.amount} change={change} recall={(past) => edit((now) => withTerms(now, past))} />
+        <TitleAndAmount title={terms.title} amount={terms.amount} change={change} recall={correcting ? null : (past) => edit((now) => withTerms(now, past))} />
         <div role="group" aria-labelledby="payer">
           <span id="payer" className="label">支払った人</span>
           <div className="choices">
-            {start.members.map(({ member, name }) => (
+            {members.map(({ member, name }) => (
               <button key={member} type="button" aria-pressed={terms.payer === member} onClick={() => change({ payer: member })}>
                 {name}
               </button>
@@ -109,8 +216,9 @@ function Form({ start, entry }: { start: NewExpense; entry: Entry }) {
             </span>
           </div>
           <Shares
-            members={start.members}
+            members={members}
             split={split}
+            correcting={correcting}
             sharing={sharing}
             values={split === 'equal' ? {} : values[split]}
             preview={preview}
@@ -131,12 +239,25 @@ function Form({ start, entry }: { start: NewExpense; entry: Entry }) {
               fill={(member, value) => fill('amounts', member, value)}
             />
           )}
-          <p className="note">貸し借りは、登録した後の額です。＋は受け取る額、−は払う額です。</p>
+          <p className="note">
+            {correcting ? '貸し借りは、上が今の額、下が訂正した後の額です。' : '貸し借りは、登録した後の額です。'}
+            ＋は受け取る額、−は払う額です。</p>
         </div>
         <div className="extras">
-          <Day day={day} today={start.input.day} change={(next) => edit(() => ({ day: next }))} />
+          <Day day={day} today={today} change={fixedDay ? null : (next) => edit(() => ({ day: next }))} />
           <Memo memo={memo} change={(next) => edit(() => ({ memo: next }))} />
         </div>
+        {correcting && (
+          <label>
+            理由（書かなくてもかまいません）
+            <input
+              value={reason}
+              maxLength={200}
+              autoComplete="off"
+              onChange={(event) => edit(() => ({ reason: event.target.value }))}
+            />
+          </label>
+        )}
       </fieldset>
       {calculation.remote.state === 'failed' && (
         <div className="failed" role="alert">
@@ -144,38 +265,17 @@ function Form({ start, entry }: { start: NewExpense; entry: Entry }) {
           <button type="button" onClick={calculation.reload}>もう一度計算する</button>
         </div>
       )}
-      <div className="submit">
-        {stage.state === 'unknown' ? (
-          <button type="button" className="primary" onClick={() => void send(stage.request, stage)}>
-            もう一度確かめる
-          </button>
-        ) : (
-          <>
-            {preview?.problem && <p className="note" role="status">{PROBLEMS[preview.problem]}</p>}
-            <button
-              type="button"
-              className="primary"
-              disabled={stage.state === 'sending' || !settled || preview?.problem !== null}
-              onClick={() => void send({ operation, membersVersion: start.membersVersion, input }, stage)}
-            >
-              {stage.state === 'sending' ? '登録しています…' : '登録する'}
-            </button>
-          </>
-        )}
-      </div>
+      <Submit
+        stage={stage}
+        verb={`${verb}する`}
+        ready={settled && preview?.problem === null && !blocked}
+        problem={preview?.problem && PROBLEMS[preview.problem]}
+        confirm={() => void send(request(input), stage)}
+        retry={(unknown) => void send(unknown, stage)}
+      />
     </form>
   );
 }
-
-const REFUSALS: Record<NotRecorded, string> = {
-  input: '入力を確かめてください。',
-  membersChanged: '入力している間に、会計メンバーが変わりました。下は最新の内容です。確かめてから、もう一度押してください。',
-  alreadyUsed: '別の内容の登録と重なりました。台帳を確かめてから、もう一度押してください。',
-  cannotPost:
-    'Bot が Discord の #会計 に投稿できません。Bot に、#会計 の閲覧・送信・履歴参照の権限を付けてから、もう一度押してください。',
-  postingUnknown: 'Bot が Discord の #会計 に投稿できるか、確かめられませんでした。少し待ってから、もう一度押してください。',
-  busy: 'ほかの記録と重なりました。もう一度押してください。',
-};
 
 const PROBLEMS: Record<InputProblem, string> = {
   title: '件名を入れてください。',
@@ -187,26 +287,15 @@ const PROBLEMS: Record<InputProblem, string> = {
   mismatch: '負担の合計を、金額と同じにしてください。',
   day: '立替日を入れてください。',
   memo: 'メモを短くしてください。',
+  unchanged: '変えたところがありません。',
 };
-
-function Notice({ title, children }: { title: string; children: ReactNode }) {
-  const notice = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    notice.current?.scrollIntoView({ block: 'center' });
-  }, []);
-  return (
-    <div ref={notice} className="notice" role="alert">
-      <b>{title}</b>
-      <p>{children}</p>
-    </div>
-  );
-}
 
 function TitleAndAmount(props: {
   title: string;
   amount: string;
   change: (part: { title?: string; amount?: string }) => void;
-  recall: (terms: TermsInput) => void;
+  /** 前の立替を呼び出したとき。呼び出せない画面では `null`。 */
+  recall: ((terms: TermsInput) => void) | null;
 }) {
   const { title, amount, change, recall } = props;
   const [searching, setSearching] = useState(false);
@@ -238,7 +327,7 @@ function TitleAndAmount(props: {
           onChange={(event) => change({ amount: event.target.value })}
         />
       </label>
-      {searching && title.trim() && (
+      {recall && searching && title.trim() && (
         <Past
           title={title}
           pick={(terms) => {
@@ -281,6 +370,8 @@ function Past({ title, pick }: { title: string; pick: (terms: TermsInput) => voi
 function Shares(props: {
   members: Candidate[];
   split: Split;
+  /** 訂正なら、今の貸し借りも並べる。 */
+  correcting: boolean;
   sharing: string[];
   values: Record<string, string>;
   preview: ExpensePreview | undefined;
@@ -288,7 +379,7 @@ function Shares(props: {
   toggle: (member: string) => void;
   fill: (member: string, value: string) => void;
 }) {
-  const { members, split, sharing, values, preview, settled, toggle, fill } = props;
+  const { members, split, correcting, sharing, values, preview, settled, toggle, fill } = props;
   return (
     <table className={split === 'ratio' ? 'shares wide' : 'shares'} aria-busy={!settled}>
       <thead>
@@ -325,7 +416,10 @@ function Shares(props: {
               </th>
               {split === 'ratio' && <td>{field('比率')}</td>}
               <td>{split === 'amounts' ? field('負担', rest) : chosen && (row ? digits(row.share) : '—')}</td>
-              <td className="amount">{row ? digits(row.balance, true) : '—'}</td>
+              <td className="amount">
+                {correcting && row && <span className="before">{digits(row.before, true)}</span>}
+                {row ? digits(row.after, true) : '—'}
+              </td>
             </tr>
           );
         })}
@@ -354,10 +448,11 @@ function RestLine(props: {
   );
 }
 
-function Day({ day, today, change }: { day: string; today: string; change: (day: string) => void }) {
+function Day(props: { day: string; today: string; change: ((day: string) => void) | null }) {
+  const { day, today, change } = props;
   const [changing, setChanging] = useState(false);
   const future = day > today && <span className="note">（未来の日付です）</span>;
-  if (changing) {
+  if (changing && change) {
     return (
       <label>
         立替日
@@ -371,16 +466,20 @@ function Day({ day, today, change }: { day: string; today: string; change: (day:
       立替日 {shortDay(day)}
       {day === today && '（今日）'}
       {future}
-      <button type="button" className="plain" aria-label="立替日を変える" onClick={() => setChanging(true)}>
-        変える
-      </button>
+      {change && (
+        <button type="button" className="plain" aria-label="立替日を変える" onClick={() => setChanging(true)}>
+          変える
+        </button>
+      )}
     </span>
   );
 }
 
 function Memo({ memo, change }: { memo: string; change: (memo: string) => void }) {
   const [writing, setWriting] = useState(memo !== '');
-  if (!writing) {
+  // 一度出した欄は、中身を消しても、打っている途中で引っ込めない。
+  if (!writing && memo !== '') setWriting(true);
+  if (!writing && memo === '') {
     return <button type="button" className="plain" onClick={() => setWriting(true)}>メモを足す</button>;
   }
   return (
@@ -388,27 +487,5 @@ function Memo({ memo, change }: { memo: string; change: (memo: string) => void }
       メモ
       <textarea rows={3} maxLength={1000} value={memo} onChange={(event) => change(event.target.value)} />
     </label>
-  );
-}
-
-function Result({ recorded, again }: { recorded: Recorded; again: () => void }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    window.scrollTo(0, 0);
-    heading.current?.focus();
-  }, []);
-  return (
-    <article className="detail">
-      <h1 ref={heading} tabIndex={-1}>登録しました</h1>
-      {!recorded.posted && (
-        <div className="notice">
-          <b>Discord への投稿は、まだです</b>
-          <p>あとで自動で送り直します。登録し直す必要はありません。</p>
-        </div>
-      )}
-      <LedgerRow line={recorded.line} />
-      <Balances balances={recorded.balances} />
-      <button type="button" onClick={again}>続けて登録する</button>
-    </article>
   );
 }

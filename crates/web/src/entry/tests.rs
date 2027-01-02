@@ -2,8 +2,9 @@ use super::*;
 use crate::value::{Fraction, Sign};
 use roomshare_application::ids::ConfirmationId;
 use roomshare_application::ledger::LedgerEvent;
-use roomshare_application::record::{calculate, Receipt, ReceiptKind};
+use roomshare_application::record::{calculate, ReasonInput, Receipt, ReceiptKind};
 use roomshare_domain::billing::{BillingMonth, BillingOccurrence, BillingRuleNo, IntervalMonths};
+use roomshare_domain::change::ChangeIntent;
 use roomshare_domain::ledger::RecordNo;
 use roomshare_domain::member::{DisplayName, Participation};
 use roomshare_domain::revision::EventSeq;
@@ -71,7 +72,7 @@ fn amount(sign: Sign, whole: &str, fraction: Option<(&str, &str)>) -> Amount {
 /// メンバーごとの、負担と登録した後の貸し借り。
 fn rows(preview: &ExpensePreview) -> Vec<(&str, &Amount, &Amount)> {
     let rows = preview.rows.iter().flatten();
-    rows.map(|r| (r.member.as_str(), &r.share, &r.balance))
+    rows.map(|r| (r.member.as_str(), &r.share, &r.after))
         .collect()
 }
 
@@ -80,6 +81,7 @@ fn 打っている間に_負担と登録した後の貸し借りを出す() {
     let shown = preview(
         &input("１,２０１", Split::Equal, &[("M-1", ""), ("M-3", "")]),
         &balances_now(),
+        None,
     )
     .unwrap();
     assert_eq!(shown.problem, None);
@@ -99,7 +101,7 @@ fn 打っている間に_負担と登録した後の貸し借りを出す() {
 fn 件名がまだでも計算は見せ_登録できない理由を1つ示す() {
     let mut untitled = input("1000", Split::Ratio, &[("M-1", "1"), ("M-3", "0．25")]);
     untitled.terms.title = " ".into();
-    let shown = preview(&untitled, &balances_now()).unwrap();
+    let shown = preview(&untitled, &balances_now(), None).unwrap();
     assert_eq!(shown.problem, Some(InputProblem::Title));
     assert_eq!(rows(&shown).len(), 3);
 
@@ -139,7 +141,7 @@ fn 件名がまだでも計算は見せ_登録できない理由を1つ示す() 
             InputProblem::Payer,
         ),
     ] {
-        let shown = preview(&case, &balances_now()).unwrap();
+        let shown = preview(&case, &balances_now(), None).unwrap();
         assert_eq!(shown.problem, Some(problem), "{case:?}");
     }
 }
@@ -148,7 +150,10 @@ fn 件名がまだでも計算は見せ_登録できない理由を1つ示す() 
 fn 残りの額は_最後の1人だけに勧める() {
     let rest = |shares: &[(&str, &str)]| {
         let input = input("4380", Split::Amounts, shares);
-        preview(&input, &balances_now()).unwrap().rest.unwrap()
+        preview(&input, &balances_now(), None)
+            .unwrap()
+            .rest
+            .unwrap()
     };
     let suggested = |amount: Amount, last: Option<&str>| Rest {
         amount,
@@ -244,4 +249,102 @@ fn 前の立替は_件名に合うものを新しい順に呼び出す() {
     assert_eq!(terms("料"), [third, second, first], "定期支払いは出さない");
     assert!(terms("無い").is_empty());
     assert!(terms(" ").is_empty());
+}
+
+/// あおいが900円払い、ひなたと半分ずつ負担した立替。
+fn change(recurring: bool) -> Change {
+    let equal = input("900", Split::Equal, &[("M-1", ""), ("M-3", "")]);
+    Change {
+        recurring: recurring.then_some(BillingOccurrence {
+            rule: BillingRuleNo::new(1).unwrap(),
+            month: BillingMonth::parse("2026-12").unwrap(),
+            interval: IntervalMonths::new(1).unwrap(),
+        }),
+        record: RecordKey::parse("r1").unwrap(),
+        no: RecordNo::new(1).unwrap(),
+        original: EventSeq::FIRST,
+        previous: EventSeq::new(4).unwrap(),
+        before: calculate(&RecordForm::Expense(equal.form()), &members()).unwrap(),
+        settled: true,
+        intent: ChangeIntent::Correct,
+        reason: ReasonInput::default(),
+    }
+}
+
+#[test]
+fn 訂正の計算は_元の立替を戻した貸し借りに_新しい内容を足す() {
+    let corrected = |amount: &str, recurring: bool, day: &str| {
+        let mut input = input(amount, Split::Equal, &[("M-1", ""), ("M-3", "")]);
+        input.day = day.into();
+        preview(&input, &balances_now(), Some(&change(recurring))).unwrap()
+    };
+    let shown = corrected("1000", false, "2026-12-30");
+    assert_eq!(shown.problem, None);
+    // 今の +100・−100 から、450 と 500 の差だけ動く。
+    assert_eq!(
+        rows(&shown),
+        [
+            (
+                "M-1",
+                &amount(Sign::Plus, "500", None),
+                &amount(Sign::Plus, "150", None)
+            ),
+            (
+                "M-2",
+                &amount(Sign::Zero, "0", None),
+                &amount(Sign::Zero, "0", None)
+            ),
+            (
+                "M-3",
+                &amount(Sign::Plus, "500", None),
+                &amount(Sign::Minus, "150", None)
+            ),
+        ]
+    );
+    let problem = |recurring, day| corrected("900", recurring, day).problem;
+    assert_eq!(problem(false, "2026-12-30"), Some(InputProblem::Unchanged));
+    assert_eq!(problem(false, "2026-12-29"), None);
+    assert_eq!(
+        problem(true, "2026-12-29"),
+        Some(InputProblem::Unchanged),
+        "定期支払いの立替日は変えられない"
+    );
+}
+
+#[test]
+fn 取消では_取り消した後の貸し借りと_選べる理由を出す() {
+    let now = Timestamp::from_unix_millis(1_798_642_800_000).unwrap();
+    let shown = |recurring| to_change(&change(recurring), 7, &balances_now(), now).unwrap();
+    let after: Vec<_> = shown(false)
+        .cancelled
+        .into_iter()
+        .map(|c| (c.name, c.after))
+        .collect();
+    assert_eq!(
+        after,
+        [
+            ("あおい".into(), amount(Sign::Minus, "350", None)),
+            ("みなと（停止中）".into(), amount(Sign::Zero, "0", None)),
+            ("ひなた".into(), amount(Sign::Plus, "350", None)),
+        ]
+    );
+    assert_eq!(
+        shown(false).seen,
+        SeenExpense {
+            record: "r1".into(),
+            version: 4,
+            settled: true,
+            members_version: 7,
+        }
+    );
+    let [mistake, refund, other] = [
+        ReasonChoice::Mistake,
+        ReasonChoice::FullRefund,
+        ReasonChoice::Other,
+    ];
+    assert_eq!(shown(false).reasons, [mistake, refund, other]);
+    assert_eq!(
+        shown(true).reasons,
+        [mistake, refund, ReasonChoice::NoCharge, other]
+    );
 }

@@ -57,6 +57,15 @@ export function useRemote<T>(
   return { remote, reload };
 }
 
+/** 最後に読めた内容。読み直しに失敗しても、入力の途中の画面は閉じない。 */
+export function useLatest<T>(remote: Remote<T>): T | null {
+  const [latest, setLatest] = useState<T | null>(null);
+  useEffect(() => {
+    if (remote.state === 'ready') setLatest(remote.content);
+  }, [remote]);
+  return latest;
+}
+
 async function read<T>(
   path: string,
   body: string | undefined,
