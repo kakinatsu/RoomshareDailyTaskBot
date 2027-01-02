@@ -182,8 +182,6 @@ pub(crate) async fn deliver_requests(
     let channel = AccountingChannel::from_env(env)?;
     let rules = store.rules().await?;
     let mut roster = None;
-    let mut skips = None;
-    let mut events = None;
     for (o, work) in unsent {
         let rule = rules
             .iter()
@@ -194,15 +192,10 @@ pub(crate) async fn deliver_requests(
         {
             continue;
         }
-        let events = match &events {
-            Some(events) => events,
-            None => events.insert(store.events().await?),
-        };
-        let skips = match &skips {
-            Some(skips) => skips,
-            None => skips.insert(store.billing_skips().await?),
-        };
-        let current = occurrence_now(events, skips, o.rule, o.month);
+        // 前の依頼を送っている間に、ほかの人がこの回を登録や請求なしにできる。
+        let events = store.events().await?;
+        let skips = store.billing_skips().await?;
+        let current = occurrence_now(&events, &skips, o.rule, o.month);
         let (mut body, result_view) = if current.state == OccurrenceState::Pending {
             let roster = match &roster {
                 Some(roster) => roster,
