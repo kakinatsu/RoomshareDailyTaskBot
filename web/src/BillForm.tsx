@@ -5,8 +5,6 @@ import { Form } from './ExpensePage.tsx';
 import { Notice, StageNotice, Submit } from './Stages.tsx';
 
 export interface BillFields extends ExpenseFields {
-  /** 金額だけでなく、件名や負担も変える。 */
-  whole: boolean;
   /** 最後に押したのが［今回は請求なし］か。 */
   skipping: boolean;
   /** 入力を始めたときに見ていた回。 */

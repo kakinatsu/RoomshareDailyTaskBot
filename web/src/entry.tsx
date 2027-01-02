@@ -30,6 +30,8 @@ export interface ExpenseFields {
   values: Values;
   day: string;
   memo: string;
+  /** 金額だけでなく、件名や負担も変える。 */
+  whole: boolean;
   /** 訂正の理由。 */
   reason: string;
   /** 訂正では、入力を始めたときに見ていた立替。 */
@@ -38,7 +40,9 @@ export interface ExpenseFields {
 
 export function fieldsOf({ terms, day, memo }: ExpenseInput, origin: ExpenseToChange | null = null): ExpenseFields {
   const blank: Values = { ratio: {}, amounts: {} };
-  return { ...withTerms({ values: blank }, terms), day, memo, reason: '', origin };
+  // 定期支払いの訂正は、金額だけの欄から始める。一人ずつ額を決めていれば、金額だけでは合計が合わない。
+  const whole = !origin?.recurring || terms.split === 'amounts';
+  return { ...withTerms({ values: blank }, terms), day, memo, whole, reason: '', origin };
 }
 
 /** 件名・金額・支払った人・分け方を、`input` のものに替える。 */

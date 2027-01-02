@@ -91,6 +91,7 @@ export function CorrectionPage({ id }: { id: string }) {
   return (
     <article className="detail">
       <h1>立替を訂正</h1>
+      {!entry.fields.whole && <p>{entry.fields.terms.title}</p>}
       {latest.seen.settled && <SettledNote />}
       {changed && origin && (
         <Notice title="この立替は、入力している間に変わりました">
@@ -112,6 +113,7 @@ export function CorrectionPage({ id }: { id: string }) {
         members={latest.members}
         today={latest.today}
         kind="correction"
+        parts={entry.fields.whole ? 'all' : 'amount'}
         verb="訂正"
         blocked={changed}
         fixedDay={latest.recurring}
@@ -120,7 +122,13 @@ export function CorrectionPage({ id }: { id: string }) {
           path: '/api/expense/correct',
           body: { operation: entry.operation, seen: latest.seen, input, reason: entry.fields.reason },
         })}
-      />
+      >
+        {!entry.fields.whole && (
+          <button type="button" className="plain" onClick={() => edit(() => ({ whole: true }))}>
+            金額のほかも変える
+          </button>
+        )}
+      </Form>
     </article>
   );
 }
