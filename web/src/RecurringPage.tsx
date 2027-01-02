@@ -1,4 +1,5 @@
 import type { Cell, LastTime, OccurrenceStatus, RecurringRow, RecurringTable } from './api-types.ts';
+import { billOf, useSent } from './entry.tsx';
 import { digits, everyMonths, monthName, monthsName, shortDay, yen } from './format.ts';
 import { Loaded } from './LedgerPage.tsx';
 import { OccurrenceView, RuleView } from './RecurringView.tsx';
@@ -15,6 +16,7 @@ export function RecurringPage({ url }: { url: URL }) {
   const of = url.searchParams.get('of');
   const { remote, reload } = useRemote<RecurringTable>(
     `/api/recurring${month ? `?${new URLSearchParams({ month })}` : ''}`,
+    { moment: String(useSent()) },
   );
   const base: Record<string, string> = month ? { month } : {};
   return (
@@ -24,7 +26,7 @@ export function RecurringPage({ url }: { url: URL }) {
       detail={
         rule &&
         (of ? (
-          <OccurrenceView rule={rule} month={of} settings={address({ ...base, rule })} />
+          <OccurrenceView key={billOf(rule, of)} rule={rule} month={of} settings={address({ ...base, rule })} />
         ) : (
           <RuleView rule={rule} />
         ))

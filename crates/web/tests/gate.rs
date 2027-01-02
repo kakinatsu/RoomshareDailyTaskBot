@@ -4,6 +4,8 @@
     clippy::arithmetic_side_effects,
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
+use roomshare_application::billing::delivery::BillingRequestPublisher;
+use roomshare_application::billing::entry::{SkipStore, Skipping, Target};
 use roomshare_application::billing::{BillingRule, BillingSkip};
 use roomshare_application::error::{AppError, StorageError};
 use roomshare_application::ids::{ConfirmationId, SessionId};
@@ -11,7 +13,7 @@ use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins};
 use roomshare_application::member::{MemberDirectory, ProfileUnavailable};
 use roomshare_application::record::delivery::RecordPublisher;
-use roomshare_application::record::entry::{EntryStore, MembersVersion};
+use roomshare_application::record::entry::{EntryStore, MembersVersion, Premise};
 use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::{AppResult, Change, Member, Receipt};
 use roomshare_application::task::board::{Extent, Finished, TaskReadStore};
@@ -119,12 +121,35 @@ impl EntryStore for EmptyBook {
     async fn change_target(&self, _: &RecordKey, _: ChangeIntent) -> AppResult<Change> {
         Err(StorageError::ReceiptReadFailed.into())
     }
-    async fn record(&self, receipt: &Receipt, _: u64) -> AppResult<Receipt> {
+    async fn billing_target(
+        &self,
+        _: BillingRuleNo,
+        _: BillingMonth,
+        _: Timestamp,
+    ) -> AppResult<Option<Target>> {
+        Ok(None)
+    }
+    async fn record(&self, receipt: &Receipt, _: &Premise) -> AppResult<Receipt> {
         Ok(receipt.clone())
     }
 }
 
+impl SkipStore for EmptyBook {
+    async fn skipped(&self, _: &SessionId) -> AppResult<Option<(BillingRuleNo, BillingMonth)>> {
+        Ok(None)
+    }
+    async fn skip(&self, _: &Skipping, _: &str, _: Timestamp) -> AppResult<bool> {
+        Ok(false)
+    }
+}
+
 struct NoPosts;
+
+impl BillingRequestPublisher for NoPosts {
+    async fn update_requests(&self) -> AppResult<()> {
+        Ok(())
+    }
+}
 
 impl RecordPublisher for NoPosts {
     type Error = AppError;

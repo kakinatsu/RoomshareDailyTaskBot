@@ -8,6 +8,7 @@
     )
 )]
 
+pub mod bill;
 mod cookie;
 pub mod entry;
 pub mod ledger;
@@ -17,7 +18,10 @@ pub mod tasks;
 mod types;
 pub mod value;
 
+use bill::{BillToPreview, RegisterBill, SkipBill};
 use entry::{CancelExpense, CorrectExpense, CorrectionToPreview, NotRecorded, RegisterExpense};
+use roomshare_application::billing::delivery::BillingRequestPublisher;
+use roomshare_application::billing::entry::{skip, SkipStore, Target};
 use roomshare_application::billing::table::{Billings, Plan};
 use roomshare_application::error::{
     invalid_data, AppError, ChangeError, MembersError, StorageError,
@@ -114,10 +118,10 @@ pub struct Sources<A, T, D, P> {
 /// `sources` は、確かめた操作者のために保存先を開く。
 pub async fn respond<
     S: LoginStore,
-    A: AccountingReadStore + EntryStore,
+    A: AccountingReadStore + SkipStore,
     T: TaskReadStore,
     D: MemberDirectory,
-    P: RecordPublisher<Error = AppError>,
+    P: RecordPublisher<Error = AppError> + BillingRequestPublisher,
 >(
     request: Incoming<'_>,
     logins: &Logins<S>,
@@ -132,10 +136,10 @@ pub async fn respond<
 
 async fn answer<
     S: LoginStore,
-    A: AccountingReadStore + EntryStore,
+    A: AccountingReadStore + SkipStore,
     T: TaskReadStore,
     D: MemberDirectory,
-    P: RecordPublisher<Error = AppError>,
+    P: RecordPublisher<Error = AppError> + BillingRequestPublisher,
 >(
     request: Incoming<'_>,
     logins: &Logins<S>,
@@ -169,10 +173,10 @@ async fn answer<
 
 /// ログイン中の人の要求。
 async fn operate<
-    A: AccountingReadStore + EntryStore,
+    A: AccountingReadStore + SkipStore,
     T: TaskReadStore,
     D: MemberDirectory,
-    P: RecordPublisher<Error = AppError>,
+    P: RecordPublisher<Error = AppError> + BillingRequestPublisher,
 >(
     request: Incoming<'_>,
     now: Timestamp,
@@ -288,9 +292,63 @@ async fn operate<
             let (Some(rule), Some(month)) = (rule(request.query), month(request.query)) else {
                 return Ok(Reply::NotFound);
             };
-            let book = Book::read(&sources()?, now).await?;
-            let detail = recurring::occurrence(&book.billings(), &book.people, rule, month)?;
+            let sources = sources()?;
+            let book = Book::read(&sources, now).await?;
+            let version = sources.accounting.members_version().await?.version;
+            let detail =
+                recurring::occurrence(&book.billings(), &book.people, rule, month, version)?;
             found_or_missing(detail.as_ref())
+        }
+        (Method::Post, "/api/recurring/register/preview") => {
+            let request: Option<BillToPreview> = serde_json::from_str(request.body).ok();
+            let Some((request, (rule, month))) = request.and_then(|request| {
+                let occurrence = request.occurrence()?;
+                Some((request, occurrence))
+            }) else {
+                return Ok(Reply::BadRequest);
+            };
+            let book = Book::read(&sources()?, now).await?;
+            let billings = book.billings();
+            let Some(plan) = billings.plan(rule) else {
+                return Ok(Reply::NotFound);
+            };
+            let Some(occurrence) = billings.starting(plan, month)? else {
+                return Ok(Reply::NotFound);
+            };
+            let target = Target::of(&billings, plan, &occurrence);
+            let past = book.overview.occurrences(rule);
+            let last = past.iter().find(|past| past.occurrence.month < month);
+            found(&bill::preview(
+                &target,
+                request.input.as_ref(),
+                &book.balances,
+                last.map(|past| &past.amount),
+            )?)
+        }
+        (Method::Post, "/api/recurring/register") => {
+            let request: Option<RegisterBill> = serde_json::from_str(request.body).ok();
+            let submission = request.and_then(|request| request.submission());
+            submitted(submission, sources, now).await
+        }
+        (Method::Post, "/api/recurring/skip") => {
+            let request: Option<SkipBill> = serde_json::from_str(request.body).ok();
+            let Some(skipping) = request.and_then(|request| request.skipping()) else {
+                return Ok(Reply::BadRequest);
+            };
+            let sources = sources()?;
+            match skip(&sources.accounting, &sources.publisher, &skipping, now).await {
+                Ok(()) => {
+                    let book = Book::read(&sources, now).await?;
+                    found(&entry::skipped(
+                        &book.overview,
+                        &book.balances,
+                        &book.people,
+                        skipping.seen.rule,
+                        skipping.seen.month,
+                    )?)
+                }
+                Err(error) => refused(error),
+            }
         }
         (Method::Get, "/api/recurring/rule") => {
             let Some(rule) = rule(request.query) else {
@@ -335,10 +393,10 @@ async fn operate<
 
 /// 立替への操作を1回だけ記録し、結果を返す。`None` は、要求が読めなかった。
 async fn submitted<
-    A: AccountingReadStore + EntryStore,
+    A: AccountingReadStore + SkipStore,
     T,
     D: MemberDirectory,
-    P: RecordPublisher<Error = AppError>,
+    P: RecordPublisher<Error = AppError> + BillingRequestPublisher,
 >(
     submission: Option<Submission>,
     sources: impl FnOnce() -> AppResult<Sources<A, T, D, P>>,
@@ -354,10 +412,15 @@ async fn submitted<
             let (overview, balances) = (&book.overview, &book.balances);
             found(&entry::recorded(overview, balances, &book.people, &key)?)
         }
-        Err(error) => match NotRecorded::of(error) {
-            Some(reason) => Ok(Reply::NotRecorded(json(&reason)?)),
-            None => Err(error),
-        },
+        Err(error) => refused(error),
+    }
+}
+
+/// 確かに記録していないなら、その理由を返す。
+fn refused(error: AppError) -> Result<Reply, AppError> {
+    match NotRecorded::of(error) {
+        Some(reason) => Ok(Reply::NotRecorded(json(&reason)?)),
+        None => Err(error),
     }
 }
 
@@ -462,7 +525,7 @@ fn id(query: &str) -> Option<String> {
 }
 
 fn rule(query: &str) -> Option<BillingRuleNo> {
-    BillingRuleNo::new(value(query, "rule")?.parse().ok()?)
+    bill::rule_of(&value(query, "rule")?)
 }
 
 fn month(query: &str) -> Option<BillingMonth> {

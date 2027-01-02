@@ -1,10 +1,20 @@
-import type { CancelExpense, CorrectExpense, NotRecorded, Recorded, RegisterExpense } from './api-types.ts';
+import type {
+  CancelExpense,
+  CorrectExpense,
+  NotRecorded,
+  Recorded,
+  RegisterBill,
+  RegisterExpense,
+  SkipBill,
+} from './api-types.ts';
 
-/** 立替を確定する要求。 */
+/** 記録を確定する要求。 */
 export type Request =
   | { path: '/api/expense'; body: RegisterExpense }
   | { path: '/api/expense/correct'; body: CorrectExpense }
-  | { path: '/api/expense/cancel'; body: CancelExpense };
+  | { path: '/api/expense/cancel'; body: CancelExpense }
+  | { path: '/api/recurring/register'; body: RegisterBill }
+  | { path: '/api/recurring/skip'; body: SkipBill };
 
 export type Outcome =
   | { state: 'recorded'; result: Recorded }
@@ -14,7 +24,7 @@ export type Outcome =
   /** 通信が切れたか、サーバーが応えられず、記録できたか分からない。 */
   | { state: 'unknown' };
 
-/** 立替を登録・訂正・取消する。同じ `operation` で送り直しても、1回だけ記録する。 */
+/** 立替を登録・訂正・取消するか、定期支払いの回を請求なしにする。同じ `operation` で送り直しても、1回だけ記録する。 */
 export async function submit({ path, body }: Request, send: typeof fetch): Promise<Outcome> {
   try {
     const response = await send(path, { method: 'POST', body: JSON.stringify(body) });

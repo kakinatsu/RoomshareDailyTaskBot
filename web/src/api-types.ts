@@ -163,7 +163,11 @@ skip: SkipStep | null,
 /**
  * 取り消した立替。
  */
-cancelled: string | null, occurrences: Array<Occurrence>, };
+cancelled: string | null, occurrences: Array<Occurrence>, 
+/**
+ * この回でできること。なければ `null`。
+ */
+entry: BillEntry | null, };
 
 export type SkipStep = { actor: Who, at: Moment, };
 
@@ -289,6 +293,10 @@ rows: Array<PreviewRow> | null,
  */
 rest: Rest | null, 
 /**
+ * 定期支払いの、前の回との差。
+ */
+difference: Amount | null, 
+/**
  * 登録できない理由。最初に見つかった1つ。
  */
 problem: InputProblem | null, };
@@ -374,6 +382,28 @@ operation: string, seen: SeenExpense, reason: ReasonChoice,
  * 理由が「その他」のときの説明。
  */
 text: string, };
+
+export type BillEntry = { seen: SeenBill, members: Array<Candidate>, 
+/**
+ * 登録するときの、はじめの入力。設定の内容と同じ。
+ */
+input: ExpenseInput, canRegister: boolean, canSkip: boolean, };
+
+export type SeenBill = { rule: string, month: string, event: number | null, skip: number | null, membersVersion: number, };
+
+export type BillToPreview = { rule: string, month: string, input: ExpenseInput | null, };
+
+export type RegisterBill = { 
+/**
+ * [`crate::entry::RegisterExpense`] と同じ、操作の ID。
+ */
+operation: string, seen: SeenBill, input: ExpenseInput | null, };
+
+export type SkipBill = { 
+/**
+ * [`crate::entry::RegisterExpense`] と同じ、操作の ID。
+ */
+operation: string, seen: SeenBill, };
 
 export type Recorded = { line: Line, 
 /**

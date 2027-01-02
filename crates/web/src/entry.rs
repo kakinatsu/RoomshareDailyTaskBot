@@ -15,6 +15,7 @@ use roomshare_application::record::entry::{
 use roomshare_application::record::overview::{Item, Kind, Overview, Record, Search};
 use roomshare_application::record::query::BalanceRow;
 use roomshare_application::record::{AppResult, Change, Delivery, Member, Preview, RecordForm};
+use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::change::ReasonPreset;
 use roomshare_domain::expense::{
     AmountsRest, ExpenseDate, ExpenseForm, ExpenseInputError, TermsError,
@@ -23,7 +24,7 @@ use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
-use roomshare_domain::{ExactAmount, MemberId};
+use roomshare_domain::{Actor, ExactAmount, MemberId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -88,6 +89,8 @@ pub struct ExpensePreview {
     pub rows: Option<Vec<PreviewRow>>,
     /// 一人ずつ金額を決めるときの、残りの額。
     pub rest: Option<Rest>,
+    /// 定期支払いの、前の回との差。
+    pub difference: Option<Amount>,
     /// 登録できない理由。最初に見つかった1つ。
     pub problem: Option<InputProblem>,
 }
@@ -216,7 +219,7 @@ pub struct CancelExpense {
     pub text: String,
 }
 
-/// 登録・訂正・取消の結果。
+/// 立替の登録・訂正・取消と、請求なしの結果。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Recorded {
@@ -235,7 +238,7 @@ pub enum NotRecorded {
     Input,
     /// 見ていた間に、会計メンバーが変わった。
     MembersChanged,
-    /// 見ていた間に、対象の立替が訂正・取消されたか、精算に入った。
+    /// 見ていた間に、対象の立替か定期支払いの回が変わったか、立替が精算に入った。
     RecordChanged,
     /// 同じ操作で、別の内容がもう記録されている。
     AlreadyUsed,
@@ -281,6 +284,14 @@ impl NotRecorded {
 }
 
 impl ExpenseInput {
+    pub(crate) fn of(form: &ExpenseForm) -> Option<Self> {
+        Some(Self {
+            terms: TermsInput::of(form)?,
+            day: form.expense_date.clone(),
+            memo: form.description.clone(),
+        })
+    }
+
     pub(crate) fn form(&self) -> ExpenseForm {
         let TermsInput {
             title,
@@ -379,11 +390,7 @@ pub(crate) fn start(
     Ok(NewExpense {
         members_version: version,
         members: candidates(&people, &names),
-        input: ExpenseInput {
-            terms: TermsInput::of(&form).ok_or_else(invalid_data)?,
-            day: form.expense_date,
-            memo: form.description,
-        },
+        input: ExpenseInput::of(&form).ok_or_else(invalid_data)?,
     })
 }
 
@@ -410,11 +417,7 @@ pub(crate) fn to_change(
             members_version,
         },
         members: candidates(&people, &names),
-        input: ExpenseInput {
-            terms: TermsInput::of(&form).ok_or_else(invalid_data)?,
-            day: form.expense_date,
-            memo: form.description,
-        },
+        input: ExpenseInput::of(&form).ok_or_else(invalid_data)?,
         today: ExpenseDate::day_of(now)
             .ok_or_else(invalid_data)?
             .to_string(),
@@ -450,20 +453,30 @@ pub(crate) fn preview(
 ) -> AppResult<ExpensePreview> {
     let form = input.form();
     let members: Vec<Member> = now.iter().map(|row| row.member.clone()).collect();
-    let known = |id: &MemberId| members.iter().any(|m| m.id() == id);
     let replaced = |id: &MemberId| match change.map(|c| &c.before) {
         Some(Preview::Expense { expense, .. }) => expense.terms().delta_of(id),
         Some(Preview::Adjustment { .. }) | None => ExactAmount::zero(),
     };
+    let checked = match change {
+        Some(change) => entry::correction(change, &form, &members),
+        None => entry::preview(&form, &members),
+    };
+    calculation(&form, now, replaced, checked)
+}
+
+/// 打たれた内容の計算。`replaced` は、置き換える前の立替での、その人の増減。
+pub(crate) fn calculation(
+    form: &ExpenseForm,
+    now: &[BalanceRow],
+    replaced: impl Fn(&MemberId) -> ExactAmount,
+    checked: AppResult<Preview>,
+) -> AppResult<ExpensePreview> {
+    let known = |id: &MemberId| now.iter().any(|row| row.member.id() == id);
     // 件名などがまだでも、額と人が決まっていれば計算を見せる。
     let terms = form
         .terms()
         .ok()
         .filter(|terms| known(terms.payer()) && terms.shares().keys().all(known));
-    let checked = match change {
-        Some(change) => entry::correction(change, &form, &members),
-        None => entry::preview(&form, &members),
-    };
     Ok(ExpensePreview {
         rows: terms.map(|terms| {
             now.iter()
@@ -480,6 +493,7 @@ pub(crate) fn preview(
                 .collect()
         }),
         rest: form.amounts_rest().map(|rest| Rest::of(&rest)),
+        difference: None,
         problem: match checked {
             Ok(_) => None,
             Err(AppError::Expense(problem)) => Some(problem.into()),
@@ -489,7 +503,7 @@ pub(crate) fn preview(
     })
 }
 
-fn names_of(people: &People) -> Names<'_> {
+pub(crate) fn names_of(people: &People) -> Names<'_> {
     Names::new(
         people,
         people.members.iter().map(|m| (m.id(), m.name())),
@@ -497,7 +511,7 @@ fn names_of(people: &People) -> Names<'_> {
     )
 }
 
-fn candidates(people: &People, names: &Names<'_>) -> Vec<Candidate> {
+pub(crate) fn candidates(people: &People, names: &Names<'_>) -> Vec<Candidate> {
     in_order(&people.members)
         .map(|member| Candidate {
             member: member.id().as_str().into(),
@@ -656,6 +670,32 @@ pub(crate) fn recorded(
         posted: record
             .versions()
             .all(|version| version.receipt.delivery == Delivery::Sent),
+        balances: balances(balance_rows, &names),
+    })
+}
+
+/// 回を請求なしにした結果。
+pub(crate) fn skipped(
+    overview: &Overview,
+    balance_rows: &[BalanceRow],
+    people: &People,
+    rule: BillingRuleNo,
+    month: BillingMonth,
+) -> AppResult<Recorded> {
+    let skip = overview.skip(rule, month).ok_or_else(invalid_data)?;
+    let row = overview
+        .rows()
+        .iter()
+        .find(|row| matches!(&row.item, Item::Skip(one) if one == skip))
+        .ok_or_else(invalid_data)?;
+    let names = Names::new(
+        people,
+        shown_members(balance_rows),
+        [Actor::Member(skip.actor)],
+    );
+    Ok(Recorded {
+        line: line(row, &names)?,
+        posted: true,
         balances: balances(balance_rows, &names),
     })
 }

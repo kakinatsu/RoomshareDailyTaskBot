@@ -3,6 +3,7 @@ use roomshare_application::billing::delivery::{
     BillingRequestClaim, BillingRequestOutcome, BillingRequestStore, BillingResultDelivery,
     BillingResultView,
 };
+use roomshare_application::billing::entry::{SeenOccurrence, SkipStore, Skipping};
 use roomshare_application::billing::{occurrence_now, BillingRequest, BillingSkip};
 use roomshare_application::ids::ChannelId;
 use roomshare_application::record::Member;
@@ -10,6 +11,7 @@ use roomshare_dialogue::billing::flow::{
     ConfirmSkipOutcome, ConfirmSkipRequest, SkipConfirmation, SkipSource,
 };
 use roomshare_domain::billing::OccurrenceState;
+use roomshare_domain::revision::EventSeq;
 
 #[derive(Deserialize)]
 struct RequestRow {
@@ -63,6 +65,8 @@ impl SkipConfirmationRow {
         })
     }
 }
+
+const INSERT_SKIP: &str = "INSERT INTO billing_skips(guild,rule,month,actor,at,title,confirmation,through_seq) VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(seq),0) FROM ledger_events WHERE guild=?1))";
 
 /// 回（?1 サーバー、?2 設定、?3 月）の、いちばん新しい立替のイベント。なければ 0。
 const NEWEST_EVENT: &str = "(SELECT COALESCE(MAX(e.seq),0) FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record WHERE r.guild=?1 AND r.rule=?2 AND r.month=?3)";
@@ -227,7 +231,7 @@ impl D1Accounting {
                 ],
             )?,
             self.sql(
-                "INSERT INTO billing_skips(guild,rule,month,actor,at,title,confirmation,through_seq) VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(seq),0) FROM ledger_events WHERE guild=?1))",
+                INSERT_SKIP,
                 &[
                     self.g(),
                     number(o.rule.get())?,
@@ -252,6 +256,46 @@ impl D1Accounting {
         }
         Ok(ConfirmSkipOutcome::Skipped)
     }
+    /// 回が `seen` のままで、操作できることを確かめ、回がまだなければ作る。出してある登録依頼は、結果を反映し直す。
+    pub(crate) fn occurrence_statements(
+        &self,
+        seen: &SeenOccurrence,
+        now: Timestamp,
+        skipping: bool,
+    ) -> AppResult<Vec<D1PreparedStatement>> {
+        let of = |rest: Vec<JsValue>| -> AppResult<Vec<JsValue>> {
+            let mut values = vec![
+                self.g(),
+                number(seen.rule.get())?,
+                seen.month.to_string().into(),
+            ];
+            values.extend(rest);
+            Ok(values)
+        };
+        // 終了した後の月では、既にある回を請求なしにすることだけができる。
+        let open = if skipping {
+            "EXISTS(SELECT 1 FROM billing_occurrences WHERE guild=?1 AND rule=?2 AND month=?3)"
+        } else {
+            "0"
+        };
+        Ok(vec![
+            self.sql(
+                &format!("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT ({NEWEST_EVENT}=?4 AND (SELECT COALESCE(MAX(ordinal),0) FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3)=?5 AND (NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3) OR {open}))"),
+                &of(vec![
+                    number(seen.event.map_or(0, EventSeq::get))?,
+                    number(seen.skip.unwrap_or(0))?,
+                ])?,
+            )?,
+            self.sql(
+                "INSERT OR IGNORE INTO billing_occurrences(guild,rule,month,created_at) VALUES(?1,?2,?3,?4)",
+                &of(vec![number(millis(now)?)?])?,
+            )?,
+            self.sql(
+                "UPDATE billing_requests SET result_status='pending' WHERE guild=?1 AND rule=?2 AND month=?3",
+                &of(vec![])?,
+            )?,
+        ])
+    }
     pub(crate) fn pending_occurrence_guard(
         &self,
         o: BillingOccurrence,
@@ -264,6 +308,58 @@ impl D1Accounting {
             format!("({NEWEST_EVENT}=0 OR EXISTS(SELECT 1 FROM ledger_events e JOIN record_changes c ON c.guild=e.guild AND c.confirmation=e.confirmation WHERE e.guild=?1 AND e.seq={NEWEST_EVENT} AND e.kind='expense_cancelled' AND c.reason_preset IS NOT 'no_charge'))")
         };
         self.sql(&format!("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM billing_occurrences o JOIN billing_rules r ON r.guild=o.guild AND r.no=o.rule WHERE o.guild=?1 AND o.rule=?2 AND o.month=?3 AND r.kind='variable') AND NOT {} AND {open})", skipped_now()), &[self.g(), number(o.rule.get())?, o.month.to_string().into()])
+    }
+}
+
+impl SkipStore for D1Accounting {
+    async fn skipped(&self, id: &SessionId) -> AppResult<Option<(BillingRuleNo, BillingMonth)>> {
+        #[derive(Deserialize)]
+        struct Row {
+            rule: u64,
+            month: String,
+        }
+        self.sql(
+            "SELECT rule,month FROM billing_skips WHERE guild=?1 AND confirmation=?2 AND actor=?3",
+            &[self.g(), id.as_str().into(), self.a()],
+        )?
+        .first::<Row>(None)
+        .await
+        .map_err(|_| AppError::Storage(StorageError::ReadFailed))?
+        .map(|row| {
+            Ok((
+                read(BillingRuleNo::new(row.rule))?,
+                BillingMonth::parse(&row.month).map_err(|_| invalid())?,
+            ))
+        })
+        .transpose()
+    }
+    async fn skip(&self, skipping: &Skipping, title: &str, now: Timestamp) -> AppResult<bool> {
+        let SeenOccurrence { rule, month, .. } = skipping.seen;
+        let mut batch = self.occurrence_statements(&skipping.seen, now, true)?;
+        batch.push(self.sql(
+            INSERT_SKIP,
+            &[
+                self.g(),
+                number(rule.get())?,
+                month.to_string().into(),
+                self.a(),
+                number(millis(now)?)?,
+                title.into(),
+                skipping.operation.as_str().into(),
+            ],
+        )?);
+        match self.db.batch(batch).await {
+            Ok(_) => Ok(true),
+            Err(error)
+                if crate::d1::retryable(&error.to_string())
+                    || error
+                        .to_string()
+                        .contains("UNIQUE constraint failed: billing_skips.") =>
+            {
+                Ok(false)
+            }
+            Err(_) => Err(unknown()),
+        }
     }
 }
 

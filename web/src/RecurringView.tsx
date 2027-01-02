@@ -1,39 +1,71 @@
 import type { OccurrenceDetail, OccurrenceStatus, Planned, RuleDetail, Terms } from './api-types.ts';
+import { type BillFields, BillForm, billVerb } from './BillForm.tsx';
+import { billOf, useEntry } from './entry.tsx';
 import { everyMonths, longDay, monthsName, SPLITS, whoName, yen } from './format.ts';
 import { Loaded } from './LedgerPage.tsx';
 import { Fact, PastBars, RecordView } from './RecordView.tsx';
-import { useRemote } from './remote.ts';
+import { useLatest, useRemote } from './remote.ts';
 import { Link } from './route.tsx';
+import { Notice, Result, Unconfirmed } from './Stages.tsx';
 
 /** 1回分の中身。立替があれば、その立替を出す。 */
 export function OccurrenceView({ rule, month, settings }: { rule: string; month: string; settings: string }) {
+  const { entry, recorded, sent, send, close, discard } = useEntry<BillFields>(billOf(rule, month));
   const { remote, reload } = useRemote<OccurrenceDetail>(
     `/api/recurring/occurrence?${new URLSearchParams({ rule, month })}`,
+    { moment: String(sent) },
   );
+  const latest = useLatest(remote);
+  if (recorded) {
+    return (
+      <Result title={recorded.line.item.kind === 'skip' ? '請求なしにしました' : '登録しました'} recorded={recorded}>
+        <button type="button" onClick={close}>この回を開く</button>
+      </Result>
+    );
+  }
+  if (entry && entry.stage.state !== 'editing' && !latest?.entry) {
+    return (
+      <Unconfirmed
+        title={latest ? `${latest.title}（${monthsName(latest.months)}）` : '定期支払い'}
+        verb={billVerb(entry.fields)}
+        stage={entry.stage}
+        retry={(request) => void send(request, entry.stage)}
+      />
+    );
+  }
+  if (!latest) return <Loaded remote={remote} reload={reload}>{() => null}</Loaded>;
   return (
-    <Loaded remote={remote} reload={reload}>
-      {(occurrence) => (
-        <div className="detail">
-          {occurrence.status.kind === 'registered' ? (
-            <RecordView id={occurrence.status.record} />
-          ) : (
-            <Unregistered occurrence={occurrence} />
-          )}
-          <Link to={settings}>{occurrence.title}の設定を見る</Link>
-        </div>
+    <div className="detail">
+      {!latest.entry && entry?.touched && (
+        <Notice title="この回は、入力している間に変わりました">
+          下が今の状態です。打った内容は、記録していません。
+          <span className="actions">
+            <button type="button" onClick={discard}>分かりました</button>
+          </span>
+        </Notice>
       )}
-    </Loaded>
+      {latest.status.kind === 'registered' ? (
+        <RecordView id={latest.status.record} />
+      ) : (
+        <Unregistered occurrence={latest} rule={rule} month={month} />
+      )}
+      <Link to={settings}>{latest.title}の設定を見る</Link>
+    </div>
   );
 }
 
-function Unregistered({ occurrence }: { occurrence: OccurrenceDetail }) {
-  const { title, months, day, status, terms, skip, cancelled, occurrences } = occurrence;
+function Unregistered(props: { occurrence: OccurrenceDetail; rule: string; month: string }) {
+  const { occurrence, rule, month } = props;
+  const { title, months, day, status, terms, skip, cancelled, occurrences, entry } = occurrence;
   return (
     <article className="detail">
-      <h1>
-        {title}（{monthsName(months)}）
-      </h1>
-      <p>{explain(status)}</p>
+      <div>
+        <h1>
+          {title}（{monthsName(months)}）
+        </h1>
+        <p>{explain(status)}</p>
+      </div>
+      {entry && <BillForm rule={rule} month={month} fixed={terms.automatic} scheduled={status.kind === 'scheduled'} latest={entry} />}
       <dl className="facts">
         <Fact name="予定日">{longDay(day)}</Fact>
         <TermFacts terms={terms} />

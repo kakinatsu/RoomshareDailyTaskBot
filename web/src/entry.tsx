@@ -5,6 +5,16 @@ import { Login } from './remote.ts';
 
 export const NEW_EXPENSE = '/expense/new';
 export const correctionOf = (record: string) => `/expense/correct?${new URLSearchParams({ id: record })}`;
+/** 定期支払いの回の画面。どの月の表から開いても、同じ入力を使う。 */
+export const billOf = (rule: string, month: string) => `/recurring?${new URLSearchParams({ rule, of: month })}`;
+
+/** 画面を開いているアドレスの、入力の置き場所。 */
+export function entryAddress({ pathname, search, searchParams }: URL): string {
+  const rule = searchParams.get('rule');
+  const of = searchParams.get('of');
+  return pathname === '/recurring' && rule && of ? billOf(rule, of) : pathname + search;
+}
+
 export const cancellationOf = (record: string) => `/expense/cancel?${new URLSearchParams({ id: record })}`;
 
 /** 金額と比率で分けるときに、一人ずつ打った値。分け方を変えて戻しても残す。 */
@@ -71,6 +81,7 @@ interface Keeper {
   send: (address: string, request: Request, before: Stage) => Promise<void>;
   /** 記録できたものを見終えた。 */
   close: (address: string) => void;
+  discard: (address: string) => void;
 }
 
 const Context = createContext<Keeper | null>(null);
@@ -85,7 +96,7 @@ export const useSent = () => useKeeper().kept.sent;
 
 /** 画面 `address` の入力。1つの画面の入力は、いつも同じ型 `F` で使う。 */
 export function useEntry<F>(address: string) {
-  const { kept, change, send, close } = useKeeper();
+  const { kept, change, send, close, discard } = useKeeper();
   const actions = useMemo(() => {
     const begin = (fields: F): Entry<F> => ({
       fields,
@@ -105,8 +116,10 @@ export function useEntry<F>(address: string) {
         ),
       send: (request: Request, before: Stage) => send(address, request, before),
       close: () => close(address),
+      /** 打った内容を捨てる。 */
+      discard: () => discard(address),
     };
-  }, [address, change, send, close]);
+  }, [address, change, send, close, discard]);
   return {
     entry: (kept.entries[address] as Entry<F> | undefined) ?? null,
     /** 最後に記録できたもの。 */
@@ -163,7 +176,8 @@ export function EntryKeeper({ address, children }: { address: string; children: 
       setKept((now) => ({ ...now, sent: now.sent + 1 }));
     };
     const close: Keeper['close'] = (at) => setKept((now) => ({ ...now, recorded: without(now.recorded, at) }));
-    return { change, send, close };
+    const discard: Keeper['discard'] = (at) => setKept((now) => ({ ...now, entries: without(now.entries, at) }));
+    return { change, send, close, discard };
   }, [expired]);
 
   // 結果の画面を離れたら、次に開いたときは入力から始める。

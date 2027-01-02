@@ -80,3 +80,9 @@ pub trait BillingRequestStore {
         outcome: BillingRequestOutcome,
     ) -> AppResult<()>;
 }
+
+/// 出してある登録依頼の投稿に、今の結果を反映する。
+#[expect(async_fn_in_trait, reason = "保存先の非同期処理に Send を要求しない")]
+pub trait BillingRequestPublisher {
+    async fn update_requests(&self) -> AppResult<()>;
+}

@@ -1,5 +1,6 @@
 //! 画面が使う TypeScript の型を、この crate の型から作る。
 
+use crate::bill::{BillEntry, BillToPreview, RegisterBill, SeenBill, SkipBill};
 use crate::entry::{
     BalanceChange, CancelExpense, Candidate, CorrectExpense, CorrectionToPreview, ExpenseInput,
     ExpensePreview, ExpenseToChange, InputProblem, NewExpense, NotRecorded, PastExpense,
@@ -44,7 +45,7 @@ fn 画面の型は_この窓口の型と同じ() {
             TaskStanding, TaskStep, TaskStepAction, TaskChange, ExpenseInput, TermsInput,
             ShareInput, NewExpense, Candidate, ExpensePreview, PreviewRow, Rest, InputProblem,
             PastExpense, RegisterExpense, ExpenseToChange, SeenExpense, BalanceChange,
-            CorrectionToPreview, CorrectExpense, CancelExpense, Recorded, NotRecorded,
+            CorrectionToPreview, CorrectExpense, CancelExpense, BillEntry, SeenBill, BillToPreview, RegisterBill, SkipBill, Recorded, NotRecorded,
         )
     );
     if std::env::var_os("UPDATE_TYPES").is_some() {

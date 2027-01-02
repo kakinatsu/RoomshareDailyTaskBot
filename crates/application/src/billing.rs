@@ -1,4 +1,5 @@
 pub mod delivery;
+pub mod entry;
 pub mod table;
 
 use crate::error::invalid_data;
