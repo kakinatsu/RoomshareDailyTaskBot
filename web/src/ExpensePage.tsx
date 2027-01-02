@@ -1,5 +1,6 @@
-import { type FocusEvent, useEffect, useRef, useState } from 'react';
+import { type FocusEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import type {
+  Amount,
   Candidate,
   ExpenseInput,
   ExpensePreview,
@@ -49,6 +50,7 @@ export function ExpensePage() {
             entry={entry}
             members={latest.members}
             today={latest.input.day}
+            kind="new"
             verb="登録"
             previewed={(input) => ({ path: '/api/expense/preview', body: input })}
             request={(input) => ({
@@ -109,6 +111,7 @@ export function CorrectionPage({ id }: { id: string }) {
         entry={entry}
         members={latest.members}
         today={latest.today}
+        kind="correction"
         verb="訂正"
         blocked={changed}
         fixedDay={latest.recurring}
@@ -146,24 +149,37 @@ function OthersChanges({ before, after }: { before: ExpenseToChange; after: Expe
   );
 }
 
-function Form(props: {
+/** 立替の内容を入れて、確定する欄。 */
+export function Form(props: {
   address: string;
   entry: Entry<ExpenseFields>;
   members: Candidate[];
-  today: string;
+  /** 定期支払いでは立替日を出さないので、`null`。 */
+  today: string | null;
+  kind: 'new' | 'correction' | 'bill';
+  /** 打てる欄。 */
+  parts?: 'all' | 'amount' | 'none';
   verb: '登録' | '訂正';
+  /** 確定の途中の案内で使う、操作の名前。 */
+  stageVerb?: string;
   /** ほかに確かめることがあり、まだ確定できない。 */
   blocked?: boolean;
   /** 立替日を変えられない。 */
   fixedDay?: boolean;
   previewed: (input: ExpenseInput) => { path: string; body: unknown };
   request: (input: ExpenseInput) => Request;
+  /** 確定を押したとき。 */
+  sending?: () => void;
+  /** 負担の表の下に置くもの。 */
+  children?: ReactNode;
 }) {
-  const { address, entry, members, today, verb, blocked = false, fixedDay = false, previewed, request } = props;
+  const { address, entry, members, today, kind, parts = 'all', verb, stageVerb = verb } = props;
+  const { blocked = false, fixedDay = false, previewed, request, sending, children } = props;
   const { sent, edit, send } = useEntry<ExpenseFields>(address);
   const { terms, sharing, values, day, memo, reason } = entry.fields;
   const { stage } = entry;
-  const correcting = verb === '訂正';
+  const correcting = kind === 'correction';
+  const whole = parts === 'all';
   const { split } = terms;
   const input: ExpenseInput = {
     terms: {
@@ -191,10 +207,29 @@ function Form(props: {
   // 欄で Enter を押しただけでは確定しないよう、送信ボタン（type="submit"）は置かない。
   return (
     <form className="entry" onSubmit={(event) => event.preventDefault()}>
-      {!blocked && <StageNotice stage={stage} verb={verb} />}
+      {!blocked && <StageNotice stage={stage} verb={stageVerb} />}
       <fieldset disabled={stage.state !== 'editing'}>
-        <TitleAndAmount title={terms.title} amount={terms.amount} change={change} recall={correcting ? null : (past) => edit((now) => withTerms(now, past))} />
-        <div role="group" aria-labelledby="payer">
+        {whole && (
+          <TitleAndAmount
+            title={terms.title}
+            amount={terms.amount}
+            change={change}
+            recall={kind === 'new' ? (past) => edit((now) => withTerms(now, past)) : null}
+          />
+        )}
+        {parts === 'amount' && (
+          <label>
+            金額（円）
+            <input
+              value={terms.amount}
+              inputMode="numeric"
+              autoComplete="off"
+              onChange={(event) => change({ amount: event.target.value })}
+            />
+          </label>
+        )}
+        {preview?.difference && parts !== 'none' && <p role="status">{comparison(preview.difference)}</p>}
+        {whole && <div role="group" aria-labelledby="payer">
           <span id="payer" className="label">支払った人</span>
           <div className="choices">
             {members.map(({ member, name }) => (
@@ -203,20 +238,21 @@ function Form(props: {
               </button>
             ))}
           </div>
-        </div>
+        </div>}
         <div role="group" aria-labelledby="shares">
           <div className="between">
             <span id="shares" className="label">負担</span>
-            <span role="group" aria-label="分け方" className="splits">
+            {whole && <span role="group" aria-label="分け方" className="splits">
               {(['equal', 'amounts', 'ratio'] as const).map((method) => (
                 <button key={method} type="button" aria-pressed={split === method} onClick={() => change({ split: method })}>
                   {SPLITS[method]}
                 </button>
               ))}
-            </span>
+            </span>}
           </div>
           <Shares
-            members={members}
+            members={whole ? members : members.filter(({ member }) => sharing.includes(member) || terms.payer === member)}
+            locked={!whole}
             split={split}
             correcting={correcting}
             sharing={sharing}
@@ -232,7 +268,7 @@ function Form(props: {
               if (split !== 'equal') fill(split, member, value);
             }}
           />
-          {split === 'amounts' && preview?.rest && (
+          {whole && split === 'amounts' && preview?.rest && (
             <RestLine
               rest={preview.rest}
               nameOf={nameOf}
@@ -243,10 +279,15 @@ function Form(props: {
             {correcting ? '貸し借りは、上が今の額、下が訂正した後の額です。' : '貸し借りは、登録した後の額です。'}
             ＋は受け取る額、−は払う額です。</p>
         </div>
-        <div className="extras">
-          <Day day={day} today={today} change={fixedDay ? null : (next) => edit(() => ({ day: next }))} />
-          <Memo memo={memo} change={(next) => edit(() => ({ memo: next }))} />
-        </div>
+        {whole && (
+          <div className="extras">
+            {today !== null && (
+              <Day day={day} today={today} change={fixedDay ? null : (next) => edit(() => ({ day: next }))} />
+            )}
+            <Memo memo={memo} change={(next) => edit(() => ({ memo: next }))} />
+          </div>
+        )}
+        {children}
         {correcting && (
           <label>
             理由（書かなくてもかまいません）
@@ -270,11 +311,20 @@ function Form(props: {
         verb={`${verb}する`}
         ready={settled && preview?.problem === null && !blocked}
         problem={preview?.problem && PROBLEMS[preview.problem]}
-        confirm={() => void send(request(input), stage)}
+        confirm={() => {
+          sending?.();
+          void send(request(input), stage);
+        }}
         retry={(unknown) => void send(unknown, stage)}
       />
     </form>
   );
+}
+
+function comparison(difference: Amount): string {
+  if (difference.sign === 'zero') return '前回と同じ額です。';
+  const size = yen({ ...difference, sign: 'plus' });
+  return difference.sign === 'plus' ? `前回より${size}多い額です。` : `前回より${size}少ない額です。`;
 }
 
 const PROBLEMS: Record<InputProblem, string> = {
@@ -370,6 +420,8 @@ function Past({ title, pick }: { title: string; pick: (terms: TermsInput) => voi
 function Shares(props: {
   members: Candidate[];
   split: Split;
+  /** 負担する人と分け方を変えられない。 */
+  locked: boolean;
   /** 訂正なら、今の貸し借りも並べる。 */
   correcting: boolean;
   sharing: string[];
@@ -379,13 +431,14 @@ function Shares(props: {
   toggle: (member: string) => void;
   fill: (member: string, value: string) => void;
 }) {
-  const { members, split, correcting, sharing, values, preview, settled, toggle, fill } = props;
+  const { members, split, locked, correcting, sharing, values, preview, settled, toggle, fill } = props;
+  const ratio = split === 'ratio' && !locked;
   return (
-    <table className={split === 'ratio' ? 'shares wide' : 'shares'} aria-busy={!settled}>
+    <table className={ratio ? 'shares wide' : 'shares'} aria-busy={!settled}>
       <thead>
         <tr>
           <th scope="col">負担する人</th>
-          {split === 'ratio' && <th scope="col">比率</th>}
+          {ratio && <th scope="col">比率</th>}
           <th scope="col">負担<wbr />（円）</th>
           <th scope="col">貸し借り<wbr />（円）</th>
         </tr>
@@ -409,13 +462,17 @@ function Shares(props: {
           return (
             <tr key={member}>
               <th scope="row">
-                <label>
-                  <input type="checkbox" checked={chosen} onChange={() => toggle(member)} />
-                  {name}
-                </label>
+                {locked ? (
+                  name
+                ) : (
+                  <label>
+                    <input type="checkbox" checked={chosen} onChange={() => toggle(member)} />
+                    {name}
+                  </label>
+                )}
               </th>
-              {split === 'ratio' && <td>{field('比率')}</td>}
-              <td>{split === 'amounts' ? field('負担', rest) : chosen && (row ? digits(row.share) : '—')}</td>
+              {ratio && <td>{field('比率')}</td>}
+              <td>{split === 'amounts' && !locked ? field('負担', rest) : chosen && (row ? digits(row.share) : '—')}</td>
               <td className="amount">
                 {correcting && row && <span className="before">{digits(row.before, true)}</span>}
                 {row ? digits(row.after, true) : '—'}

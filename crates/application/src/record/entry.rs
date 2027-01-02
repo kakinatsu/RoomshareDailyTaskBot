@@ -4,9 +4,11 @@ use super::{
     calculate, change_delta, check_change, validate_reason, AppResult, Change, Delivery, Member,
     Preview, ReasonInput, Receipt, ReceiptKind, RecordForm,
 };
+use crate::billing::entry::{SeenOccurrence, Target};
 use crate::error::{AdjustmentError, AppError, ChangeError, FormError, SettlementError};
 use crate::ids::{ConfirmationId, RequestKey, SessionId};
 use crate::record::delivery::RecordPublisher;
+use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
 use roomshare_domain::change::{ChangeIntent, ReasonPreset};
 use roomshare_domain::expense::{ExpenseForm, ExpenseInputError};
 use roomshare_domain::ledger::{RecordFamily, RecordKey};
@@ -20,6 +22,14 @@ pub struct MembersVersion {
     pub members: Vec<Member>,
 }
 
+/// 利用者が見ていたもの。記録と同時に、今も同じかを確かめる。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Premise {
+    pub members_version: u64,
+    /// 定期支払いの回を登録するときの、その回。
+    pub occurrence: Option<SeenOccurrence>,
+}
+
 /// 立替の記録先。サーバーと、操作した人で絞ってある。
 #[expect(
     async_fn_in_trait,
@@ -31,9 +41,16 @@ pub trait EntryStore {
     async fn recorded(&self, id: &ConfirmationId) -> AppResult<Option<Receipt>>;
     /// 立替 `record` の今の内容。取り消してあれば誤り。
     async fn change_target(&self, record: &RecordKey, intent: ChangeIntent) -> AppResult<Change>;
-    /// 会計メンバーが `members_version` のままで、訂正・取消の対象も `receipt` を作ったときのままなら、`receipt` を台帳の末尾に書く。
+    /// 定期支払いの回の今の姿。回がなければ `None`。
+    async fn billing_target(
+        &self,
+        rule: BillingRuleNo,
+        month: BillingMonth,
+        now: Timestamp,
+    ) -> AppResult<Option<Target>>;
+    /// `premise` が今も同じで、訂正・取消の対象も `receipt` を作ったときのままなら、`receipt` を台帳の末尾に書く。
     /// 同じ操作がすでに記録されていれば、書かずにその受領を返す。
-    async fn record(&self, receipt: &Receipt, members_version: u64) -> AppResult<Receipt>;
+    async fn record(&self, receipt: &Receipt, premise: &Premise) -> AppResult<Receipt>;
 }
 
 /// 立替に対する、1回の操作。
@@ -49,6 +66,11 @@ pub struct Submission {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Register(ExpenseForm),
+    /// 利用者が見ていた `seen` の定期支払いの回を登録する。固定型は設定のとおりなので、`form` がない。
+    RegisterBill {
+        seen: SeenOccurrence,
+        form: Option<ExpenseForm>,
+    },
     /// 利用者が見ていた `seen` の立替を、訂正するか取り消す。
     Revise {
         seen: Seen,
@@ -159,32 +181,49 @@ where
     if current.version != *members_version {
         return Err(AppError::from(FormError::CandidatesChanged).into());
     }
-    let (kind, preview) = match action {
-        Action::Register(form) => (
-            ReceiptKind::Registered {
-                record: RecordKey::parse(operation.as_str()).ok_or(AppError::IdUnavailable)?,
-                no: None,
-            },
-            preview(form, &current.members)?,
-        ),
+    let registered = || -> AppResult<_> {
+        Ok(ReceiptKind::Registered {
+            record: RecordKey::parse(operation.as_str()).ok_or(AppError::IdUnavailable)?,
+            no: None,
+        })
+    };
+    let mut premise = Premise {
+        members_version: *members_version,
+        occurrence: None,
+    };
+    let (kind, recurring, preview) = match action {
+        Action::Register(form) => (registered()?, None, preview(form, &current.members)?),
+        Action::RegisterBill { seen, form } => {
+            let target = store
+                .billing_target(seen.rule, seen.month, now)
+                .await?
+                .filter(|target| target.can_register && target.seen == *seen)
+                .ok_or(AppError::from(ChangeError::Stale))?;
+            premise.occurrence = Some(*seen);
+            let form = RecordForm::Recurring(target.occurrence, target.form(form.as_ref())?);
+            (
+                registered()?,
+                Some(target.occurrence),
+                calculate(&form, &current.members)?,
+            )
+        }
         Action::Revise { seen, revision } => {
             let change = store.change_target(&seen.record, revision.intent()).await?;
-            revise(change, seen, revision, &current.members)?
+            let recurring = change.recurring;
+            let (kind, preview) = revise(change, seen, revision, &current.members)?;
+            (kind, recurring, preview)
         }
     };
     publisher.check_posting().await?;
     let receipt = Receipt {
-        recurring: match &kind {
-            ReceiptKind::Registered { .. } => None,
-            ReceiptKind::Changed { target, .. } => target.recurring,
-        },
+        recurring,
         kind,
         confirmation: id.clone(),
         preview,
         at: now,
         delivery: Delivery::Pending,
     };
-    Ok(store.record(&receipt, *members_version).await?)
+    Ok(store.record(&receipt, &premise).await?)
 }
 
 fn revise(
@@ -227,7 +266,17 @@ fn is_result_of(action: &Action, receipt: &Receipt) -> bool {
         Preview::Adjustment { .. } => false,
     };
     match (action, &receipt.kind) {
-        (Action::Register(form), ReceiptKind::Registered { .. }) => holds(form),
+        (Action::Register(form), ReceiptKind::Registered { .. }) => {
+            receipt.recurring.is_none() && holds(form)
+        }
+        (Action::RegisterBill { seen, form }, ReceiptKind::Registered { .. }) => {
+            receipt
+                .recurring
+                .is_some_and(|o| o.rule == seen.rule && o.month == seen.month)
+                && form
+                    .as_ref()
+                    .is_none_or(|form| holds(&on_day_of(&receipt.preview, form)))
+        }
         (Action::Revise { seen, revision }, ReceiptKind::Changed { target, .. }) => {
             target.record == seen.record
                 && target.previous == seen.version
@@ -238,16 +287,24 @@ fn is_result_of(action: &Action, receipt: &Receipt) -> bool {
                     Revision::Cancel { .. } => true,
                 }
         }
-        (Action::Register(_), ReceiptKind::Changed { .. })
+        (Action::Register(_) | Action::RegisterBill { .. }, ReceiptKind::Changed { .. })
         | (Action::Revise { .. }, ReceiptKind::Registered { .. }) => false,
     }
 }
 
 /// 定期支払いなら、立替日を元のままにした `form`。
 fn dated(change: &Change, form: &ExpenseForm) -> ExpenseForm {
-    let kept = change.recurring.and(change.before.expense_date());
+    match change.recurring {
+        Some(_) => on_day_of(&change.before, form),
+        None => form.clone(),
+    }
+}
+
+/// 立替日を `preview` と同じにした `form`。
+fn on_day_of(preview: &Preview, form: &ExpenseForm) -> ExpenseForm {
+    let day = preview.expense_date();
     ExpenseForm {
-        expense_date: kept.map_or_else(|| form.expense_date.clone(), |on| on.to_string()),
+        expense_date: day.map_or_else(|| form.expense_date.clone(), |on| on.to_string()),
         ..form.clone()
     }
 }

@@ -9,7 +9,7 @@ export const NOT_CHANGEABLE = 'この立替は、もう取り消されている�
 const REFUSALS: Record<NotRecorded, string> = {
   input: '入力を確かめてください。',
   membersChanged: '入力している間に、会計メンバーが変わりました。下は最新の内容です。確かめてから、もう一度押してください。',
-  recordChanged: '見ている間に、この立替が訂正されたか、精算に入りました。最新の内容を確かめてから、もう一度押してください。',
+  recordChanged: '見ている間に、内容が変わりました。最新の内容を確かめてから、もう一度押してください。',
   alreadyUsed: '別の内容の操作と重なりました。台帳を確かめてから、もう一度押してください。',
   cannotPost:
     'Bot が Discord の #会計 に投稿できません。Bot に、#会計 の閲覧・送信・履歴参照の権限を付けてから、もう一度押してください。',
@@ -40,7 +40,7 @@ export function StageNotice({ stage, verb }: { stage: Stage; verb: string }) {
   if (stage.state === 'unknown') {
     return (
       <Notice title={`${verb}できたか分かりません`}>
-        通信が切れたか、サーバーが応えませんでした。何度確かめても、{verb}は1回だけです。
+        通信が切れたか、サーバーが応えませんでした。何度確かめても、記録は1件だけです。
       </Notice>
     );
   }

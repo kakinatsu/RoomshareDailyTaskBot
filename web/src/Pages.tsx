@@ -1,5 +1,5 @@
 import type { Menu } from './api-types.ts';
-import { EntryKeeper, NEW_EXPENSE } from './entry.tsx';
+import { entryAddress, EntryKeeper, NEW_EXPENSE } from './entry.tsx';
 import { LedgerPage } from './LedgerPage.tsx';
 import { RecurringPage } from './RecurringPage.tsx';
 import { useRemote } from './remote.ts';
@@ -19,7 +19,7 @@ export function Pages() {
         const current =
           PAGES.find(({ path, under }) => [path, ...under].some((known) => known === url.pathname)) ?? PAGES[0];
         return (
-          <EntryKeeper address={url.pathname + url.search}>
+          <EntryKeeper address={entryAddress(url)}>
             <div className="frame">
               <Navigation current={current.path} />
               <Page path={current.path} url={url} />

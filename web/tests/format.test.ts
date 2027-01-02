@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import type { Amount } from '../src/api-types.ts';
-import { deadlineText, longDay, monthName, monthsName, shortDay, yen } from '../src/format.ts';
+import { deadlineText, longDay, monthName, monthsName, reasonText, shortDay, yen } from '../src/format.ts';
 
 const amount = (sign: Amount['sign'], whole: string, fraction?: [string, string]): Amount => ({
   sign,
@@ -29,6 +29,11 @@ test('日付と月の書き方', () => {
   assert.equal(monthName('2026-09'), '2026年9月');
   assert.equal(monthsName({ first: '2026-12', last: '2026-12' }), '12月分');
   assert.equal(monthsName({ first: '2026-12', last: '2027-01' }), '12〜1月分');
+});
+
+test('取消の理由は、選んだ文を1回だけ出し、「その他」には説明を添える', () => {
+  assert.equal(reasonText({ choice: 'mistake', text: '誤登録' }), '誤登録');
+  assert.equal(reasonText({ choice: 'other', text: '別の店で買った' }), 'その他：別の店で買った');
 });
 
 test('期限は、近い日を言葉で、過ぎた日をそうと分かるように出す', () => {

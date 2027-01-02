@@ -587,7 +587,7 @@ where
         month: BillingMonth,
         page: usize,
     ) -> Result<BillingScreen, F::Error> {
-        let (rule, occurrence) = self.existing_variable_occurrence(no, month).await?;
+        let (rule, occurrence) = self.existing_occurrence(no, month).await?;
         let (state, record) = self.occurrence_state(no, month).await?;
         Ok(BillingScreen::OccurrenceDetail {
             rule,
@@ -1145,10 +1145,20 @@ where
         no: BillingRuleNo,
         month: BillingMonth,
     ) -> Result<(BillingRule, BillingOccurrence), F::Error> {
+        let (rule, occurrence) = self.existing_occurrence(no, month).await?;
+        if rule.terms.kind() != BillingKind::Variable {
+            return Err(unavailable().into());
+        }
+        Ok((rule, occurrence))
+    }
+
+    async fn existing_occurrence(
+        &self,
+        no: BillingRuleNo,
+        month: BillingMonth,
+    ) -> Result<(BillingRule, BillingOccurrence), F::Error> {
         let rule = self.find_rule(no).await?;
-        if rule.terms.kind() != BillingKind::Variable
-            || !self.store.occurrence_months(no).await?.contains(&month)
-        {
+        if !self.store.occurrence_months(no).await?.contains(&month) {
             return Err(unavailable().into());
         }
         let occurrence = rule.occurrence(month).map_err(|_| unavailable())?;

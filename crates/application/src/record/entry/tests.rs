@@ -34,7 +34,15 @@ impl EntryStore for Book {
     async fn change_target(&self, _: &RecordKey, _: ChangeIntent) -> AppResult<Change> {
         Err(ChangeError::Cancelled.into())
     }
-    async fn record(&self, receipt: &Receipt, _: u64) -> AppResult<Receipt> {
+    async fn billing_target(
+        &self,
+        _: BillingRuleNo,
+        _: BillingMonth,
+        _: Timestamp,
+    ) -> AppResult<Option<Target>> {
+        Ok(None)
+    }
+    async fn record(&self, receipt: &Receipt, _: &Premise) -> AppResult<Receipt> {
         *self.written.borrow_mut() = Some(receipt.clone());
         Ok(receipt.clone())
     }

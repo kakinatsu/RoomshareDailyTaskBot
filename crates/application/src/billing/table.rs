@@ -142,7 +142,7 @@ impl<'a> Billings<'a> {
         Ok(found)
     }
 
-    /// これから予定日が来る、いちばん近い回。
+    /// これから予定日が来る、いちばん近い回。先に登録や請求なしを済ませた回は飛ばす。
     pub fn next(&self, plan: &'a Plan) -> AppResult<Option<ScheduledOccurrence>> {
         let schedule = plan.rule.terms.schedule();
         let mut month = schedule.first_month;
@@ -150,9 +150,13 @@ impl<'a> Billings<'a> {
             if plan.rule.ending.is_some_and(|last| month > last) {
                 return Ok(None);
             }
-            let occurrence = schedule.occurrence(month).map_err(|_| invalid_data())?;
-            if occurrence.at > self.now {
-                return Ok(Some(occurrence));
+            let scheduled = schedule.occurrence(month).map_err(|_| invalid_data())?;
+            if scheduled.at > self.now
+                && self
+                    .starting(plan, month)?
+                    .is_some_and(|occurrence| occurrence.status == Status::Scheduled)
+            {
+                return Ok(Some(scheduled));
             }
             month = schedule.next(month).map_err(|_| invalid_data())?;
         }

@@ -142,14 +142,16 @@ test('Discord で作った定期支払いを、表・1回分・設定で見ら�
   const path = `/api/recurring/occurrence?rule=2&month=${last}`;
   const detail = {title: '電気代', months: bill, day: `${last}-01`, status: {kind: 'waiting'}, skip: null, cancelled: null, occurrences: [],
     terms: {automatic: false, payer: '利用者1', amount: null, split: 'equal', shares: shares(null), memo: ''}};
-  assert.deepEqual(await read(path), detail);
+  // その回でできる操作（entry）は、web-recurring.test.mjs で確かめる。
+  const {entry: _, ...shown} = await read(path);
+  assert.deepEqual(shown, detail);
   // 会計メンバーでない人が操作しても、Discord の名前で出す。
   const guest = '100000000000000088';
   f.profiles.set(guest, {nick: 'みなと', user: {id: guest, username: 'minato'}});
   const byGuest = {member: {user: {id: guest}}, message: {...billingOwned, interaction_metadata: {user: {id: guest}}}};
   const clicked = async id => (await f.settled(billingEnvelope(3, {component_type: 2, custom_id: id}, byGuest))).screen;
   await clicked(button(await clicked(`v1:b:skip:2:${last}`), '請求なしにする'));
-  const {skip, ...skipped} = await read(path);
+  const {skip, entry: __, ...skipped} = await read(path);
   assert.deepEqual({...skipped, skip: null}, {...detail, status: {kind: 'noCharge'}});
   assert.deepEqual([skip.actor, skip.at.day], [{kind: 'named', name: 'みなと'}, today()]);
   assert.deepEqual((await read('/api/ledger')).waiting, []);

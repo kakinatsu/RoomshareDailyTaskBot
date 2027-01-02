@@ -5,6 +5,7 @@ use crate::ledger::{
 };
 use crate::record::tables::*;
 use crate::record::{self as stored, invalid, json, millis, parse, read};
+use roomshare_application::billing::entry::Target;
 use roomshare_application::billing::{BillingRule, BillingSkip, BillingStore};
 use roomshare_application::error::{
     AppError, ChangeError, FormError, MembersError, SettlementError, StorageError,
@@ -13,7 +14,7 @@ use roomshare_application::ids::{ConfirmationId, GuildId, RequestKey, SessionId}
 use roomshare_application::ledger::{self, Journal, LedgerEvent};
 use roomshare_application::post::{Claim, UnsentPost};
 use roomshare_application::record::delivery::{PostOutcome, PublicPost, RecordPostStore};
-use roomshare_application::record::entry::{EntryStore, MembersVersion};
+use roomshare_application::record::entry::{EntryStore, MembersVersion, Premise};
 use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::{
     AppResult, Change, Member, Preview, ReasonInput, Receipt, Reference, ReferenceTarget,
@@ -626,7 +627,15 @@ impl EntryStore for D1Accounting {
     async fn change_target(&self, record: &RecordKey, intent: ChangeIntent) -> AppResult<Change> {
         RecordStore::change_target(self, record, intent).await
     }
-    async fn record(&self, receipt: &Receipt, members_version: u64) -> AppResult<Receipt> {
+    async fn billing_target(
+        &self,
+        rule: BillingRuleNo,
+        month: BillingMonth,
+        now: Timestamp,
+    ) -> AppResult<Option<Target>> {
+        Target::read(self, rule, month, now).await
+    }
+    async fn record(&self, receipt: &Receipt, premise: &Premise) -> AppResult<Receipt> {
         let id = receipt.confirmation.as_str();
         for _ in 0..8 {
             let events = self.events().await?;
@@ -635,11 +644,17 @@ impl EntryStore for D1Accounting {
             }
             let event = Journal::new(&events).record(self.actor_id, receipt.clone())?;
             let mut batch = vec![
-                self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT ((SELECT COALESCE(MAX(roster_version),0) FROM accounting_member_changes WHERE guild=?1)=?2)", &[self.g(),number(members_version)?])?,
+                self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT ((SELECT COALESCE(MAX(roster_version),0) FROM accounting_member_changes WHERE guild=?1)=?2)", &[self.g(),number(premise.members_version)?])?,
                 self.sql("INSERT INTO accounting_confirmations(guild,id,actor,kind,family,draft_id,revision,record_key,expires,status) VALUES(?1,?2,?3,?4,?5,?2,1,?6,?7,'committed')",&[self.g(),id.into(),self.a(),receipt.change().map_or("register", |c| intent_code(c.intent)).into(),family_code(receipt.family()).into(),receipt.record().as_str().into(),number(millis(receipt.at)?)?])?,
             ];
+            if let Some(seen) = &premise.occurrence {
+                batch.extend(self.occurrence_statements(seen, receipt.at, false)?);
+            }
             batch.extend(self.content_statements(id, &receipt.preview, receipt.change())?);
             batch.extend(self.event_statements(&event)?);
+            if let Some(seen) = &premise.occurrence {
+                batch.push(self.sql("INSERT INTO billing_occurrence_records(guild,rule,month,record) VALUES(?1,?2,?3,?4)", &[self.g(),number(seen.rule.get())?,seen.month.to_string().into(),receipt.record().as_str().into()])?);
+            }
             match self.db.batch(batch).await {
                 Ok(_) => return Ok(read(event.receipt())?.clone()),
                 // 先に書いた記録と重なった。同じ操作なら、読み直すとその受領が見つかる。
@@ -649,12 +664,20 @@ impl EntryStore for D1Accounting {
                             .to_string()
                             .contains("UNIQUE constraint failed: accounting_confirmations.") =>
                 {
-                    if self.members_version().await?.version != members_version {
+                    if self.members_version().await?.version != premise.members_version {
                         return Err(AppError::Form(FormError::CandidatesChanged));
                     }
                     if let Some(change) = receipt.change() {
                         if self.settled(change.original.get()).await? != change.settled {
                             return Err(AppError::Settlement(SettlementError::ClosedChanged));
+                        }
+                    }
+                    if let Some(seen) = premise.occurrence {
+                        let now = Target::read(self, seen.rule, seen.month, receipt.at).await?;
+                        if !now.is_some_and(|now| now.can_register && now.seen == seen) {
+                            // 先に書いたのが同じ操作なら、その受領を返す。
+                            let recorded = self.recorded(&receipt.confirmation).await?;
+                            return recorded.ok_or(AppError::Change(ChangeError::Stale));
                         }
                     }
                 }

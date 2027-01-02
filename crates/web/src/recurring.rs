@@ -1,7 +1,9 @@
 //! 定期支払いの表と、1回分・設定の中身。
 
+use crate::bill::{self, BillEntry};
 use crate::ledger::{occurrences, Occurrence as Past, Split};
 use crate::value::{Amount, Moment, Months, Names, People, Who};
+use roomshare_application::billing::entry::Target;
 use roomshare_application::billing::table::{
     columns, total, Billings, Occurrence, Plan, Row, Status,
 };
@@ -108,6 +110,8 @@ pub struct OccurrenceDetail {
     /// 取り消した立替。
     pub cancelled: Option<String>,
     pub occurrences: Vec<Past>,
+    /// この回でできること。なければ `null`。
+    pub entry: Option<BillEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -373,6 +377,7 @@ pub(crate) fn occurrence(
     people: &People,
     rule: BillingRuleNo,
     month: BillingMonth,
+    members_version: u64,
 ) -> AppResult<Option<OccurrenceDetail>> {
     let Some(plan) = billings.plan(rule) else {
         return Ok(None);
@@ -402,6 +407,11 @@ pub(crate) fn occurrence(
             .filter(|record| record.is_cancelled())
             .map(|record| record.latest().record().as_str().into()),
         occurrences: occurrences(billings.overview, rule)?,
+        entry: bill::start(
+            &Target::of(billings, plan, &occurrence),
+            members_version,
+            people,
+        )?,
     }))
 }
 

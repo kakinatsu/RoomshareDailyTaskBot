@@ -181,6 +181,9 @@ button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink) !
 .choices.reasons button { font-size: 15px; }
 .entry .splits { flex-direction: row; }
 .splits button { width: auto; }
+/* 後ろに中身が続く画面では、下に貼り付けない。 */
+.submit:has(~ *), .entry:has(~ *) .submit { position: static; margin: 0; padding: 0; }
+.skip { display: flex; flex-direction: column; gap: 6px; }
 .past { grid-column: 1 / -1; max-height: 240px; overflow-y: auto; border: 1px solid #868d89; border-radius: 8px; }
 .past li + li { border-top: 1px solid var(--line); }
 .past button { display: block; padding: 8px 14px; border: 0; text-align: left; }
