@@ -7,6 +7,7 @@ use roomshare_application::billing::delivery::{
     BillingPostOutcome, BillingPostStore, BillingRequestClaim, BillingRequestOutcome,
     BillingRequestStore, BillingResultDelivery, BillingResultView,
 };
+use roomshare_application::billing::occurrence_now;
 use roomshare_application::billing::{BillingRequestPost, BillingStore};
 use roomshare_application::ids::{FailureResponseId, GuildId, MessageId};
 use roomshare_application::post::{is_late, Claim, Occasion};
@@ -181,8 +182,6 @@ pub(crate) async fn deliver_requests(
     let channel = AccountingChannel::from_env(env)?;
     let rules = store.rules().await?;
     let mut roster = None;
-    let mut skips = None;
-    let mut events = None;
     for (o, work) in unsent {
         let rule = rules
             .iter()
@@ -193,8 +192,11 @@ pub(crate) async fn deliver_requests(
         {
             continue;
         }
-        let (state, key) = store.request_state(o.rule, o.month).await?;
-        let (mut body, result_view) = if state == OccurrenceState::Pending {
+        // 前の依頼を送っている間に、ほかの人がこの回を登録や請求なしにできる。
+        let events = store.events().await?;
+        let skips = store.billing_skips().await?;
+        let current = occurrence_now(&events, &skips, o.rule, o.month);
+        let (mut body, result_view) = if current.state == OccurrenceState::Pending {
             let roster = match &roster {
                 Some(roster) => roster,
                 None => roster.insert(store.request_members().await?),
@@ -204,30 +206,18 @@ pub(crate) async fn deliver_requests(
                 BillingResultView::PendingOrRegistered,
             )
         } else {
-            let skip = if state == OccurrenceState::NoCharge {
-                let skips = match &skips {
-                    Some(skips) => skips,
-                    None => skips.insert(store.billing_skips().await?),
-                };
-                skips.iter().find(|s| s.occurrence == o)
-            } else {
-                None
-            };
-            let (resolution, result_view) = match (skip, key) {
+            let (resolution, result_view) = match (current.skip, current.receipt) {
                 (Some(skip), Some(_) | None) => (
                     view::RequestResolution::Skipped(skip),
                     BillingResultView::NoCharge,
                 ),
-                (None, Some(key)) => {
-                    let events = match &events {
-                        Some(events) => events,
-                        None => events.insert(store.events().await?),
-                    };
+                (None, Some(receipt)) => {
                     let event = events
                         .iter()
                         .find(|e| {
-                            e.receipt()
-                                .is_some_and(|r| r.record() == &key && r.change().is_none())
+                            e.receipt().is_some_and(|r| {
+                                r.record() == receipt.record() && r.change().is_none()
+                            })
                         })
                         .ok_or_else(view::unavailable)?;
                     (

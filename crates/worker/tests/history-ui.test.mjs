@@ -24,7 +24,8 @@ test('履歴の請求なしを選ぶとその回の現在状態を開き会計�
 });
 
 test('同じ請求回の請求なし履歴を2件読み込んでも描画でき両方から現在状態へ移る',async t=>{
-  const f=await fixture(t,{TEST_DUPLICATE_BILLING_SKIP_HISTORY:'1'});await skipOccurrence(f);
+  const f=await fixture(t);await skipOccurrence(f);
+  await f.db.prepare("INSERT INTO billing_skips(guild,rule,month,actor,at,title,confirmation,through_seq) SELECT guild,rule,month,actor,at,title,'again',through_seq FROM billing_skips").run();
   const history=await act(f,'v1:e:history:0');
   assert.deepEqual(options(history).map(o=>o.value),['v1:b:occurrence:1:2026-11:1','v1:b:occurrence:1:2026-11:2']);
   assert.equal(messageText(history).match(/請求なし \*\*電気代\*\*/g).length,2);

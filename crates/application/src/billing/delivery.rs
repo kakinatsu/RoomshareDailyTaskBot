@@ -2,8 +2,7 @@ use super::{BillingEndingPost, BillingRequest};
 use crate::ids::{FailureResponseId, MessageId};
 use crate::post::{Claim, PostState};
 use crate::record::{delivery::PostOutcome, AppResult, Member};
-use roomshare_domain::billing::{BillingMonth, BillingOccurrence, BillingRuleNo, OccurrenceState};
-use roomshare_domain::ledger::RecordKey;
+use roomshare_domain::billing::{BillingOccurrence, BillingRuleNo};
 
 #[expect(async_fn_in_trait, reason = "保存先の非同期処理に Send を要求しない")]
 pub trait BillingPostStore {
@@ -70,11 +69,6 @@ pub enum BillingRequestOutcome {
 pub trait BillingRequestStore {
     async fn billing_requests(&self) -> AppResult<Vec<BillingRequest>>;
     async fn request_members(&self) -> AppResult<Vec<Member>>;
-    async fn request_state(
-        &self,
-        rule: BillingRuleNo,
-        month: BillingMonth,
-    ) -> AppResult<(OccurrenceState, Option<RecordKey>)>;
     async fn claim_billing_request(
         &self,
         occurrence: BillingOccurrence,

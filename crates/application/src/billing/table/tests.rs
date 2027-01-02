@@ -1,5 +1,5 @@
 use super::*;
-use crate::billing::{BillingInput, BillingKind};
+use crate::billing::{occurrence_now, BillingInput, BillingKind};
 use crate::ids::ConfirmationId;
 use crate::ledger::LedgerEvent;
 use crate::record::{
@@ -127,8 +127,8 @@ impl Book {
 
     fn skip(&mut self, plan: &Plan, at: &str) {
         self.skips.push(BillingSkip {
-            after: None,
-            order: 1,
+            after: self.events.last().map(LedgerEvent::seq),
+            order: u64::try_from(self.skips.len() + 1).unwrap(),
             occurrence: plan.rule.occurrence(month(at)).unwrap(),
             title: "費目".into(),
             actor: DiscordUserId::parse("1").unwrap(),
@@ -270,4 +270,47 @@ fn 金額待ちは変動型の予定日が来た回だけで_次の予定は終�
         .map(|plan| billings.next(plan).unwrap().map(|o| o.month.to_string()))
         .collect();
     assert_eq!(next, [Some("2026-12".into()), Some("2027-01".into()), None]);
+}
+
+#[test]
+fn 請求なしと取消の後に登録し直した回は_最後の操作で今の状態が決まる() {
+    let variable = plan(1, BillingKind::Variable, "電気代", "1", "20");
+    let occurrence = |book: &Book| {
+        let now = occurrence_now(
+            &book.events,
+            &book.skips,
+            variable.rule.no,
+            month("2026-11"),
+        );
+        let table = table(
+            std::slice::from_ref(&variable),
+            Book {
+                events: book.events.clone(),
+                skips: book.skips.clone(),
+            },
+        );
+        let cell = table[0].split(' ').nth(3).unwrap().to_owned();
+        (now.state, now.skip.is_some(), cell)
+    };
+    let mut book = Book::default();
+    book.skip(&variable, "2026-11");
+    assert_eq!(
+        occurrence(&book),
+        (OccurrenceState::NoCharge, true, "11:請求なし".into())
+    );
+    book.register(&variable, "2026-11", "900");
+    assert_eq!(
+        occurrence(&book),
+        (OccurrenceState::Registered, false, "11:900".into())
+    );
+    book.cancel_last(ReasonPreset::Mistake);
+    assert_eq!(
+        occurrence(&book),
+        (OccurrenceState::Cancelled, false, "11:取消済み".into())
+    );
+    book.skip(&variable, "2026-11");
+    assert_eq!(
+        occurrence(&book),
+        (OccurrenceState::NoCharge, true, "11:請求なし".into())
+    );
 }

@@ -815,6 +815,44 @@ test('誤登録で取り消した回を請求なしにしたら_依頼の投稿�
  });
 });
 
+// 登録より前に請求なしにしていた回。Discord では登録し直せないので、前の請求なしは直接入れる。
+async function registeredAfterSkip(t){
+ const f=await fixture(t);await createVariable(f);await tick(f,'2026-11-25T09:00:00Z');await press(f,await amountDraft(f),'この内容で登録');
+ await f.db.prepare("INSERT INTO billing_skips(guild,rule,month,actor,at,title,confirmation,through_seq) VALUES(?,1,'2026-11',?,1,'電気代','AAAAAAAAAAAAAAAAAAAAAA',0)").bind(guild,actor).run();
+ return f;
+}
+
+test('請求なしの後に登録し直した回の依頼は_登録の内容で直し終える',async t=>{
+ const f=await registeredAfterSkip(t);
+ await f.db.prepare("UPDATE billing_requests SET result_status='pending'").run();f.edits.clear();
+ await tick(f,'2026-11-26T09:00:00Z');
+ const request=(await table(f,'billing_requests'))[0];
+ assert.equal(request.result_status,'sent');
+ assert.match(messageText(f.edits.get('/api/v10/channels/'+accounting+'/messages/'+request.message_id)),/金額：/);
+});
+
+test('請求なしの後に登録し直した回も_誤登録で取り消せば_もう一度請求なしにできる',async t=>{
+ const f=await registeredAfterSkip(t);
+ const record=(await table(f,'ledger_records'))[0].record,reasons=await act(f,'v1:r:change:'+record+':cancel');
+ const cancellation=await press(f,reasons,'誤登録');await act(f,cancellation.components.flatMap(r=>r.components).find(b=>b.custom_id.startsWith('v1:u:confirm:')).custom_id);
+ assert.match(messageText(await act(f,'v1:b:occurrence:1:2026-11')),/取消済み/);
+ await press(f,await act(f,requestCode('skip')),'請求なしにする');
+ assert.deepEqual((await table(f,'billing_skips')).map(r=>r.through_seq),[0,2]);
+ assert.match(messageText(await act(f,'v1:b:occurrence:1:2026-11')),/請求なし/);
+});
+
+test('前の依頼を送っている間に請求なしになった回は_請求なしとして投稿する',async t=>{
+ const f=await fixture(t);await createVariable(f,{first_month:'2026-10',first_run:'2026-10-25'});
+ f.fault.postReplyDelayMs=1000;
+ const before=f.posts.length,sending=tick(f,'2026-11-30T09:00:00Z');
+ for(let n=0;n<500 && f.posts.length===before;n++)await delay(10);
+ await f.db.prepare("INSERT INTO billing_skips(guild,rule,month,actor,at,title,confirmation,through_seq) VALUES(?,1,'2026-11',?,1,'電気代','AAAAAAAAAAAAAAAAAAAAAA',0)").bind(guild,actor).run();
+ await sending;
+ const [first,second]=f.posts.slice(before);
+ assert.match(messageText(first),/金額の登録をお願いします/);
+ assert.match(messageText(second),/今回は請求なし/);assert.deepEqual(second.components??[],[]);
+});
+
 test('変動型の一覧と詳細は_方式を変動型として示し_設定額を表示しない',async t=>{
  const f=await fixture(t);await createVariable(f);
  const list=await act(f,'v1:b:list:0'),detail=await act(f,'v1:b:detail:1');

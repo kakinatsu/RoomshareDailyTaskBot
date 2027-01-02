@@ -9,6 +9,7 @@ use roomshare_domain::billing::*;
 use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
+use roomshare_domain::revision::EventSeq;
 use roomshare_domain::time::Timestamp;
 use roomshare_domain::Actor;
 use std::collections::BTreeMap;
@@ -274,21 +275,50 @@ impl BillingRule {
     }
 }
 
-pub fn occurrence_state(
-    events: &[LedgerEvent],
-    record: &RecordKey,
-    skipped: bool,
-) -> Option<OccurrenceState> {
-    let r = events
+/// 請求回の今の姿。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OccurrenceNow<'a> {
+    pub state: OccurrenceState,
+    /// いちばん新しい立替の今の版。取り消したものも含む。
+    pub receipt: Option<&'a Receipt>,
+    /// 今も効いている請求なし。その後に登録し直していれば `None`。
+    pub skip: Option<&'a BillingSkip>,
+}
+
+/// 請求回に最後に起きたことから、今の姿を決める。
+pub fn occurrence_now<'a>(
+    events: &'a [LedgerEvent],
+    skips: &'a [BillingSkip],
+    rule: BillingRuleNo,
+    month: BillingMonth,
+) -> OccurrenceNow<'a> {
+    let latest = events.iter().rev().find_map(|event| {
+        let of = event.receipt()?.recurring?;
+        (of.rule == rule && of.month == month).then_some((event.seq(), event.receipt()?))
+    });
+    let skip = skips
         .iter()
-        .rev()
-        .filter_map(LedgerEvent::receipt)
-        .find(|r| r.record() == record)?;
-    Some(receipt_state(Some(r), skipped))
+        .filter(|skip| skip.occurrence.rule == rule && skip.occurrence.month == month)
+        .max_by_key(|skip| skip.order);
+    settle(latest, skip)
+}
+
+/// `latest` は、いちばん新しい立替の今の版と、そのイベント。
+pub(crate) fn settle<'a>(
+    latest: Option<(EventSeq, &'a Receipt)>,
+    skip: Option<&'a BillingSkip>,
+) -> OccurrenceNow<'a> {
+    let skip = skip.filter(|skip| latest.is_none_or(|(seq, _)| skip.after >= Some(seq)));
+    let receipt = latest.map(|(_, receipt)| receipt);
+    OccurrenceNow {
+        state: receipt_state(receipt, skip.is_some()),
+        receipt,
+        skip,
+    }
 }
 
 /// `latest` は、その回の立替の今の版。
-pub(crate) fn receipt_state(latest: Option<&Receipt>, skipped: bool) -> OccurrenceState {
+fn receipt_state(latest: Option<&Receipt>, skipped: bool) -> OccurrenceState {
     let Some(latest) = latest else {
         return OccurrenceState::from_records(false, skipped, None);
     };
@@ -311,7 +341,6 @@ pub(crate) fn receipt_state(latest: Option<&Receipt>, skipped: bool) -> Occurren
 pub trait BillingStore {
     async fn rules(&self) -> AppResult<Vec<BillingRule>>;
     async fn occurrence_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>>;
-    async fn occurrences(&self, rule: BillingRuleNo) -> AppResult<Vec<(BillingMonth, RecordKey)>>;
     async fn record_due(
         &self,
         rule: BillingRuleNo,
@@ -337,7 +366,7 @@ pub async fn run_due(store: &impl BillingStore, now: Timestamp) -> AppResult<()>
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BillingSkip {
-    pub after: Option<roomshare_domain::revision::EventSeq>,
+    pub after: Option<EventSeq>,
     pub order: u64,
     pub occurrence: BillingOccurrence,
     pub title: String,

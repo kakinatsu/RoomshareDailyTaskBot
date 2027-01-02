@@ -1,6 +1,6 @@
 //! 定期支払いを、費目を縦、月を横に並べた表にする。
 
-use crate::billing::{receipt_state, BillingKind, BillingRule, BillingSkip};
+use crate::billing::{settle, BillingKind, BillingRule, BillingSkip};
 use crate::error::invalid_data;
 use crate::record::overview::{Overview, Record};
 use crate::record::AppResult;
@@ -40,7 +40,7 @@ pub struct Occurrence<'a> {
     pub status: Status<'a>,
     /// この回の立替。取り消したものも含む。
     pub record: Option<&'a Record>,
-    /// この回を請求なしにした操作。
+    /// この回を請求なしにした操作。その後に登録し直していれば `None`。
     pub skip: Option<&'a BillingSkip>,
 }
 
@@ -96,12 +96,13 @@ impl<'a> Billings<'a> {
             return Ok(None);
         };
         let record = self.overview.occurrence(rule.no, month);
-        let skip = self.overview.skip(rule.no, month);
+        let recorded = self.overview.skip(rule.no, month);
         let ended = rule.ending.is_some_and(|last| month > last);
-        if ended && record.is_none() && skip.is_none() && !plan.existing.contains(&month) {
+        if ended && record.is_none() && recorded.is_none() && !plan.existing.contains(&month) {
             return Ok(None);
         }
-        let status = match receipt_state(record.map(Record::latest), skip.is_some()) {
+        let now = settle(record.map(|r| (r.latest_seq(), r.latest())), recorded);
+        let status = match now.state {
             OccurrenceState::Registered => Status::Registered(record.ok_or_else(invalid_data)?),
             OccurrenceState::NoCharge => Status::NoCharge,
             OccurrenceState::Cancelled => Status::Cancelled,
@@ -116,7 +117,7 @@ impl<'a> Billings<'a> {
             scheduled,
             status,
             record,
-            skip,
+            skip: now.skip,
         }))
     }
 

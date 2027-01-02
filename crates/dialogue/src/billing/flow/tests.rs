@@ -75,7 +75,6 @@ struct State {
     rules: Vec<BillingRule>,
     post_status: BTreeMap<BillingRuleNo, Delivery>,
     occurrence_months: BTreeMap<BillingRuleNo, Vec<BillingMonth>>,
-    occurrence_records: BTreeMap<BillingRuleNo, Vec<(BillingMonth, RecordKey)>>,
     events: Vec<LedgerEvent>,
     skips: Vec<BillingSkip>,
     skip_confirmations_by_occ: BTreeMap<(BillingRuleNo, BillingMonth), SessionId>,
@@ -142,7 +141,11 @@ impl FakeStore {
         });
         let preview = calculate(&input, &s.members).unwrap();
         let receipt = Receipt {
-            recurring: None,
+            recurring: Some(BillingOccurrence {
+                rule: no,
+                month: m,
+                interval: roomshare_domain::billing::IntervalMonths::new(1).unwrap(),
+            }),
             kind: ReceiptKind::Registered {
                 record: key.clone(),
                 no: RecordNo::new(seq),
@@ -154,10 +157,6 @@ impl FakeStore {
         };
         s.events
             .push(LedgerEvent::of_record(EventSeq::new(seq).unwrap(), actor(1), receipt).unwrap());
-        s.occurrence_records
-            .entry(no)
-            .or_default()
-            .push((m, key.clone()));
         key
     }
 }
@@ -190,31 +189,11 @@ impl BillingFlowStore for FakeStore {
             .cloned()
             .unwrap_or_default())
     }
-    async fn occurrence_records(
-        &self,
-        rule: BillingRuleNo,
-    ) -> AppResult<Vec<(BillingMonth, RecordKey)>> {
-        Ok(self
-            .state
-            .borrow()
-            .occurrence_records
-            .get(&rule)
-            .cloned()
-            .unwrap_or_default())
-    }
     async fn events(&self) -> AppResult<Vec<LedgerEvent>> {
         Ok(self.state.borrow().events.clone())
     }
     async fn skips(&self) -> AppResult<Vec<BillingSkip>> {
         Ok(self.state.borrow().skips.clone())
-    }
-    async fn is_skipped(&self, rule: BillingRuleNo, month: BillingMonth) -> AppResult<bool> {
-        Ok(self
-            .state
-            .borrow()
-            .skips
-            .iter()
-            .any(|s| s.occurrence.rule == rule && s.occurrence.month == month))
     }
     async fn session(&self, id: &SessionId) -> AppResult<BillingSession> {
         self.state
@@ -426,7 +405,11 @@ impl BillingFlowStore for FakeStore {
             let preview = calculate(&input, &s.members).unwrap();
             let seq = u64::try_from(s.events.len() + 1).unwrap();
             let receipt = Receipt {
-                recurring: None,
+                recurring: Some(BillingOccurrence {
+                    rule: no,
+                    month: m,
+                    interval: roomshare_domain::billing::IntervalMonths::new(1).unwrap(),
+                }),
                 kind: ReceiptKind::Registered {
                     record: key.clone(),
                     no: RecordNo::new(seq),
@@ -439,13 +422,13 @@ impl BillingFlowStore for FakeStore {
             s.events.push(
                 LedgerEvent::of_record(EventSeq::new(seq).unwrap(), actor(2), receipt).unwrap(),
             );
-            s.occurrence_records.entry(no).or_default().push((m, key));
             return Ok(ConfirmSkipOutcome::Conflict);
         }
         let o = request.occurrence();
         let order = u64::try_from(s.skips.len() + 1).unwrap();
+        let after = s.events.last().map(LedgerEvent::seq);
         s.skips.push(BillingSkip {
-            after: None,
+            after,
             order,
             occurrence: o,
             title: request.title().into(),

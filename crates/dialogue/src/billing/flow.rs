@@ -7,7 +7,7 @@ use crate::billing::{BillingDraft, BillingSession, BillingStage};
 use crate::draft::{DraftGuard, CONFIRMATION_LIFETIME, DRAFT_LIFETIME};
 use crate::record::{Definition, FormSession, Stage};
 use roomshare_application::billing::{
-    occurrence_state, BillingInput, BillingKind, BillingRule, BillingSkip, BillingTerms,
+    occurrence_now, BillingInput, BillingKind, BillingRule, BillingSkip, BillingTerms,
 };
 use roomshare_application::error::{
     invalid_data, AppError, BillingFlowError, DraftError, FormError, StorageError,
@@ -24,6 +24,7 @@ use roomshare_domain::expense::{ExpenseForm, ShareSplit, SplitMethod};
 use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::DiscordUserId;
 use roomshare_domain::time::Timestamp;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BillingScope {
@@ -390,13 +391,8 @@ pub trait BillingFlowStore {
     async fn rules(&self) -> AppResult<Vec<BillingRule>>;
     async fn rule_post_status(&self, rule: BillingRuleNo) -> AppResult<Delivery>;
     async fn occurrence_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>>;
-    async fn occurrence_records(
-        &self,
-        rule: BillingRuleNo,
-    ) -> AppResult<Vec<(BillingMonth, RecordKey)>>;
     async fn events(&self) -> AppResult<Vec<LedgerEvent>>;
     async fn skips(&self) -> AppResult<Vec<BillingSkip>>;
-    async fn is_skipped(&self, rule: BillingRuleNo, month: BillingMonth) -> AppResult<bool>;
     async fn session(&self, id: &SessionId) -> AppResult<BillingSession>;
     async fn put_session(&self, session: &BillingSession) -> AppResult<()>;
     async fn record_session(&self, id: &SessionId) -> AppResult<FormSession>;
@@ -536,31 +532,16 @@ where
 
     pub async fn detail(&self, no: BillingRuleNo, page: usize) -> Result<BillingScreen, F::Error> {
         let rule = self.find_rule(no).await?;
-        let occurrences = self.store.occurrence_records(no).await?;
         let events = self.store.events().await?;
         let skips = self.store.skips().await?;
-        let mut recent = vec![];
-        for (month, key) in &occurrences {
-            let receipt = events
-                .iter()
-                .rev()
-                .filter_map(LedgerEvent::receipt)
-                .find(|r| r.record() == key)
-                .ok_or_else(unavailable)?;
-            let skipped = skips
-                .iter()
-                .any(|s| s.occurrence.rule == no && s.occurrence.month == *month);
-            let state = occurrence_state(&events, key, skipped).ok_or_else(unavailable)?;
-            recent.push((*month, receipt.clone(), state));
-        }
         let months = self.store.occurrence_months(no).await?;
+        let mut recent = vec![];
         let mut waiting = vec![];
         for month in &months {
-            if !occurrences.iter().any(|(m, _)| m == month) {
-                let skipped = skips
-                    .iter()
-                    .any(|s| s.occurrence.rule == no && s.occurrence.month == *month);
-                waiting.push((*month, OccurrenceState::from_records(false, skipped, None)));
+            let current = occurrence_now(&events, &skips, no, *month);
+            match current.receipt {
+                Some(receipt) => recent.push((*month, receipt.clone(), current.state)),
+                None => waiting.push((*month, current.state)),
             }
         }
         let next = rule.next(&months).map_err(|_| unavailable())?;
@@ -583,13 +564,12 @@ where
         let months = self.store.occurrence_months(no).await?;
         let page = page.min(months.len().saturating_sub(1).checked_div(5).unwrap_or(0));
         let rule = self.find_rule(no).await?;
-        let records = self.store.occurrence_records(no).await?;
         let events = self.store.events().await?;
         let skips = self.store.skips().await?;
         let mut rows = vec![];
         for month in months.iter().rev().skip(page.saturating_mul(5)).take(5) {
             let occurrence = rule.occurrence(*month).map_err(|_| unavailable())?;
-            let state = compute_state(no, *month, &records, &events, &skips)?.0;
+            let state = occurrence_now(&events, &skips, no, *month).state;
             rows.push((occurrence, state));
         }
         Ok(BillingScreen::Occurrences {
@@ -1180,20 +1160,9 @@ where
         no: BillingRuleNo,
         month: BillingMonth,
     ) -> AppResult<(OccurrenceState, Option<RecordKey>)> {
-        let key = self
-            .store
-            .occurrence_records(no)
-            .await?
-            .into_iter()
-            .find(|(m, _)| *m == month)
-            .map(|(_, k)| k);
-        let skipped = self.store.is_skipped(no, month).await?;
-        let state = match &key {
-            Some(key) => occurrence_state(&self.store.events().await?, key, skipped)
-                .ok_or_else(invalid_data)?,
-            None => OccurrenceState::from_records(false, skipped, None),
-        };
-        Ok((state, key))
+        let (events, skips) = (self.store.events().await?, self.store.skips().await?);
+        let current = occurrence_now(&events, &skips, no, month);
+        Ok((current.state, current.receipt.map(|r| r.record().clone())))
     }
 
     async fn registration_blocked(
@@ -1402,41 +1371,21 @@ where
         let BillingStage::EndConfirm(no, last) = session.stage else {
             return Err(unavailable().into());
         };
-        let after = self
+        let after: BTreeSet<_> = self
             .store
-            .occurrence_records(no)
+            .events()
             .await?
-            .into_iter()
-            .filter(|(m, _)| *m > last)
-            .map(|(m, _)| m)
+            .iter()
+            .filter_map(|event| event.receipt()?.recurring)
+            .filter(|o| o.rule == no && o.month > last)
+            .map(|o| o.month)
             .collect();
         Ok(BillingScreen::EndConfirmation {
             session,
-            after,
+            after: after.into_iter().collect(),
             page,
         })
     }
-}
-
-fn compute_state(
-    no: BillingRuleNo,
-    month: BillingMonth,
-    records: &[(BillingMonth, RecordKey)],
-    events: &[LedgerEvent],
-    skips: &[BillingSkip],
-) -> AppResult<(OccurrenceState, Option<RecordKey>)> {
-    let key = records
-        .iter()
-        .find(|(m, _)| *m == month)
-        .map(|(_, k)| k.clone());
-    let skipped = skips
-        .iter()
-        .any(|s| s.occurrence.rule == no && s.occurrence.month == month);
-    let state = match &key {
-        Some(key) => occurrence_state(events, key, skipped).ok_or_else(invalid_data)?,
-        None => OccurrenceState::from_records(false, skipped, None),
-    };
-    Ok((state, key))
 }
 
 fn resolved_block(

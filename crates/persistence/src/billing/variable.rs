@@ -3,7 +3,7 @@ use roomshare_application::billing::delivery::{
     BillingRequestClaim, BillingRequestOutcome, BillingRequestStore, BillingResultDelivery,
     BillingResultView,
 };
-use roomshare_application::billing::{occurrence_state, BillingRequest, BillingSkip};
+use roomshare_application::billing::{occurrence_now, BillingRequest, BillingSkip};
 use roomshare_application::ids::ChannelId;
 use roomshare_application::record::Member;
 use roomshare_dialogue::billing::flow::{
@@ -64,6 +64,14 @@ impl SkipConfirmationRow {
     }
 }
 
+/// 回（?1 サーバー、?2 設定、?3 月）の、いちばん新しい立替のイベント。なければ 0。
+const NEWEST_EVENT: &str = "(SELECT COALESCE(MAX(e.seq),0) FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record WHERE r.guild=?1 AND r.rule=?2 AND r.month=?3)";
+
+/// 同じ回が、今も請求なしのままか。請求なしの後に登録し直していれば、そうではない。
+fn skipped_now() -> String {
+    format!("EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3 AND through_seq>={NEWEST_EVENT})")
+}
+
 impl D1Accounting {
     pub async fn billing_months(&self, no: BillingRuleNo) -> AppResult<Vec<BillingMonth>> {
         #[derive(Deserialize)]
@@ -87,27 +95,14 @@ impl D1Accounting {
         &self,
         no: BillingRuleNo,
         month: BillingMonth,
-    ) -> AppResult<(OccurrenceState, Option<RecordKey>)> {
-        let key = self
-            .occurrences(no)
-            .await?
-            .into_iter()
-            .find(|(m, _)| *m == month)
-            .map(|(_, k)| k);
-        let skipped = self
-            .sql(
-                "SELECT actor FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3",
-                &[self.g(), number(no.get())?, month.to_string().into()],
-            )?
-            .first::<String>(Some("actor"))
-            .await
-            .map_err(|_| unknown())?
-            .is_some();
-        let state = match &key {
-            Some(key) => read(occurrence_state(&self.events().await?, key, skipped))?,
-            None => OccurrenceState::from_records(false, skipped, None),
-        };
-        Ok((state, key))
+    ) -> AppResult<OccurrenceState> {
+        Ok(occurrence_now(
+            &self.events().await?,
+            &self.billing_skips().await?,
+            no,
+            month,
+        )
+        .state)
     }
     pub(super) async fn request_due(
         &self,
@@ -162,7 +157,7 @@ impl D1Accounting {
             through_seq: u64,
             ordinal: u64,
         }
-        self.billing_rows::<Row>("SELECT s.rule,s.month,s.title,s.actor,s.at,s.through_seq,s.rowid AS ordinal,r.interval_months FROM billing_skips s JOIN billing_rules r ON r.guild=s.guild AND r.no=s.rule WHERE s.guild=?1 ORDER BY s.at,s.rule,s.month").await?.into_iter().map(|r| Ok(BillingSkip {
+        self.billing_rows::<Row>("SELECT s.rule,s.month,s.title,s.actor,s.at,s.through_seq,s.ordinal,r.interval_months FROM billing_skips s JOIN billing_rules r ON r.guild=s.guild AND r.no=s.rule WHERE s.guild=?1 ORDER BY s.at,s.rule,s.month").await?.into_iter().map(|r| Ok(BillingSkip {
                     after: match r.through_seq { 0 => None, n => Some(read(roomshare_domain::revision::EventSeq::new(n))?) },
                     order: r.ordinal,
                     occurrence: BillingOccurrence {
@@ -200,7 +195,7 @@ impl D1Accounting {
         o: BillingOccurrence,
     ) -> AppResult<Option<SessionId>> {
         self.sql(
-            "SELECT confirmation FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3 AND actor=?4",
+            "SELECT confirmation FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3 AND actor=?4 ORDER BY ordinal DESC LIMIT 1",
             &[
                 self.g(),
                 number(o.rule.get())?,
@@ -262,21 +257,19 @@ impl D1Accounting {
         o: BillingOccurrence,
         registration: bool,
     ) -> AppResult<D1PreparedStatement> {
-        // 第一段では再登録を提供しない。関連記録・請求なしが一つでもあれば新規登録しない。
-        self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM billing_occurrences o JOIN billing_rules r ON r.guild=o.guild AND r.no=o.rule WHERE o.guild=?1 AND o.rule=?2 AND o.month=?3 AND r.kind='variable') AND (NOT EXISTS(SELECT 1 FROM billing_occurrence_records WHERE guild=?1 AND rule=?2 AND month=?3) OR (?4=0 AND EXISTS(SELECT 1 FROM billing_occurrence_records r JOIN ledger_events e ON e.guild=r.guild AND e.record=r.record JOIN record_changes c ON c.guild=e.guild AND c.confirmation=e.confirmation WHERE r.guild=?1 AND r.rule=?2 AND r.month=?3 AND e.seq=(SELECT MAX(seq) FROM ledger_events WHERE guild=r.guild AND record=r.record) AND e.kind='expense_cancelled' AND c.reason_preset IS NOT 'no_charge'))) AND NOT EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3) AND (?4=0 OR NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3)))", &[self.g(), number(o.rule.get())?, o.month.to_string().into(), number(u64::from(registration))?])
+        // Discord では登録し直せない。立替も請求なしもない回だけを登録する。
+        let open = if registration {
+            "NOT EXISTS(SELECT 1 FROM billing_occurrence_records WHERE guild=?1 AND rule=?2 AND month=?3) AND NOT EXISTS(SELECT 1 FROM billing_rule_endings WHERE guild=?1 AND rule=?2 AND last_month<?3)".to_owned()
+        } else {
+            format!("({NEWEST_EVENT}=0 OR EXISTS(SELECT 1 FROM ledger_events e JOIN record_changes c ON c.guild=e.guild AND c.confirmation=e.confirmation WHERE e.guild=?1 AND e.seq={NEWEST_EVENT} AND e.kind='expense_cancelled' AND c.reason_preset IS NOT 'no_charge'))")
+        };
+        self.sql(&format!("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT (EXISTS(SELECT 1 FROM billing_occurrences o JOIN billing_rules r ON r.guild=o.guild AND r.no=o.rule WHERE o.guild=?1 AND o.rule=?2 AND o.month=?3 AND r.kind='variable') AND NOT {} AND {open})", skipped_now()), &[self.g(), number(o.rule.get())?, o.month.to_string().into()])
     }
 }
 
 impl BillingRequestStore for D1Accounting {
     async fn request_members(&self) -> AppResult<Vec<Member>> {
         Ok(self.members_version().await?.members)
-    }
-    async fn request_state(
-        &self,
-        rule: BillingRuleNo,
-        month: BillingMonth,
-    ) -> AppResult<(OccurrenceState, Option<RecordKey>)> {
-        self.billing_state(rule, month).await
     }
     async fn billing_requests(&self) -> AppResult<Vec<BillingRequest>> {
         self.billing_rows::<RequestRow>("SELECT billing_requests.rule,billing_requests.month,billing_requests.status,billing_requests.message_id,billing_requests.first_tried,billing_requests.tried,r.interval_months FROM billing_requests JOIN billing_rules r ON r.guild=billing_requests.guild AND r.no=billing_requests.rule WHERE billing_requests.guild=?1 AND (status!='sent' OR (status='sent' AND result_status!='sent' AND (EXISTS(SELECT 1 FROM billing_skips s WHERE s.guild=billing_requests.guild AND s.rule=billing_requests.rule AND s.month=billing_requests.month) OR EXISTS(SELECT 1 FROM billing_occurrence_records r WHERE r.guild=billing_requests.guild AND r.rule=billing_requests.rule AND r.month=billing_requests.month)))) ORDER BY rule,month").await?.into_iter().map(RequestRow::decode).collect()
@@ -315,7 +308,7 @@ impl BillingRequestStore for D1Accounting {
                 };
                 (
                     // 登録のPATCH中に取消と請求なしが確定したら、古い配送結果で完了にせず再整理する。
-                    "UPDATE billing_requests SET result_status=CASE WHEN EXISTS(SELECT 1 FROM billing_skips WHERE guild=?1 AND rule=?2 AND month=?3)=?5 THEN ?4 ELSE 'pending' END WHERE guild=?1 AND rule=?2 AND month=?3",
+                    format!("UPDATE billing_requests SET result_status=CASE WHEN {}=?5 THEN ?4 ELSE 'pending' END WHERE guild=?1 AND rule=?2 AND month=?3", skipped_now()),
                     status,
                     number(u64::from(view == BillingResultView::NoCharge))?,
                 )
@@ -323,7 +316,7 @@ impl BillingRequestStore for D1Accounting {
             BillingRequestOutcome::Publish(outcome) => {
                 let (status, message) = crate::billing::billing_post_outcome_fields(outcome);
                 (
-                    "UPDATE billing_requests SET status=?4,message_id=?5 WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sending'",
+                    "UPDATE billing_requests SET status=?4,message_id=?5 WHERE guild=?1 AND rule=?2 AND month=?3 AND status='sending'".to_owned(),
                     status,
                     null(message),
                 )
@@ -336,7 +329,10 @@ impl BillingRequestStore for D1Accounting {
             status.into(),
             value,
         ];
-        self.sql(query, &args)?.run().await.map_err(|_| unknown())?;
+        self.sql(&query, &args)?
+            .run()
+            .await
+            .map_err(|_| unknown())?;
         Ok(())
     }
 }
