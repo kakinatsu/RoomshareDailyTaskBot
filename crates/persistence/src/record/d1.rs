@@ -13,6 +13,7 @@ use roomshare_application::ids::{ConfirmationId, GuildId, RequestKey, SessionId}
 use roomshare_application::ledger::{self, Journal, LedgerEvent};
 use roomshare_application::post::{Claim, UnsentPost};
 use roomshare_application::record::delivery::{PostOutcome, PublicPost, RecordPostStore};
+use roomshare_application::record::entry::{EntryStore, MembersVersion};
 use roomshare_application::record::query::AccountingReadStore;
 use roomshare_application::record::{
     AppResult, Change, Member, Preview, ReasonInput, Receipt, Reference, ReferenceTarget,
@@ -214,6 +215,24 @@ impl D1Accounting {
             .find(|e| e.actor() == Actor::Member(self.actor_id) && e.confirmation() == id)
             .and_then(|e| e.receipt().cloned()))
     }
+    /// 操作した人が確認 `id` で記録した受領。ほかの人の確認なら誤り。
+    fn own_receipt(
+        &self,
+        events: &[LedgerEvent],
+        id: &ConfirmationId,
+    ) -> AppResult<Option<Receipt>> {
+        let Some(event) = events.iter().find(|e| e.confirmation() == id.as_str()) else {
+            return Ok(None);
+        };
+        if event.actor() != Actor::Member(self.actor_id) {
+            return Err(AppError::Form(FormError::AlreadySubmitted));
+        }
+        event
+            .receipt()
+            .cloned()
+            .map(Some)
+            .ok_or(AppError::Form(FormError::AlreadySubmitted))
+    }
     async fn active_row(&self) -> AppResult<DraftRow> {
         let row = self.sql("SELECT version,draft_id,revision,edited_at,form,change_record,change_previous_seq,change_intent,change_settled,confirmation FROM accounting_drafts WHERE guild=?1 AND actor=?2",&[self.g(),self.a()])?.first::<DraftRow>(None).await.map_err(|_|AppError::Storage(StorageError::ReadFailed))?.unwrap_or(DraftRow::encode(0,None,None)?);
         Ok(row)
@@ -326,17 +345,25 @@ impl D1Accounting {
         if let Some(o) = c.recurring().filter(|_| c.target().is_none()) {
             batch.push(self.sql("INSERT INTO billing_record_confirmations(guild,confirmation,rule,month) VALUES(?1,?2,?3,?4)", &[self.g(),id.into(),number(o.rule.get())?,o.month.to_string().into()])?);
         }
-        match c.preview() {
-            Preview::Expense { .. } => {
-                batch.extend(self.expense_statements(id, c.preview())?);
-            }
+        batch.extend(self.content_statements(id, c.preview(), c.target())?);
+        Ok(batch)
+    }
+    /// 確認 `id` の内容。訂正・取消なら、その対象と理由も書く。
+    fn content_statements(
+        &self,
+        id: &str,
+        preview: &Preview,
+        change: Option<&Change>,
+    ) -> AppResult<Vec<D1PreparedStatement>> {
+        let mut batch = match preview {
+            Preview::Expense { .. } => self.expense_statements(id, preview)?,
             Preview::Adjustment { .. } => {
-                let a = AdjustmentRow::encode(id, c.preview())?;
-                batch.push(self.sql("INSERT INTO adjustment_versions(guild,confirmation,increase,increase_name,decrease,decrease_name,amount,reason,reference_seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",&[self.g(),id.into(),number(a.increase)?,a.increase_name.into(),number(a.decrease)?,a.decrease_name.into(),a.amount.into(),a.reason.into(),a.reference_seq.map(number).transpose()?.unwrap_or(JsValue::NULL)])?);
+                let a = AdjustmentRow::encode(id, preview)?;
+                vec![self.sql("INSERT INTO adjustment_versions(guild,confirmation,increase,increase_name,decrease,decrease_name,amount,reason,reference_seq) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",&[self.g(),id.into(),number(a.increase)?,a.increase_name.into(),number(a.decrease)?,a.decrease_name.into(),a.amount.into(),a.reason.into(),a.reference_seq.map(number).transpose()?.unwrap_or(JsValue::NULL)])?]
             }
-        }
-        if let Some(c) = c.target() {
-            let ch = ChangeRow::encode(id, c);
+        };
+        if let Some(change) = change {
+            let ch = ChangeRow::encode(id, change);
             batch.push(self.sql("INSERT INTO record_changes(guild,confirmation,record,previous_seq,reason_preset,reason_text,settled) VALUES(?1,?2,?3,?4,?5,?6,?7)",&[self.g(),id.into(),ch.record.into(),number(ch.previous_seq)?,null(ch.reason_preset),ch.reason_text.into(),number(u64::from(ch.settled))?])?);
         }
         Ok(batch)
@@ -582,6 +609,51 @@ impl AccountingReadStore for D1Accounting {
 
     async fn billing_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>> {
         D1Accounting::billing_months(self, rule).await
+    }
+}
+
+impl EntryStore for D1Accounting {
+    async fn members_version(&self) -> AppResult<MembersVersion> {
+        let current = crate::member::d1::roster(&self.db, &self.guild).await?;
+        Ok(MembersVersion {
+            version: current.version,
+            members: crate::member::accounting(&current.roster),
+        })
+    }
+    async fn recorded(&self, id: &ConfirmationId) -> AppResult<Option<Receipt>> {
+        self.own_receipt(&self.events().await?, id)
+    }
+    async fn record(&self, receipt: &Receipt, members_version: u64) -> AppResult<Receipt> {
+        let id = receipt.confirmation.as_str();
+        for _ in 0..8 {
+            let events = self.events().await?;
+            if let Some(recorded) = self.own_receipt(&events, &receipt.confirmation)? {
+                return Ok(recorded);
+            }
+            let event = Journal::new(&events).record(self.actor_id, receipt.clone())?;
+            let mut batch = vec![
+                self.sql("INSERT INTO write_guards(ok) SELECT NULL WHERE NOT ((SELECT COALESCE(MAX(roster_version),0) FROM accounting_member_changes WHERE guild=?1)=?2)", &[self.g(),number(members_version)?])?,
+                self.sql("INSERT INTO accounting_confirmations(guild,id,actor,kind,family,draft_id,revision,record_key,expires,status) VALUES(?1,?2,?3,?4,?5,?2,1,?6,?7,'committed')",&[self.g(),id.into(),self.a(),receipt.change().map_or("register", |c| intent_code(c.intent)).into(),family_code(receipt.family()).into(),receipt.record().as_str().into(),number(millis(receipt.at)?)?])?,
+            ];
+            batch.extend(self.content_statements(id, &receipt.preview, receipt.change())?);
+            batch.extend(self.event_statements(&event)?);
+            match self.db.batch(batch).await {
+                Ok(_) => return Ok(read(event.receipt())?.clone()),
+                // 先に書いた記録と重なった。同じ操作なら、読み直すとその受領が見つかる。
+                Err(error)
+                    if crate::d1::retryable(&error.to_string())
+                        || error
+                            .to_string()
+                            .contains("UNIQUE constraint failed: accounting_confirmations.") =>
+                {
+                    if self.members_version().await?.version != members_version {
+                        return Err(AppError::Form(FormError::CandidatesChanged));
+                    }
+                }
+                Err(_) => return Err(AppError::Storage(StorageError::WriteUnknown)),
+            }
+        }
+        Err(AppError::Storage(StorageError::Conflict))
     }
 }
 

@@ -12,9 +12,10 @@ use roomshare_application::ids::{ChannelId, MessageId, RequestKey};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::post::{Claim, PostState};
 use roomshare_application::record::delivery::PostOutcome;
+use roomshare_application::record::entry::{EntryStore, MembersVersion};
 use roomshare_application::record::Delivery;
 use roomshare_dialogue::billing::flow::{
-    BillingFlowStore, BillingRoster, ConfirmSkipOutcome, ConfirmSkipRequest, CreateBillingRequest,
+    BillingFlowStore, ConfirmSkipOutcome, ConfirmSkipRequest, CreateBillingRequest,
     CreateRuleOutcome, DiscardBillingRequest, DiscardOutcome, DraftSlot, EndBillingRequest,
     EndRuleOutcome, PrepareSkipRequest, SaveBillingDraftRequest, SaveDraftOutcome,
     SkipConfirmation, SkipSource,
@@ -60,10 +61,6 @@ impl D1Accounting {
             .map_err(|_| AppError::Storage(StorageError::ReadFailed))?
             .results()
             .map_err(|_| invalid())
-    }
-    async fn billing_roster(&self) -> AppResult<(u64, Vec<roomshare_application::record::Member>)> {
-        let r = crate::member::d1::roster(&self.db, &self.guild).await?;
-        Ok((r.version, crate::member::accounting(&r.roster)))
     }
     async fn billing_slot(&self) -> AppResult<Option<DraftRow>> {
         self.sql("SELECT version,draft_id,revision,edited_at,form,change_record,change_previous_seq,change_intent,change_settled,confirmation FROM accounting_drafts WHERE guild=?1 AND actor=?2", &[self.g(), self.a()])?.first(None).await.map_err(|_| AppError::Storage(StorageError::ReadFailed))
@@ -192,9 +189,8 @@ impl BillingPostStore for D1Accounting {
 }
 
 impl BillingFlowStore for D1Accounting {
-    async fn roster(&self) -> AppResult<BillingRoster> {
-        let (version, members) = self.billing_roster().await?;
-        Ok(BillingRoster { version, members })
+    async fn roster(&self) -> AppResult<MembersVersion> {
+        self.members_version().await
     }
     async fn rules(&self) -> AppResult<Vec<BillingRule>> {
         <Self as BillingStore>::rules(self).await
@@ -686,7 +682,7 @@ impl BillingStore for D1Accounting {
                 return self.request_due(&rule, month, now).await;
             }
             let events = self.events().await?;
-            let (version, members) = self.billing_roster().await?;
+            let MembersVersion { version, members } = self.members_version().await?;
             let event = rule.automatic_event(month, now, &events, &members)?;
             let receipt = read(event.receipt())?;
             let id = event.confirmation();

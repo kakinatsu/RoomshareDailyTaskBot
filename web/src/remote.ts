@@ -1,18 +1,31 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 
-/** ログインの期限が切れたときに呼ぶ。 */
-export const LoggedOut = createContext<() => void>(() => {});
+/** ログインの期限が切れたときに `expired` を呼ぶ。入り直すと `visit` が変わる。 */
+export const Login = createContext<{ visit: number; expired: () => void }>({ visit: 0, expired: () => {} });
 
 export type Remote<T> =
   | { state: 'loading' }
-  | { state: 'ready'; content: T; /** 次の内容を読んでいる間は、前の内容。 */ stale: boolean }
+  | {
+      state: 'ready';
+      content: T;
+      /** 次の内容を読んでいる間は、前の内容。 */
+      stale: boolean;
+      /** この内容を求めたときに送った本文。 */
+      body: string | undefined;
+    }
   | { state: 'missing' }
   | { state: 'unreadable' }
   | { state: 'failed' };
 
-/** `path` の内容を読む。画面に戻ってきたときと、`moment` が変わったときにも読み直す。 */
-export function useRemote<T>(path: string, moment?: string): { remote: Remote<T>; reload: () => void } {
-  const loggedOut = useContext(LoggedOut);
+/**
+ * `path` の内容を読む。`body` があれば、それを送って答えを読む。
+ * 画面に戻ってきたとき、ログインし直したとき、`moment` が変わったときにも読み直す。
+ */
+export function useRemote<T>(
+  path: string,
+  { moment, body }: { moment?: string; body?: string } = {},
+): { remote: Remote<T>; reload: () => void } {
+  const { visit, expired } = useContext(Login);
   const [remote, setRemote] = useState<Remote<T>>({ state: 'loading' });
   const [round, setRound] = useState({});
   const reload = useCallback(() => setRound({}), []);
@@ -20,10 +33,10 @@ export function useRemote<T>(path: string, moment?: string): { remote: Remote<T>
   useEffect(() => {
     const abort = new AbortController();
     setRemote((now) => (now.state === 'ready' ? { ...now, stale: true } : { state: 'loading' }));
-    read<T>(path, abort.signal).then(
+    read<T>(path, body, abort.signal).then(
       (next) => {
         if (abort.signal.aborted) return;
-        if (next === 'loggedOut') loggedOut();
+        if (next === 'loggedOut') expired();
         else setRemote(next);
       },
       () => {
@@ -31,7 +44,7 @@ export function useRemote<T>(path: string, moment?: string): { remote: Remote<T>
       },
     );
     return () => abort.abort();
-  }, [path, moment, round, loggedOut]);
+  }, [path, body, moment, round, visit, expired]);
 
   useEffect(() => {
     const returned = () => {
@@ -44,11 +57,15 @@ export function useRemote<T>(path: string, moment?: string): { remote: Remote<T>
   return { remote, reload };
 }
 
-async function read<T>(path: string, signal: AbortSignal): Promise<Remote<T> | 'loggedOut'> {
-  const response = await fetch(path, { signal });
+async function read<T>(
+  path: string,
+  body: string | undefined,
+  signal: AbortSignal,
+): Promise<Remote<T> | 'loggedOut'> {
+  const response = await fetch(path, body === undefined ? { signal } : { signal, method: 'POST', body });
   if (response.status === 401) return 'loggedOut';
   if (response.status === 400) return { state: 'unreadable' };
   if (response.status === 404) return { state: 'missing' };
   if (!response.ok) return { state: 'failed' };
-  return { state: 'ready', content: (await response.json()) as T, stale: false };
+  return { state: 'ready', content: (await response.json()) as T, stale: false, body };
 }

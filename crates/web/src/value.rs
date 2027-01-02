@@ -134,6 +134,14 @@ struct Outsider {
 }
 
 impl People {
+    /// 会計メンバーの名前だけを出すとき。
+    pub fn members_only(members: impl Into<Vec<Member>>) -> Self {
+        Self {
+            members: members.into(),
+            outsiders: BTreeMap::new(),
+        }
+    }
+
     /// `shown` のうち会計メンバーでない人の名前を、Discord から取る。取れなかった人は、名前の分からない人になる。
     pub async fn read(
         members: Vec<Member>,
@@ -167,13 +175,6 @@ impl People {
 
 #[cfg(test)]
 impl People {
-    pub fn known(members: impl Into<Vec<Member>>) -> Self {
-        Self {
-            members: members.into(),
-            outsiders: BTreeMap::new(),
-        }
-    }
-
     pub fn with_outsiders(mut self, outsiders: &[(&str, &str, &str)]) -> Self {
         for (id, name, username) in outsiders {
             self.outsiders.insert(
@@ -337,7 +338,7 @@ mod tests {
             member("M-2", "あおい", "2", Participation::Inactive),
             member("M-3", "ひなた", "3", Participation::Inactive),
         ];
-        let people = People::known(members.clone());
+        let people = People::members_only(members.clone());
         let shown = |count: usize| members.iter().take(count).map(|m| (m.id(), m.name()));
         let label = |names: &Names<'_>| members.each_ref().map(|m| names.member(m));
 
@@ -362,7 +363,7 @@ mod tests {
 
     #[test]
     fn 操作した人は会計メンバーの今の名前で出し_分からなければ不明とする() {
-        let people = People::known([member("M-1", "あおい", "1", Participation::Inactive)]);
+        let people = People::members_only([member("M-1", "あおい", "1", Participation::Inactive)]);
         let names = Names::new(&people, [], []);
         let who = |n: &str| names.who(Actor::Member(DiscordUserId::parse(n).unwrap()));
         assert_eq!(
@@ -377,7 +378,7 @@ mod tests {
 
     #[test]
     fn 会計メンバーでない人は_discordの名前で出し_同じ名前の人がいればユーザー名を添える() {
-        let people = People::known([member("M-1", "あおい", "1", Participation::Active)])
+        let people = People::members_only([member("M-1", "あおい", "1", Participation::Active)])
             .with_outsiders(&[
                 ("2", "あおい", "aoi_2"),
                 ("3", "あおい", "aoi_3"),

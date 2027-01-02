@@ -14,6 +14,7 @@ use roomshare_application::error::{
 };
 use roomshare_application::ids::{ChannelId, GuildId, IdUnavailable, RequestKey, SessionId};
 use roomshare_application::ledger::LedgerEvent;
+use roomshare_application::record::entry::MembersVersion;
 use roomshare_application::record::{AppResult, Delivery, Member, Receipt, RecordForm};
 use roomshare_domain::billing::{
     BillingError, BillingMonth, BillingOccurrence, BillingRuleNo, OccurrenceState,
@@ -57,12 +58,6 @@ pub struct ScheduleInput {
     pub interval: String,
     pub first_month: String,
     pub first_run: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BillingRoster {
-    pub version: u64,
-    pub members: Vec<Member>,
 }
 
 /// 共通下書き枠の現在状態。
@@ -391,7 +386,7 @@ pub enum BillingScreen {
     reason = "Workers は単一スレッドで実行され Send を要求しない"
 )]
 pub trait BillingFlowStore {
-    async fn roster(&self) -> AppResult<BillingRoster>;
+    async fn roster(&self) -> AppResult<MembersVersion>;
     async fn rules(&self) -> AppResult<Vec<BillingRule>>;
     async fn rule_post_status(&self, rule: BillingRuleNo) -> AppResult<Delivery>;
     async fn occurrence_months(&self, rule: BillingRuleNo) -> AppResult<Vec<BillingMonth>>;

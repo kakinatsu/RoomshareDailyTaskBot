@@ -5,15 +5,19 @@
     reason = "試験は前提が崩れたらその場で止まってよい"
 )]
 use roomshare_application::billing::{BillingRule, BillingSkip};
-use roomshare_application::ids::SessionId;
+use roomshare_application::error::AppError;
+use roomshare_application::ids::{ConfirmationId, SessionId};
 use roomshare_application::ledger::LedgerEvent;
 use roomshare_application::login::{LinkKey, LoginKey, LoginStore, Logins};
 use roomshare_application::member::{MemberDirectory, ProfileUnavailable};
+use roomshare_application::record::delivery::RecordPublisher;
+use roomshare_application::record::entry::{EntryStore, MembersVersion};
 use roomshare_application::record::query::AccountingReadStore;
-use roomshare_application::record::{AppResult, Member};
+use roomshare_application::record::{AppResult, Member, Receipt};
 use roomshare_application::task::board::{Extent, Finished, TaskReadStore};
 use roomshare_application::task::{StoreError, TaskRecord};
 use roomshare_domain::billing::{BillingMonth, BillingRuleNo};
+use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::member::{DiscordProfile, DiscordUserId};
 use roomshare_domain::task::{Task, TaskId};
 use roomshare_domain::time::Timestamp;
@@ -101,6 +105,33 @@ impl AccountingReadStore for EmptyBook {
     }
 }
 
+impl EntryStore for EmptyBook {
+    async fn members_version(&self) -> AppResult<MembersVersion> {
+        Ok(MembersVersion {
+            version: 0,
+            members: vec![],
+        })
+    }
+    async fn recorded(&self, _: &ConfirmationId) -> AppResult<Option<Receipt>> {
+        Ok(None)
+    }
+    async fn record(&self, receipt: &Receipt, _: u64) -> AppResult<Receipt> {
+        Ok(receipt.clone())
+    }
+}
+
+struct NoPosts;
+
+impl RecordPublisher for NoPosts {
+    type Error = AppError;
+    async fn check_posting(&self) -> AppResult<()> {
+        Ok(())
+    }
+    async fn publish(&self, _: &RecordKey) -> AppResult<()> {
+        Ok(())
+    }
+}
+
 /// タスクのない保存先。
 struct NoTasks;
 
@@ -172,11 +203,13 @@ impl Site {
             &self.logins,
             LoginKey::new(secret(new_login)),
             at(now),
-            |_| {
+            |actor| {
                 Ok(Sources {
+                    actor,
                     accounting: EmptyBook,
                     tasks: NoTasks,
                     directory: NoOne,
+                    publisher: NoPosts,
                 })
             },
         ))

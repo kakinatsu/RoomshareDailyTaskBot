@@ -94,6 +94,15 @@ pub struct ExpenseForm {
     pub amounts: BTreeMap<String, String>,
 }
 
+/// 総額から、一人ずつ決めた金額を引いた残り。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AmountsRest {
+    /// 決めた金額の合計が総額より多ければ、負になる。
+    pub rest: ExactAmount,
+    /// 負担する人のうち、まだ金額を決めていない人。
+    pub blank: Vec<MemberId>,
+}
+
 /// 検証済みの立替。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expense {
@@ -226,6 +235,26 @@ impl ExpenseForm {
         Ok((terms, ids))
     }
 
+    /// 一人ずつ金額を決めるときの、残りの額。ほかの分け方か、読めない値があれば `None`。
+    pub fn amounts_rest(&self) -> Option<AmountsRest> {
+        if self.split != Some(SplitMethod::Amounts) {
+            return None;
+        }
+        let mut rest = ExactAmount::from_yen(&PositiveYen::parse_input(&self.amount).ok()?);
+        let mut blank = vec![];
+        for id in &self.participants {
+            let member = MemberId::parse(id).ok()?;
+            match self.amounts.get(id).map(String::as_str) {
+                None | Some("") => blank.push(member),
+                Some(text) => {
+                    let amount = AllocationSpec::parse_amount_input(text).ok()?;
+                    rest = rest.minus(&ExactAmount::from_integer(amount));
+                }
+            }
+        }
+        Some(AmountsRest { rest, blank })
+    }
+
     /// 一人ずつの値（比率か金額）を、負担する人の順に読む。足りないか読めなければ `error`。
     fn rows<T, E>(
         ids: &[MemberId],
@@ -328,26 +357,12 @@ impl Expense {
     /// 支払った人と負担する人の一人ずつの額。並びは検証のときの候補の順で、ほかの人は含めない。
     /// 増減を全員分足すと 0 になる。
     pub fn lines(&self) -> Vec<ExpenseLine> {
-        let payer = self.terms.payer();
         self.people
             .iter()
-            .map(|member| {
-                let share = self
-                    .terms
-                    .shares()
-                    .get(member)
-                    .cloned()
-                    .unwrap_or_else(ExactAmount::zero);
-                let paid = if member == payer {
-                    ExactAmount::from_yen(self.terms.amount())
-                } else {
-                    ExactAmount::zero()
-                };
-                ExpenseLine {
-                    member: member.clone(),
-                    delta: paid.minus(&share),
-                    share,
-                }
+            .map(|member| ExpenseLine {
+                member: member.clone(),
+                share: self.terms.share_of(member),
+                delta: self.terms.delta_of(member),
             })
             .collect()
     }

@@ -73,7 +73,7 @@ fn corrected(before: &RecordForm, after: &RecordForm) -> RecordDetail {
     })
     .into();
     let overview = Overview::new(events, vec![]).unwrap();
-    let people = People::known(members);
+    let people = People::members_only(members);
     record(&overview, overview.record(&key).unwrap(), &people).unwrap()
 }
 

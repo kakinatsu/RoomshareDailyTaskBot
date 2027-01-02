@@ -63,7 +63,7 @@ fn history(actions: Vec<Request>, input: &TaskInput) -> Vec<TaskRecord> {
 }
 
 fn people() -> People {
-    People::known([]).with_outsiders(&[("1", "あおい", "aoi"), ("2", "ひなた", "hinata")])
+    People::members_only([]).with_outsiders(&[("1", "あおい", "aoi"), ("2", "ひなた", "hinata")])
 }
 
 fn named(name: &str) -> Who {

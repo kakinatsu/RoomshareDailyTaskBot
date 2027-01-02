@@ -1,10 +1,15 @@
 //! Workers の要求と応答を、Web の窓口の型につなぐ。
 use crate::discord::member_http::Directory;
+use crate::discord::{client, record_delivery::deliver_record};
+use crate::wiring::AccountingStore;
 use crate::{clock, configuration::var, random, wiring};
 use roomshare_application::error::{invalid_data, AppError};
 use roomshare_application::ids::GuildId;
 use roomshare_application::login::LoginKey;
+use roomshare_application::post::Occasion;
+use roomshare_application::record::delivery::RecordPublisher;
 use roomshare_application::record::AppResult;
+use roomshare_domain::ledger::RecordKey;
 use roomshare_domain::time::Timestamp;
 use roomshare_presentation::error::Text;
 use roomshare_web::{Incoming, Reply, Sources};
@@ -24,7 +29,7 @@ pub(crate) async fn respond(mut request: Request, env: Env) -> Result<Response> 
         console_log!("web failed: {}", error.text());
     }
     let mut response = match &reply {
-        Reply::Found(content) => {
+        Reply::Found(content) | Reply::NotRecorded(content) => {
             let mut response = Response::ok(content)?;
             response
                 .headers_mut()
@@ -95,10 +100,40 @@ async fn answer(request: &Request, body: &str, env: &Env) -> AppResult<Reply> {
     let new_login = LoginKey::new(random::session("web_login")?);
     let sources = |actor| {
         Ok(Sources {
+            actor,
             accounting: wiring::accounting(env, guild, actor).map_err(platform)?,
             tasks: wiring::tasks(env, guild, actor).map_err(platform)?,
             directory: Directory { env, guild },
+            publisher: Publisher {
+                store: wiring::accounting(env, guild, actor).map_err(platform)?,
+                guild,
+                env,
+            },
         })
     };
     Ok(roomshare_web::respond(incoming, &logins, new_login, now, sources).await)
+}
+
+/// 記録を Discord に公開する。送れなかったものは、あとで自動で送り直す。
+struct Publisher<'a, S> {
+    store: S,
+    guild: GuildId,
+    env: &'a Env,
+}
+
+impl<S: AccountingStore> RecordPublisher for Publisher<'_, S> {
+    type Error = AppError;
+
+    async fn check_posting(&self) -> AppResult<()> {
+        client::check_posting(self.env).await
+    }
+
+    async fn publish(&self, record: &RecordKey) -> AppResult<()> {
+        deliver_record(&self.store, self.guild, record, self.env, Occasion::Asked)
+            .await
+            .map_err(|problem| {
+                console_log!("web post failed: {}", problem.text());
+                invalid_data()
+            })
+    }
 }

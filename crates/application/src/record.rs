@@ -374,12 +374,7 @@ impl Preview {
     /// `id` の人の負担額。負担しない人と、残高調整では 0。
     pub fn share_of(&self, id: &MemberId) -> ExactAmount {
         match self {
-            Self::Expense { expense, .. } => expense
-                .terms()
-                .shares()
-                .get(id)
-                .cloned()
-                .unwrap_or_else(ExactAmount::zero),
+            Self::Expense { expense, .. } => expense.terms().share_of(id),
             Self::Adjustment { .. } => ExactAmount::zero(),
         }
     }
@@ -654,6 +649,7 @@ pub fn change_delta(before: &Preview, after: &Preview, intent: ChangeIntent) -> 
 }
 
 pub mod delivery;
+pub mod entry;
 pub mod overview;
 pub mod query;
 

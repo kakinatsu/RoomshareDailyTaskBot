@@ -269,7 +269,7 @@ impl D1Accounting {
 
 impl BillingRequestStore for D1Accounting {
     async fn request_members(&self) -> AppResult<Vec<Member>> {
-        Ok(self.billing_roster().await?.1)
+        Ok(self.members_version().await?.members)
     }
     async fn request_state(
         &self,

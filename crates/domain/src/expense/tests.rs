@@ -166,6 +166,45 @@ fn 比率と金額で分ける() {
 }
 
 #[test]
+fn 金額で分けるときの残りは_決めた額の合計を総額から引いたもの() {
+    let rest = |amount: &str, amounts: &[(&str, &str)]| {
+        let mut f = form();
+        f.split = Some(SplitMethod::Amounts);
+        f.amount = amount.into();
+        f.participants = vec!["M-1".into(), "M-2".into()];
+        f.amounts = amounts
+            .iter()
+            .map(|(id, value)| (id.to_string(), value.to_string()))
+            .collect();
+        f.amounts_rest().map(|left| {
+            let blank = left.blank.iter().map(|m| m.as_str().to_string());
+            (
+                left.rest.as_rational().to_string(),
+                blank.collect::<Vec<_>>(),
+            )
+        })
+    };
+    let left = |rest: &str, blank: &[&str]| {
+        Some((
+            rest.to_string(),
+            blank.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+        ))
+    };
+    assert_eq!(rest("4380", &[]), left("4380", &["M-1", "M-2"]));
+    assert_eq!(
+        rest("4380", &[("M-1", "3000"), ("M-2", "")]),
+        left("1380", &["M-2"])
+    );
+    assert_eq!(
+        rest("4380", &[("M-1", "3000"), ("M-2", "1500")]),
+        left("-120", &[])
+    );
+    assert_eq!(rest("4380", &[("M-1", "三千")]), None);
+    assert_eq!(rest("", &[("M-1", "3000")]), None);
+    assert_eq!(form().amounts_rest(), None, "均等には残りがない");
+}
+
+#[test]
 fn 合計金額は100桁まで() {
     let mut f = form();
     f.amount = "9".repeat(100);
